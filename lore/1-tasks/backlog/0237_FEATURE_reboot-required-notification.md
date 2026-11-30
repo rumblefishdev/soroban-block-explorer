@@ -94,7 +94,7 @@ On 2026-11-30 the host had been up 199 days (`OSUptime`).
   play if it doesn't: without it the probe writes a fresh 0 forever and `x402-textfile-stale`
   stays quiet.
 
-### The fact and the rule (stellar-x402, a task of its own there)
+### The fact and the rule (stellar-x402, its [task 0166](https://github.com/rumblefishdev/stellar-x402/blob/develop/lore/1-tasks/backlog/0166_FEATURE_reboot-required-on-ch-prod-01.md))
 
 - A row in `infra/src/lib/alarms/host.ts`, a `packages/metrics-catalog` entry and a `unit_of()`
   case in `deploy/libexec/x402-host-probe`, whose `emit()` refuses an unknown name. It writes
