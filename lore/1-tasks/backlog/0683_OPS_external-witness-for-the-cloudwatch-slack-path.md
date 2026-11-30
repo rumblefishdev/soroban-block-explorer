@@ -23,6 +23,14 @@ history:
       Priority raised to high on Karol's approval of #762: the gap has already let one
       production stall through. His notes added: the witness lives in us-east-1, and one can
       cover prices and x402 too. Step 1 (`ERROR` logging) is PR #766.
+  - date: '2026-11-30'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      Step 1 done: #766 merged and deployed with `--exclusively` to both CloudWatch stacks
+      (testnet 18:52, production 18:53 CET; the diff was `LoggingLevel` only). Verified by rule 5:
+      `*-api-gateway-5xx` set to ALARM by hand, the post seen in each channel, both back to OK.
+      Stays in backlog until the witness is chosen.
 ---
 
 # OPS: external witness for the CloudWatch → Amazon Q → Slack path
@@ -75,8 +83,8 @@ have caught the last break.
 
 ## Acceptance Criteria
 
-- [ ] Both explorer Amazon Q configurations log at `ERROR`, deployed and verified by one message
-      seen in each channel.
+- [x] Both explorer Amazon Q configurations log at `ERROR`, deployed and verified by one message
+      seen in each channel (2026-11-30, #766).
 - [ ] The witness is chosen, with what it catches and misses written down, and ADR 0054 updated.
 - [ ] The chosen witness drilled once: the break simulated (e.g. a heartbeat withheld) pages
       through a channel that doesn't depend on Amazon Q.
