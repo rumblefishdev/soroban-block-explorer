@@ -28,18 +28,30 @@ history:
       host probe and a rule beside `x402-disk-root` on the monitoring VM, instead of a cron with
       its own Slack webhook or mail relay and a cooldown file. Title changed from "notification
       (Slack / email)". The context from 0227 is unchanged. (The first draft of #763 put it on
-      an explorer textfile exporter, task 0683, dropped with the ADR's slimming.)
+      an explorer textfile exporter, in commit `cf2d207b`, dropped with the ADR's slimming.)
+  - date: '2026-11-30'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      After Karol's review on PR #763. An owner for reboots and a written planned-reboot
+      procedure come first, as a gate. The flag goes to a dashboard panel, and the one rule
+      fires on a missed reboot slot, not on the flag: Noble's security kernels bring the flag
+      back about every 15 days, so a 24-hour warning would post 7–30 times a month. The x402
+      side is a row in `host.ts`, a metrics-catalog entry and a `unit_of()` case (the rule file
+      is generated), in a task of its own in stellar-x402. The explorer side checks that the
+      hook exists.
 ---
 
 # FEATURE: reboot-required alert for ch-prod-01
 
 ## Summary
 
-Alert when `/var/run/reboot-required` exists on ch-prod-01: the box has security updates
-installed that need a kernel, libc or systemd restart. This closes the visibility gap created by
-disabling `unattended-upgrades`' automatic reboot in 0227's `security` role. Under ADR 0062 the
-flag is a fact about the shared host, so x402's host probe reads it and x402's rules alarm on it,
-beside `x402-disk-root` and `x402-memory`.
+Make a pending reboot on ch-prod-01 visible, and page only when a planned reboot slot was missed.
+`/var/run/reboot-required` means installed security updates need a kernel, libc or systemd
+restart. This closes the visibility gap created by disabling `unattended-upgrades`' automatic
+reboot in 0227's `security` role. Under ADR 0062 the flag is a fact about the shared host, so
+x402's host probe reads it and x402's rules alarm on it, beside `x402-disk-root` and
+`x402-memory`.
 
 ## Context
 
@@ -58,45 +70,80 @@ Without an alert:
 - Security patches lose half their value if the live process keeps running the old binary for
   weeks.
 
+On 2026-11-30 the host had been up 199 days (`OSUptime`).
+
 ## Implementation
 
-Two repositories: this one keeps what writes the flag, stellar-x402 reads it and alarms.
+### Gate: an owner and a procedure, before any rule
 
-- **The writer (here).** The `security` role installs `update-notifier-common` (a no-op where the
-  image has it): no role does today, and the touch drill can't show that anything writes the flag.
-- **The fact (stellar-x402, `deploy/libexec/x402-host-probe`).** A check that adds
-  `reboot_required` (1 when `/var/run/reboot-required` exists, 0 otherwise) to the probe's
-  textfile, with the probe's test and the metrics catalog updated. The package names stay on the
-  box (`/var/run/reboot-required.pkgs`), not in a label.
-- **The rule (stellar-x402, `deploy/metrics/rules/x402-production.yml`).** `x402-reboot-required`:
-  - expression `max(reboot_required{project="x402"}) == 1`, labels `check="reboot-required"`,
-    `severity="warning"` and `shape="level"`;
+- **Owner of reboots and patching on ch-prod-01: stkrolikiewicz**, the explorer's admin. Until
+  now this was open (stellar-x402 ADR 0011: "reboots and patching are shared, and their owner is
+  open"), and the people who can reboot are the explorer's admins (stellar-x402
+  `docs/runbook.md`).
+- **A planned-reboot procedure** in `infra-hetzner/README.md`, next to the unplanned one: a weekly
+  slot, who is told before it, the stack's stop and start, the checks after (ClickHouse, the
+  indexer catching up, x402's facilitator).
+- **Its first use is the reboot x402's task 0115 (its reboot test) needs**, so the rule doesn't
+  start on a host that already owes one.
+
+### The writer (here)
+
+- The `security` role installs `update-notifier-common` (a no-op where the image has it): no role
+  does today.
+- The role checks that the hook (`/etc/kernel/postinst.d/update-notifier`) exists and fails the
+  play if it doesn't: without it the probe writes a fresh 0 forever and `x402-textfile-stale`
+  stays quiet.
+
+### The fact and the rule (stellar-x402, a task of its own there)
+
+- A row in `infra/src/lib/alarms/host.ts`, a `packages/metrics-catalog` entry and a `unit_of()`
+  case in `deploy/libexec/x402-host-probe`, whose `emit()` refuses an unknown name. It writes
+  `reboot_required` (1 when `/var/run/reboot-required` exists, 0 otherwise) to the textfile and an
+  EMF line, so it is a CloudWatch metric as well. The package names stay on the box
+  (`/var/run/reboot-required.pkgs`), not in a label.
+- `deploy/metrics/rules/x402-production.yml` is generated ("Don't edit", checked in CI), so the
+  rule comes from the same source:
+  - expression `reboot_required == 1 and on() time() - node_boot_time_seconds > 10*86400`: the
+    flag set and no reboot for 10 days, i.e. a weekly slot missed;
+  - labels `check="reboot-missed"`, `severity="warning"`, `shape="level"`; re-arm answer: the
+    reboot clears it;
   - the description says the box is shared with the explorer and ClickHouse, names
-    `cat /var/run/reboot-required.pkgs` and the planned-reboot procedure;
-  - re-pinned in soroban-infrastructure (`x402_rules_commit`, `x402_rules_sha256`).
-- **Why no cooldown.** The shared route repeats a standing `warning` every 24 hours, which is the
-  once-a-day reminder this task wanted, with no sentinel file. The alert resolves after the reboot
-  removes the file.
-- **Silence.** If the probe stops, `x402-textfile-stale` fires, so a stale 0 can't read as "no
-  reboot needed".
+    `cat /var/run/reboot-required.pkgs` and the planned-reboot procedure.
+- A Grafana panel shows `reboot_required` and the days since boot.
+- The re-pin in soroban-infrastructure (`x402_rules_commit`, `x402_rules_sha256`) restarts the
+  whole VM stack; that task names who runs it and the order (stellar-x402 merge, pin, playbook).
+
+### Why not alarm on the flag itself
+
+Noble shipped 6 security kernels in 3 months, so the flag returns about every 15 days. A `level`
+warning repeats every 24 hours on the shared route: about 7 posts a month with a weekly reboot,
+up to 30 without one, and it would fire on day one. ADR 0054's rule 2 sends a standing condition
+to a dashboard unless policy forces it to zero; the weekly slot is that policy, so the rule pages
+on the slot missed, not on the flag.
+
+**Silence.** If the probe stops, `x402-textfile-stale` fires, so a stale 0 can't read as "no
+reboot needed".
 
 ## Acceptance Criteria
 
-- [ ] Touching `/var/run/reboot-required` on the box fires `x402-reboot-required` into
-      `#stellar-x402-bot` within minutes, and removing it resolves the alert (drilled once in a
-      quiet window; ADR 0062, rule 5).
-- [ ] x402's host probe test covers both values of `reboot_required`.
-- [ ] `update-notifier-common` is installed by the `security` role.
+- [ ] The owner is recorded and the planned-reboot procedure is in `infra-hetzner/README.md`,
+      used once (x402's 0115 reboot) before the rule is pinned.
+- [ ] The stellar-x402 task is done: probe, catalog, `host.ts` row, the probe's test covering both
+      values of `reboot_required`, the panel, and the re-pin in the order it names.
+- [ ] The rule fired once into `#stellar-x402-bot` from a drill series and resolved (ADR 0062,
+      rule 5).
+- [ ] `update-notifier-common` is installed by the `security` role, and the play fails when the
+      hook is missing.
 - [ ] Re-running the playbook with no change is a no-op.
 - [ ] **API types regenerated** — N/A — this task does not touch `crates/api/**`,
       `Cargo.{toml,lock}`, or `libs/api-types/**`.
-- [ ] **Docs updated** — `infra-hetzner/README.md` operating-model section: what the alert means
-      and how to acknowledge it (a planned reboot); stellar-x402 `docs/monitoring.md` gets the
-      rule's section.
+- [ ] **Docs updated** — `infra-hetzner/README.md`: the planned-reboot procedure and what the
+      alert means; stellar-x402 `docs/monitoring.md` gets the rule's section.
 
 ## Out of Scope
 
 - Automatically performing the reboot from the alert path: the whole point of 0227's
   manual-reboot stance is an operator in the loop.
-- A webhook, mail relay or cron of its own: ADR 0062 replaces them with the probe check and the
+- A webhook, mail relay or cron of its own: ADR 0062 replaces them with the probe metric and the
   rule.
+- An alarm on the flag itself (above).
