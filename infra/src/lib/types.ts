@@ -1,3 +1,5 @@
+import { x402Errors, type X402Config } from './x402.js';
+
 /**
  * Environment-specific configuration for the CDK infrastructure.
  *
@@ -271,6 +273,9 @@ export interface EnvironmentConfig {
    * domain. Same mTLS as the Cloudflare domain.
    */
   readonly sorobanscanApiDomainName?: string;
+
+  /** The paid routes under `/x402/v1/` (task 0682): see `./x402.ts`. */
+  readonly x402?: X402Config;
 
   /**
    * Hands `/api/` to the separate API hub app (task 0680), in two stages.
@@ -780,6 +785,8 @@ export function validateConfig(config: EnvironmentConfig): void {
         `cloudflareApiCertificateArn (got a placeholder).`
     );
   }
+
+  errors.push(...x402Errors(config.x402, config.stellarNetworkPassphrase));
 
   // The sorobanscan.com API domain is all or nothing: a name without a
   // certificate (or the reverse) is a half-edited env file.
