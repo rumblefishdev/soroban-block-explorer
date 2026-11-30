@@ -2,7 +2,7 @@
 id: '0682'
 title: 'Sell three data routes per request through x402 (testnet)'
 type: FEATURE
-status: active
+status: completed
 related_adr: ['0048']
 related_tasks: ['0277', '0677']
 tags: [effort-medium, priority-medium, layer-backend, layer-infra, x402]
@@ -10,6 +10,10 @@ links:
   - https://github.com/rumblefishdev/stellar-x402/blob/develop/lore/1-tasks/active/0041_FEATURE_example-integrations.md
   - https://github.com/rumblefishdev/stellar-x402/tree/develop/packages/sdk/rust
 history:
+  - date: 2026-11-30
+    status: completed
+    who: adamkoot
+    note: "Merged as #765 (b2cd1b8f), not deployed; the live paid run is stellar-x402 0041's."
   - date: 2026-11-27
     status: active
     who: adamkoot
@@ -51,14 +55,14 @@ its first way in for a caller without one.
 
 ## Acceptance Criteria
 
-- [ ] Without `X402_PAY_TO`, or with settings that name another network than the one indexed,
+- [x] Without `X402_PAY_TO`, or with settings that name another network than the one indexed,
       the paid paths do not exist
-- [ ] An unpaid request to a paid route answers 402 with the terms and the catalog listing,
+- [x] An unpaid request to a paid route answers 402 with the terms and the catalog listing,
       with no key and no session, only through Cloudflare; every other route keeps its gate
-- [ ] An answer with nothing in it is an error that is not charged: 503 `heavy_unavailable`
+- [x] An answer with nothing in it is an error that is not charged: 503 `heavy_unavailable`
       for a transaction whose archive part could not be read, 404 `no_data` for a
       `parse_error` transaction, an empty events page or a null interface
-- [ ] Testnet's gateway gives the prefix its own request limit; production maps nothing
+- [x] Testnet's gateway gives the prefix its own request limit; production maps nothing
 - [x] **Docs updated** — `docs/architecture/backend/backend-overview.md` (§6.3, the gate's
       opt-outs) and `infrastructure/infrastructure-overview.md` (the method limit)
 - [x] **API types regenerated** — N/A: the paid routes are not in the OpenAPI document, and
@@ -110,7 +114,6 @@ its first way in for a caller without one.
    place, and each request to them is a `5xx`.
 10. **Six stale infra tests had to be fixed first** (`test(lore-0680)`, its own pull request):
     they failed on `develop` since 2026-11-23 and the hooks run them for every commit here.
-
 11. **No facilitator API key setting** (the plan's `X402_FACILITATOR_API_KEY`). Our
     facilitator asks for one on pubnet only, and this deployment sells testnet.
 12. **The 5xx alarm counts the paid routes** (stellar-x402 0041's decision 11 asked it not
