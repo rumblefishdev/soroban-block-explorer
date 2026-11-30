@@ -92,17 +92,32 @@ or WAT, never an error page.
   result** (or a "too heavy" marker). The API only reads. Needs a table or
   column next to `wasm_programs`, an ingestion step with its own function, and
   a backfill of ~3,300 hashes. Removes the timeout, the slots and the
-  per-request work.
+  per-request work. Estimate: 3–5 days; schema, infra and a backfill.
+  Who does it: no peer source found.
 - **B — a separate decompile Lambda the API invokes synchronously**, with its
   own memory and timeout. Its OOM or timeout comes back as an invoke error,
   which the API maps to `decompile_failed`. New CDK function and IAM; the
-  runaway-thread problem goes with the separate environment.
+  runaway-thread problem goes with the separate environment. Estimate:
+  10–16 h; adds a cold start. Who does it: the Rust Playground runs untrusted
+  work in a container with memory and time limits
+  ([README](https://github.com/rust-lang/rust-playground), "Resource Limits");
+  no peer found that bounds it inside the serving process.
 - **C — a child process in the API Lambda** with `RLIMIT_AS` and a kill at
-  the deadline. Whether `setrlimit` works on Lambda is unverified; adds a
-  spawn per request and packaging of a second binary.
+  the deadline. Whether `setrlimit` works on Lambda is unverified (Lambda
+  documents child processes, nothing on rlimits); adds a spawn per request
+  and packaging of a second binary. Estimate: 8–12 h plus a canary.
+  Who does it: no peer source found.
 - **D — a deny-list of the 13 known hashes served WAT directly, plus the
-  frontend treating a 502 on this route as `decompile_failed`.** Cheapest;
-  misses every heavy hash uploaded later.
+  frontend treating a 502 on this route as `decompile_failed`.** Cheapest
+  (2–3 h); misses every heavy hash uploaded later, and the list needs a
+  re-sweep after each `soroban-ret` bump. Who does it: no peer source found.
+- **Upstream:** a time or memory budget in `DecompileOptions` would make the
+  in-process call safe; no such option or open issue exists in
+  `Inferara/soroban-ret` (open issues read 2026-11-12).
+
+**Leaning, 2026-11-12: B.** It gives the user and the API the same result as
+A without a schema change or a backfill (about 2 days instead of 4), and
+A stays open later because the output is fixed per `wasm_hash`. Not decided.
 
 The frontend change in D (502 → WAT) is small and useful under any option.
 
