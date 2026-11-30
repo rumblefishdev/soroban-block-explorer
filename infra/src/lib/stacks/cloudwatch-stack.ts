@@ -136,6 +136,11 @@ export class CloudWatchStack extends cdk.Stack {
       slackWorkspaceId,
       slackChannelId,
       notificationTopics: [alarmTopic],
+      // ERROR, not NONE: a delivery the channel refused (2026-11-20..25 the
+      // Slack app was removed and Amazon Q got `account_inactive`) must leave
+      // a trace in /aws/chatbot/<name> (us-east-1). NONE left the log group
+      // empty while prices' and x402's, at ERROR, recorded it. Task 0683.
+      loggingLevel: chatbot.LoggingLevel.ERROR,
       role: new iam.Role(this, 'ChatbotRole', {
         assumedBy: new iam.ServicePrincipal('chatbot.amazonaws.com'),
         managedPolicies: [
