@@ -20,8 +20,10 @@
   The endpoint accepts **no authentication of any kind**, so any
   container on the Compose network can read it. It is not
   published on the host (`docker-compose.prod.yml`). A scraper
-  reaches it as `clickhouse:9363` over the Compose network
-  (ADR 0062, decision 2); sharing the container's network namespace
+  reaches it as `clickhouse:9363` from a metrics network that only
+  it and `clickhouse` join (ADR 0062, decision 2), never from the
+  Compose network: there `dev_shared` (admin, no password) accepts
+  172.30.0.0/16 on 8123. Sharing the container's network namespace
   buys nothing and strands the scraper on every `clickhouse`
   restart.
 

@@ -7,6 +7,8 @@ related_tasks:
   [
     '0237',
     '0476',
+    '0583',
+    '0683',
     '0428',
     '0488',
     '0447',
@@ -32,7 +34,8 @@ history:
       Drafted to supersede ADR 0054 (`0054_one-alarm-engine-and-three-rules-for-alarms.md`) now
       that a monitoring VM runs outside ch-prod-01 (stellar-x402 ADR 0011, task 0139). The first
       draft added an explorer metrics agent beside ClickHouse, a data-check exporter and a
-      textfile exporter (tasks 0681–0683, PR #763).
+      textfile exporter (tasks numbered 0681–0683 in commit `cf2d207b` on PR #763, never merged;
+      those ids now belong to other tasks).
   - date: 2026-11-27
     status: proposed
     who: stkrolikiewicz
@@ -40,9 +43,21 @@ history:
       Slimmed after Karol's review on PR #762. The demand behind the machinery was 0237 and
       0476: 0476 stays closed by 0428's decision, with a ready CloudWatch design, and ClickHouse's
       disk is already alarmed (`prices-production-ch-disk-free`). Decision 2 (the explorer's own
-      agent) is replaced by "nothing new runs for the explorer", 0681–0683 are dropped, and rule 1
-      gains an exception for facts that must page when the VM can't. Checked on ch-prod-01: the
-      ClickHouse metrics endpoint listens on `0.0.0.0:9363`, not the container's loopback.
+      agent) is replaced by "nothing new runs for the explorer", the first draft's tasks are
+      dropped, and rule 1 gains an exception for facts that must page when the VM can't.
+      Checked on ch-prod-01: the ClickHouse metrics endpoint listens on `0.0.0.0:9363`, not the
+      container's loopback.
+  - date: 2026-11-30
+    status: proposed
+    who: stkrolikiewicz
+    note: >
+      After Karol's second review on PR #762, which replayed 13 incidents against it. Amends
+      ADR 0054's rule 1 instead of superseding 0054, so its "Considered and withdrawn" list stays
+      where the code cites it. The exception names a route per kind of fact (an mTLS Lambda for
+      what ClickHouse serves over SQL, x402's CloudWatch agent for a host fact). 0476 is closed on
+      its own, with 0583 as its return condition. A future ClickHouse scrape joins a metrics
+      network, not the Compose network. CloudWatch's delivery path going silent without a
+      deploy (the Slack app removed 11-20..25) is left to task 0683.
 ---
 
 # ADR 0062: Two alarm engines by where a signal starts, with ADR 0054's rules for both
@@ -50,16 +65,20 @@ history:
 **Related:**
 
 - [ADR 0054: one alarm engine and three rules](./0054_one-alarm-engine-and-three-rules-for-alarms.md)
-  (not `0054_concurrent-clickhouse-reads.md`, which shares its id): its rule 1 is replaced; its
-  rules 2–5 are restated below and hold for both engines
+  (not `0054_concurrent-clickhouse-reads.md`, which shares its id): its rule 1 is amended here;
+  0054 stays in force, with its rules 2–5 (restated below, for both engines) and its "Considered
+  and withdrawn" list
 - [Task 0428](../1-tasks/archive/0428_OPS_alert-on-accounts-recent-mv-refresh-failure.md): the
-  refresh alarm closed by decision, with its return conditions and its design
+  `accounts_recent` refresh alarm closed by decision; its design is the one 0476 would use
 - [Task 0237: reboot-required alert](../1-tasks/backlog/0237_FEATURE_reboot-required-notification.md),
   the one host fact this ADR places now
-- [Task 0476: alert on a stalled `balance_aggregates_mv` refresh](../1-tasks/backlog/0476_OPS_balance-aggregates-refresh-alert.md),
-  under 0428's decision
+- [Task 0476: alert on a stalled `balance_aggregates_mv` refresh](../1-tasks/archive/0476_OPS_balance-aggregates-refresh-alert.md),
+  closed on its own, with [0583](../1-tasks/backlog/0583_PERF_balance-aggregates-mv-half-the-cpu.md)
+  as its return condition
 - [Task 0488](../1-tasks/backlog/0488_OPS_backfill-must-not-starve-production.md), whose step 4
   plans a disk and a lag alarm
+- [Task 0683](../1-tasks/backlog/0683_OPS_external-witness-for-the-cloudwatch-slack-path.md):
+  an external witness for CloudWatch's delivery path, ADR 0054's return condition for it met
 - Tasks 0671–0674: CloudWatch-side work under ADR 0054's rules; their "In force" lines point here
   once this ADR is accepted
 - stellar-x402 ADR 0011 ("Logs, metrics and alerts") and task 0139; soroban-infrastructure
@@ -96,11 +115,13 @@ What the explorer was waiting on:
 
 - **0237:** `/var/run/reboot-required` on ch-prod-01, a host fact. The task proposed its own Slack
   webhook and a cooldown file.
-- **0476:** a stalled `balance_aggregates_mv` refresh. 0428 measured the same class on all 8
-  refreshable views (0 exceptions over 29 days, a refresh in every hour of the view's life) and
-  closed the alarm by decision, with two return conditions (a silent refresh failure observed,
-  or 0447 raising `REFRESH EVERY`) and a design for its return: `now() - last_success_time`
-  published from the indexer's existing CloudWatch call. Neither condition is met.
+- **0476:** a stalled `balance_aggregates_mv` refresh. 0428 closed the same class of alarm for
+  `accounts_recent` by decision: that view's `part_log` showed a refresh in every hour over 29
+  days, and one `view_refreshes` snapshot showed no exception on any of the 8 refreshable views.
+  It left a design for a return: `now() - last_success_time` published from the indexer's
+  existing CloudWatch call. Its return condition (b), 0447 raising `REFRESH EVERY`, can't happen
+  any more (rejected 2026-09-25). What changed for `balance_aggregates_mv` is 0583: the view
+  takes about half the CPU, and refreshing it less often is that task's first option.
 - **ClickHouse's disk:** already alarmed, as `prices-production-ch-disk-free` (`Prices/Rollup`,
   20% free) and by `x402-disk-root` on the same filesystem.
 - **ClickHouse's own metrics** (merges, failed queries): no task needs them yet. The endpoint is
@@ -120,7 +141,8 @@ x402.
 
 ## Decision
 
-**1. Each signal has one engine, chosen by where it starts.** This replaces ADR 0054's rule 1.
+**1. Each signal has one engine, chosen by where it starts.** This amends ADR 0054's rule 1; the
+rest of 0054 stays in force.
 
 - **Components emit metrics, or a host probe writes a textfile; none notifies a human.** No other
   notifier (a webhook, an email relay, a cron that posts) is added for any signal.
@@ -132,23 +154,39 @@ x402.
 - **Host facts and ClickHouse's own metrics go to Prometheus on the monitoring VM.** They are
   read on the host, by x402's agent, and no new Lambda is written to read one.
 - **Exception: a fact that must page when the VM can't goes to CloudWatch.** A whole-Hetzner
-  outage or a dead VM silences the VM's path, so a fact whose alarm has to survive that is read
-  by a Lambda over mTLS, as stellar-prices-api's `rollup-freshness-probe` reads ClickHouse, with
-  no AWS credential on the host. stellar-x402 made the same call for OpenBao's audit disk (its
-  ADR 0011, "it must page when the VM can't"). The rule that places such a fact names why.
+  outage or a dead VM silences the VM's path, so a fact whose alarm has to survive that goes to
+  CloudWatch by the route its kind allows:
+
+  - a fact ClickHouse serves over SQL is read by a Lambda over mTLS, as stellar-prices-api's
+    `rollup-freshness-probe` reads ClickHouse, with no AWS credential on the host;
+  - a host fact is sent by the CloudWatch agent x402 already runs on ch-prod-01 with its Roles
+    Anywhere credential, as x402 does for OpenBao's audit disk (its ADR 0011:649-650, "it must
+    page when the VM can't").
+
+  Neither route is built until a fact needs it, and the rule that places such a fact names why.
+
 - **No signal goes through both**, except a fact that already has an alarm on each side for its
   own reason, such as the disk above.
 
 **2. Nothing new runs for the explorer.** ADR 0011's single agent stays the only writer on the VM.
 
-- **0237** becomes one more check in x402's host probe and one rule beside `x402-disk-root`: a
-  pending reboot is a fact about the shared host, which x402's probe and rules already cover. The
-  explorer's `security` role keeps what writes the flag (task 0227). To be agreed in stellar-x402
-  (Open, below).
-- **0476** stays under 0428's decision. When a return condition is met, it is built as 0428
-  designed it, on the CloudWatch path.
+- **0237** becomes a `reboot_required` metric in x402's host probe, a dashboard panel and one rule
+  for a missed reboot slot: a pending reboot is a fact about the shared host, which x402's probe
+  and rules already cover. In stellar-x402 that is a row in `infra/src/lib/alarms/host.ts`, a
+  `packages/metrics-catalog` entry and a `unit_of()` case in the probe; the rule file is
+  generated. The explorer's `security` role keeps what writes the flag (task 0227) and checks
+  that the hook exists, since without it the probe writes a fresh 0 forever. Its gate is an
+  owner for reboots and a written planned-reboot procedure (task 0237).
+- **0476** is closed on its own. Its return condition is 0583 changing `balance_aggregates_mv`'s
+  refresh; it is then built with 0428's design, on the CloudWatch path.
 - **ClickHouse's own metrics** wait for a task that needs them. That task makes x402's agent scrape
-  `clickhouse:9363` over the Compose network, not through ClickHouse's network namespace, with:
+  `clickhouse:9363`, with:
+  - the scraper on a metrics network that only it and `clickhouse` join, which no `<networks>`
+    ACL admits: on the Compose network (172.30.0.0/16) `dev_shared`, an admin with
+    `<no_password/>`, accepts it on 8123, and stellar-x402 ADR 0011 keeps its containers off that
+    network for this reason;
+  - a target-down rule for the `project="explorer"` job, since `x402-target-down` selects
+    `project="x402"` only;
   - `project="explorer"` set by the job's relabelling, so the explorer's alerts don't read as
     x402's;
   - an allowlist of metric names and a `sample_limit` on the job, since a CPX12 holds about
@@ -205,7 +243,7 @@ with what each means on the VM:
   0476 is closed by a measurement, with a design for its return that needs no new component.
   ClickHouse's disk is alarmed twice already. A second agent, a data-check exporter, a textfile
   exporter, a ClickHouse user, a client certificate and their drills (roughly 45–70 hours across
-  the first draft's 0681–0683) would serve none of them better.
+  the first draft's three tasks) would serve none of them better.
 - Rule 1 still settles where the next signal goes, which is what ADR 0054 left open. AWS-side
   signals gain nothing by moving: Prometheus can't scrape a Lambda, and pulling the explorer's
   ~25 alarm metrics into the VM would cost $2–11 a month and add `cloudwatch_exporter`'s 600 s
@@ -216,7 +254,7 @@ with what each means on the VM:
 
 ## Alternatives Considered
 
-### Alternative 1: Keep ADR 0054
+### Alternative 1: Keep ADR 0054 unchanged
 
 **Description:** ADR 0054's pointer for 0237, a healthchecks.io-style ping from a host timer, and
 CloudWatch for the rest.
@@ -232,7 +270,7 @@ CloudWatch for the rest.
 
 **Description:** A Prometheus agent in ClickHouse's network namespace as a second writer on the
 VM, a data-check exporter with a read-only ClickHouse user, and a textfile-only node_exporter with
-a host timer (tasks 0681–0683).
+a host timer (three tasks in commit `cf2d207b`, never merged).
 
 **Cons:**
 
@@ -244,6 +282,14 @@ a host timer (tasks 0681–0683).
 
 **Decision:** REJECTED. Revisit when the explorer has enough host or ClickHouse signals that
 x402's agent and host probe can't carry them.
+
+### Alternative 2b: Supersede ADR 0054 (this ADR's second draft)
+
+**Cons:** It drops 0054's "Considered and withdrawn" list, kept "so they are not re-proposed
+without new evidence", which `cloudwatch-stack.ts`, `ingestion-alarms.ts` and
+`docs/runbooks/health.md` cite. What this ADR changes is rule 1 only.
+
+**Decision:** REJECTED. Amend 0054's rule 1 instead.
 
 ### Alternative 3: Move every explorer alarm to Prometheus
 
@@ -280,8 +326,8 @@ Alternative 1b, stellar-x402 ADR 0011).
 
 ### Positive
 
-- 0237 gets an engine for the cost of one probe check and one rule, with no webhook and no
-  cooldown file.
+- 0237 gets an engine for the cost of one probe metric, a panel and one rule, with no webhook and
+  no cooldown file.
 - The next host or ClickHouse signal has a ruling and a path that already runs.
 - Nothing new to deploy, secure or drill on ch-prod-01 for the explorer.
 
@@ -293,19 +339,24 @@ Alternative 1b, stellar-x402 ADR 0011).
 - The explorer's host alarms are x402's rules in x402's channel, so the explorer's operators read
   `#stellar-x402-bot` for them.
 - The explorer depends on a VM and an agent this repository doesn't run.
-- CloudWatch's path still has no external witness, as in ADR 0054.
+- CloudWatch's path still has no external witness. ADR 0054's return condition for one, "a break
+  that a deploy-time check cannot see", was met on 11-20..25: the Slack app was removed by hand,
+  with no deploy for rule 5 to catch, and a 44-minute production stall on 11-22 reached no one
+  (08-18's mute was a deploy, rule 5's class). Neither engine here witnesses that, and the VM's
+  heartbeat ends at Amazon Q too, so it is left to task 0683.
 
 ---
 
 ## Open / Pending (gates proposed → accepted)
 
-- [ ] 0237 agreed in stellar-x402: the probe check, the rule beside `x402-disk-root`, and ADR
-      0011's sentence on its agent scraping ClickHouse left as it is.
-- [ ] 0237's rule fired once into the channel from a touched `/var/run/reboot-required` (rule 5).
+- [ ] 0237's stellar-x402 task opened: the `host.ts` row, the `metrics-catalog` entry, the
+      `unit_of()` case, and who runs the re-pin in what order; ADR 0011's sentence on its agent
+      scraping ClickHouse left as it is.
+- [ ] 0237's owner for reboots and planned-reboot procedure written (task 0237's gate).
 - [ ] 0488 step 4 reread under rule 1: its disk alarm already exists twice; its lag alarm is a
       Lambda measure, so CloudWatch.
-- [ ] On acceptance, ADR 0054 (`0054_one-alarm-engine-and-three-rules-for-alarms.md`) marked
-      `superseded` with `by: '0062'`, and the "In force" lines of 0671–0674 repointed to 0062.
+- [ ] On acceptance, ADR 0054 (`0054_one-alarm-engine-and-three-rules-for-alarms.md`) gets a
+      history note that 0062 amends its rule 1, and the "In force" lines of 0671–0674 cite both.
 
 ---
 
@@ -331,5 +382,5 @@ Alternative 1b, stellar-x402 ADR 0011).
   `deploy/metrics/rules/x402-production.yml`
 - soroban-infrastructure `monitoring/README.md` and `monitoring/ansible/roles/monitoring/files/alertmanager.yml`
 - stellar-prices-api `packages/rollup-freshness-probe/` (`mv_drift.rs`, `refresh_waits.rs`)
-- Karol's review on PR #762 (2026-11-26) and the reply (2026-11-27)
+- Karol's reviews on PR #762 (2026-11-26, 2026-11-30) and the reply (2026-11-27)
 - [ADR 0054](./0054_one-alarm-engine-and-three-rules-for-alarms.md)

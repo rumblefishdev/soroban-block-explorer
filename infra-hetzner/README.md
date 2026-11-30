@@ -685,6 +685,7 @@ maintenance window; not for rapid incident response.
   Lambdas out of the VPC, and move Galexie to a public subnet —
   tracked separately as part of the AWS-side cutover.
 - A Prometheus scrape of ClickHouse + a dashboard (ADR 0062). The
-  CH metrics endpoint listens on `:9363` inside the container,
-  reachable over the Compose network, not published on the host.
+  CH metrics endpoint listens on `:9363` inside the container and
+  is not published on the host; the scraper joins a metrics network
+  shared only with `clickhouse`, not the Compose network.
 - Borg restore drill (separate operational task).
