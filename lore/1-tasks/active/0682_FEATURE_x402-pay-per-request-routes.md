@@ -114,14 +114,33 @@ its first way in for a caller without one.
     facilitator asks for one on pubnet only, and this deployment sells testnet.
 12. **The 5xx alarm counts the paid routes** (stellar-x402 0041's decision 11 asked it not
     to). The gateway's metric has no per-path dimension and the stage has no access log. It
-    sees a facilitator that cannot be read, an archive read that failed, and a gateway `504`.
-    A `parse_error` transaction answers `404 no_data`, not `503`: it never gets its archive
-    part, and a `503` there would let any caller fire the alarm at will.
+    sees a facilitator a cold instance cannot read, an archive read that failed (logged at
+    `error` with the path), and a gateway `504`. A warm instance answers an outage with `402`
+    (`x402.rs`'s module doc); the facilitator's own alarms watch it. A `parse_error`
+    transaction answers `404 no_data`, not `503`: it never gets its archive part, and a `503`
+    there would let any caller fire the alarm at will. Other rows come from the same ledger
+    objects the archive serves, so a part that can never be read is a data defect the alarm
+    should report.
 13. **The 25 s timeout is per call to the facilitator, not per request** (stellar-x402 0041's
-    decision 14, accepted for testnet). Verify, the handler and settle together can pass the
-    gateway's 29 s: the buyer then gets `504` while the payment can still land.
+    decision 14, accepted for testnet). `/supported` (5 s, once), verify, the handler, settle
+    and a second settle after `settlement_pending` together can pass the gateway's 29 s: the
+    buyer then gets `504` while the Lambda (30 s) keeps settling, the payment can land, and the
+    same `PAYMENT-SIGNATURE` cannot fetch the answer again. A settlement still pending after
+    the second settle logs an `error`. Synth refuses `stellar:pubnet` until stage 2.
+14. **The x402 settings and their validation are in `infra/src/lib/x402.ts`**, since
+    `types.ts` is past the size limit. Synth checks `payTo` as the Lambda does (strkey
+    version and checksum) and compares the passphrase exactly.
 
 ## Future Work
 
-- Mainnet data for pubnet USDC on `api.sorobanscan.com`, once the stellar-x402 facilitator
-  serves pubnet; `contracts/{contract_id}/decompiled` as a premium route.
+- Stage 2, mainnet data for pubnet USDC on `api.sorobanscan.com`, once the stellar-x402
+  facilitator serves pubnet (stellar-x402 0126). Synth refuses `stellar:pubnet` until then.
+  It needs one deadline for the whole paid request in the stellar-x402 crate (settle gets
+  what is left, a paid answer is never lost; decision 13), the facilitator's API key and URL
+  as settings, and monitoring that tells a facilitator outage from ours (decision 12).
+- For the stellar-x402 crate: a cold instance that cannot read `/supported` answers
+  `500`/`502` with no `Retry-After` (`503` with one would say "down for now"); `lazy` keeps
+  the first successful `/supported` even when it does not list the network; a `/settle` that
+  fails in transport after the facilitator received it answers `402 settlement_failed` while
+  the transfer may land.
+- `contracts/{contract_id}/decompiled` as a premium route.
