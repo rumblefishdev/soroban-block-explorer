@@ -78,8 +78,9 @@ its first way in for a caller without one.
   first four sends a paid request through `x402::sell` (the layers every route gets) to a
   handler that answers a marked `200` and to one that answers data: the first is a `404` and
   `/settle` is never asked, the second a `200` with `PAYMENT-RESPONSE` and one settlement.
-- Not run here: the three keyed handlers' own marks with real data. They need the testnet
-  ClickHouse, so they are stellar-x402 0041's evidence run after the testnet deploy.
+- Run locally 2026-11-30 on real testnet rows, facilitator mocked: data → `200`, one settle;
+  no events, a SAC's null interface, a missing archive part, a `parse_error` row (set by hand,
+  restored) → `404`/`503`, no settle. The live paid run is stellar-x402 0041's.
 
 ## Design Decisions
 
