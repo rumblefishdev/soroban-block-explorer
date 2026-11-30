@@ -57,7 +57,10 @@ history:
       what ClickHouse serves over SQL, x402's CloudWatch agent for a host fact). 0476 is closed on
       its own, with 0583 as its return condition. A future ClickHouse scrape joins a metrics
       network, not the Compose network. CloudWatch's delivery path going silent without a
-      deploy (the Slack app removed 11-20..25) is left to task 0683.
+      deploy (the Slack app removed 11-20..25) is left to task 0683. Karol approved the same
+      day; his three notes for the tasks that build on it are in decisions 1 and 2 (x402's
+      `PutMetricData` scope, the metrics network's pinned subnet and `default`'s `::/0`) and in
+      task 0683 (us-east-1).
 ---
 
 # ADR 0062: Two alarm engines by where a signal starts, with ADR 0054's rules for both
@@ -161,7 +164,9 @@ rest of 0054 stays in force.
     `rollup-freshness-probe` reads ClickHouse, with no AWS credential on the host;
   - a host fact is sent by the CloudWatch agent x402 already runs on ch-prod-01 with its Roles
     Anywhere credential, as x402 does for OpenBao's audit disk (its ADR 0011:649-650, "it must
-    page when the VM can't").
+    page when the VM can't"). That agent's role allows `PutMetricData` only in x402's namespace
+    (stellar-x402 `infra/src/lib/stacks/telemetry-stack.ts:86-92`), so the first explorer fact on
+    this route widens it there first.
 
   Neither route is built until a fact needs it, and the rule that places such a fact names why.
 
@@ -184,7 +189,9 @@ rest of 0054 stays in force.
   - the scraper on a metrics network that only it and `clickhouse` join, which no `<networks>`
     ACL admits: on the Compose network (172.30.0.0/16) `dev_shared`, an admin with
     `<no_password/>`, accepts it on 8123, and stellar-x402 ADR 0011 keeps its containers off that
-    network for this reason;
+    network for this reason. The network gets a pinned subnet: Docker's default address pool on
+    ch-prod-01 is empty, since the Compose network's 172.30.0.0/16 takes it (stellar-x402 task
+    0026 hit this). "No ACL admits it" holds only once `default` stops admitting `::/0`;
   - a target-down rule for the `project="explorer"` job, since `x402-target-down` selects
     `project="x402"` only;
   - `project="explorer"` set by the job's relabelling, so the explorer's alerts don't read as

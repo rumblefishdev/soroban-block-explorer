@@ -5,7 +5,7 @@ type: OPS
 status: backlog
 related_adr: ['0054', '0062']
 related_tasks: ['0671']
-tags: [priority-medium, effort-small, monitoring, layer-infrastructure]
+tags: [priority-high, effort-small, monitoring, layer-infrastructure]
 links: []
 history:
   - date: '2026-11-30'
@@ -16,6 +16,13 @@ history:
       since June: the one class neither engine witnesses is CloudWatch's delivery path going
       silent without a deploy. ADR 0054's return condition for an external dead-man's switch,
       "a break that a deploy-time check cannot see", was met on 2026-11-20..25.
+  - date: '2026-11-30'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      Priority raised to high on Karol's approval of #762: the gap has already let one
+      production stall through. His notes added: the witness lives in us-east-1, and one can
+      cover prices and x402 too. Step 1 (`ERROR` logging) is PR #766.
 ---
 
 # OPS: external witness for the CloudWatch → Amazon Q → Slack path
@@ -47,8 +54,13 @@ have caught the last break.
 
 1. **Logging first (small, now).** `loggingLevel: chatbot.LoggingLevel.ERROR` on the
    `SlackChannelConfiguration` in `infra/src/lib/stacks/cloudwatch-stack.ts`, deployed to both
-   environments, verified by rule 5.
-2. **Decide what the witness observes**, against the two breaks on record:
+   environments, verified by rule 5 (PR #766).
+2. **Decide what the witness observes**, against the two breaks on record. Whatever reads Amazon
+   Q's logs lives in **us-east-1**, where Amazon Q writes them: a metric filter belongs to its log
+   group's region, and an alarm watches only its own region's metrics and notifies only its own
+   region's topics. So it is a small stack of its own, not part of the explorer's eu-central-1
+   stacks. The Slack app is one per workspace (its removal silenced the explorer, prices and
+   x402 at once), so one witness can cover all three projects' log groups.
    - Amazon Q's own errors: a metric filter on `/aws/chatbot/*-soroban-explorer-alarms`
      (`account_inactive` and other delivery errors) with an alarm whose action does **not** go
      through Amazon Q (an email subscription on a separate topic). Cheap; catches 11-20, not a
