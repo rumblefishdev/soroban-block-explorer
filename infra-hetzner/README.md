@@ -390,6 +390,75 @@ If the offboarding is hostile (laptop unreturned), the CN
 removal is the immediate access cut — no CA rotation needed, no
 CRL/OCSP infrastructure required.
 
+## Planned reboot (task 0237)
+
+**Owner of reboots and patching on ch-prod-01: stkrolikiewicz.** The
+`security` role installs security updates every day but never reboots
+(`Automatic-Reboot "false"`, task 0227). An update to the kernel, libc or
+systemd leaves `/var/run/reboot-required` and keeps running the old code
+until a reboot; on Ubuntu 24.04 that flag comes back about every 15 days.
+
+**Slot:** weekly, at a time agreed with the teams that run on this box
+(the explorer, stellar-prices-api, stellar-x402). Not agreed yet: until it
+is, each reboot is agreed ahead. stellar-x402's rule for a missed slot
+(its task 0166) is pinned only after the first reboot by this procedure,
+which is also stellar-x402 task 0115's reboot test.
+
+Everything on the box stops for the reboot: ClickHouse (the explorer's API,
+indexer and enrichment, and stellar-prices-api), Caddy, and x402's
+facilitator with its OpenBao and Postgres.
+
+### Before
+
+1. **Is one due?** No file means no reboot this week:
+
+   ```bash
+   ssh deploy@<ch-prod-01-ip> 'test -f /var/run/reboot-required && cat /var/run/reboot-required.pkgs; uptime'
+   ```
+
+2. **Tell the three teams** the day before and again when you start:
+   `#soroban-block-explorer-bot`, `#stellar-x402-bot` and the
+   stellar-prices-api team.
+3. **Nothing else running:** no deploy, no backfill, and not during the
+   Borg backup (Sunday 03:30 UTC, `BORG_CRON_*`).
+4. **Pause the explorer's consumers** with the quick lever in
+   [`docs/deployment.md`](../docs/deployment.md) (disable the event-source
+   mapping of `production-soroban-explorer-indexer` and of
+   `production-soroban-explorer-enrichment-worker`), so no reconcile fails
+   into a DLQ while ClickHouse is down. The indexer resumes from its cursor.
+5. **Note x402's state:** `systemctl list-units 'x402*'` and the
+   `/supported` check (stellar-x402 `docs/runbook.md`, "Reboots and Docker
+   upgrades": nothing else to do for x402 beforehand).
+
+### Reboot
+
+```bash
+ssh deploy@<ch-prod-01-ip> 'sudo systemctl reboot'
+```
+
+The pages that follow are expected, one each (ADR 0054 rule 4): the
+explorer's `ingestion-stall` and `api-gateway-5xx`, stellar-prices-api's
+ClickHouse-side alarms, x402's uptime probe and the monitoring VM's target
+rules. Each one recovers when its side is back.
+
+### After
+
+1. **ClickHouse and Caddy** are up by themselves (`restart: unless-stopped`):
+   run [Post-deploy verification](#post-deploy-verification).
+2. **x402** came back by itself: `systemctl list-units 'x402*'` all
+   active, `bao status` says `Sealed false`, `/supported` answers 200
+   (stellar-x402 `docs/runbook.md`, "Reboots and Docker upgrades").
+3. **The flag is gone:** `test ! -f /var/run/reboot-required && uptime`.
+4. **Resume** both event-source mappings (`--enabled`), then watch
+   `production-ingestion-stall` go back to OK and run the continuity query
+   in [`docs/runbooks/health.md`](../docs/runbooks/health.md).
+5. **Tell the teams** it is done, and record the date and anything that
+   needed a hand in task 0237.
+
+If the box does not come back, [Box is unreachable](#box-is-unreachable-kernel-panic--hardware-fault).
+If an x402 unit stays down: its `journalctl -u`, and a fix by pull request
+in stellar-x402, never an edit on the server.
+
 ## Disaster recovery
 
 ### Box is unreachable (kernel panic / hardware fault)

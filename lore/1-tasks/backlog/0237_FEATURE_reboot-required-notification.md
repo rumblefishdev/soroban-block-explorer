@@ -126,8 +126,8 @@ reboot needed".
 
 ## Acceptance Criteria
 
-- [ ] The owner is recorded and the planned-reboot procedure is in `infra-hetzner/README.md`,
-      used once (x402's 0115 reboot) before the rule is pinned.
+- [ ] The owner is recorded and the planned-reboot procedure is in `infra-hetzner/README.md`
+      (both done 2026-12-01), used once (x402's 0115 reboot) before the rule is pinned.
 - [ ] The stellar-x402 task is done: probe, catalog, `host.ts` row, the probe's test covering both
       values of `reboot_required`, the panel, and the re-pin in the order it names.
 - [ ] The rule fired once into `#stellar-x402-bot` from a drill series and resolved (ADR 0062,
