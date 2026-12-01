@@ -17,6 +17,10 @@ history:
     status: mature
     who: stkrolikiewicz
     note: 'Production read again: 8 messages arrived after 11-19 without a page'
+  - date: 2026-11-30
+    status: mature
+    who: stkrolikiewicz
+    note: 'Production read a third time: 11 more messages, the same two error types'
 ---
 
 # What the enrichment DLQs held on 2026-11-19, and what the testnet redrive showed
@@ -170,3 +174,36 @@ around 12-03 19:04 UTC.
   run fetches again.
 - **The data still doesn't need the messages.** A timeout writes no row (`retry candidate (no
 row written)`: 6 lines each for `XLM` on 11-19 and `USAT` on 11-22, nothing after either).
+
+## Production, read again on 2026-11-30
+
+Production was still in ALARM since 11-05 09:50. Its DLQ held 21 messages: the 10 read on 11-24
+and 11 that arrived after it. None of the 11 paged.
+
+All 21 were received around 08:59 UTC, first with `VisibilityTimeout=30`, then the rest with
+`VisibilityTimeout=60`, so none was deleted. Each was hidden for up to a minute and its
+`ApproximateReceiveCount` went up by one or more. The 11 new ones, matched to the production
+worker's log:
+
+| Sent (UTC)        | Kind            | Key                                                                  | Copies | Worker log (UTC)                                                            |
+| ----------------- | --------------- | -------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------- |
+| 11-25 12:32       | `sep1_assets`   | issuer `-4411800095415930345`, `XRPFLIP`                             | 1      | `timeout fetching stellar.toml from xrpflip.org`, 12:32–12:38               |
+| 11-25 17:04–17:15 | `nft_token_uri` | contract `-5731955624881490446`, tokens `39`, `46`, `50`, `52`       | 1 each | `metadata fetch (gateway.pinata.cloud): error sending request`, 17:04–17:21 |
+| 11-29 02:01–02:03 | `sep1_assets`   | issuer `-7508059445892602454`, `NYSEFLIP`, `USDT`×2, `XLM`, `PAXG`×2 | 6      | `timeout fetching stellar.toml from nyseflip.com`                           |
+
+The NFT contract is the one whose tokens `11` and `25` are in the table for 11-19.
+
+### What it shows
+
+- **No new kind of failure.** The 11 are the two kinds already here: a `stellar.toml` timeout on
+  a scam-looking issuer domain (`*-qfs` on 11-19 and 11-22, `*flip` on 11-25 and 11-29), and
+  Pinata's gateway for the one NFT contract.
+- **The latch cost 11 silent arrivals in six days**, on top of the 8 the 11-24 read found.
+- **The data still doesn't need the messages.** All 11 ended on a fetch error that writes no
+  row, so the runner's default drain fetches them again.
+- **Retention didn't empty the queue when the send times say it would.** On 2026-12-01 at 11:40
+  UTC the production DLQ still held 21 messages (`MessageRetentionPeriod` 1,209,600 s), though
+  token `11`'s `SentTimestamp` is 11-16 21:16 UTC, more than 14 days earlier. `SentTimestamp`
+  is the first send to the source queue; retention evidently counts from somewhere later, so the
+  ages-out dates in this note and the task are upper bounds of urgency, not exact. Testnet held
+  44 the same morning.

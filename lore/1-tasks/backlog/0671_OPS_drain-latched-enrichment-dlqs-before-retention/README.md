@@ -16,6 +16,10 @@ history:
     note: >
       Created from the 2026-11-13 read-only review of CloudWatch in the shared
       AWS account 750702271865. Every figure re-measured on 2026-11-13.
+  - date: '2026-12-01'
+    status: backlog
+    who: stkrolikiewicz
+    note: 'Both DLQs purged, alarms re-armed; NFT drain run (see Stan teraz)'
 ---
 
 # OPS: drain both enrichment DLQs before their messages age out
@@ -39,9 +43,11 @@ task 0520 will lose its test material. This task drains them per
   of 46 came back (`dev.radox.net` 5xx, and a testnet worker without 0520's
   gateway fix). Contents, errors and keys:
   [R-dlq-contents-2026-11-19](notes/R-dlq-contents-2026-11-19.md).
-- Next: purge both DLQs with the note as the record. The backfill runner's
-  default drain refetches every key, so the data doesn't need the messages.
-  Testnet's NFTs after its worker is deployed from `develop`.
+- Done 11-24, 11-30, 12-01: production read twice more (8, then 11 new),
+  both DLQs purged (alarms OK by 11:36:57 UTC, AC 1), NFT drain run;
+  `sep1-assets` not run (103,438 untried keys); NFT cause noted in 0520:
+  [R-purge-and-drain-2026-12-01](notes/R-purge-and-drain-2026-12-01.md).
+- Next: testnet's NFTs after its worker is deployed from `develop`.
 - In force: ADR 0054 rule 2 allows a level alarm on a DLQ only because it
   gets drained (:159-164). `dlq.md` names "cleared because the messages aged
   out" as the failure this rule exists to stop.
@@ -121,8 +127,9 @@ Both alarms are OK and both queues are at 0.
 
 ## Acceptance Criteria
 
-- [ ] Both DLQs reach 0 and both alarms reach OK through a redrive or a
-      recorded purge, not through retention.
+- [x] Both DLQs reach 0 and both alarms reach OK through a redrive or a
+      recorded purge, not through retention (purge 2026-12-01; testnet OK at
+      11:36:17 UTC, production at 11:36:57 UTC).
 - [ ] Every message class is attributed in 0520's notes or here.
 - [ ] `dlq.md` says to redrive once the fix for the cause is deployed, if
       that step turns out to be missing.
