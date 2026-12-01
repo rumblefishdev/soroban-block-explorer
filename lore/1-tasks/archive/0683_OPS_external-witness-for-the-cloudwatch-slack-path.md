@@ -2,7 +2,7 @@
 id: '0683'
 title: 'OPS: external witness for the CloudWatch → Amazon Q → Slack path'
 type: OPS
-status: backlog
+status: completed
 related_adr: ['0054', '0062']
 related_tasks: ['0671']
 tags: [priority-high, effort-small, monitoring, layer-infrastructure]
@@ -31,6 +31,14 @@ history:
       (testnet 18:52, production 18:53 CET; the diff was `LoggingLevel` only). Verified by rule 5:
       `*-api-gateway-5xx` set to ALARM by hand, the post seen in each channel, both back to OK.
       Stays in backlog until the witness is chosen.
+  - date: '2026-12-01'
+    status: completed
+    who: stkrolikiewicz
+    note: >
+      Closed by decision: no external witness for now. Amazon Q's ERROR logs (step 1) record a
+      delivery Slack refuses, and the operator reads them with the alarms in a manual triage.
+      What that leaves uncovered, and when to come back, is in "Decision" below and in ADR
+      0054's Negative consequences. AC 3 (drill) N/A: nothing was built to drill.
 ---
 
 # OPS: external witness for the CloudWatch → Amazon Q → Slack path
@@ -85,9 +93,30 @@ have caught the last break.
 
 - [x] Both explorer Amazon Q configurations log at `ERROR`, deployed and verified by one message
       seen in each channel (2026-11-30, #766).
-- [ ] The witness is chosen, with what it catches and misses written down, and ADR 0054 updated.
-- [ ] The chosen witness drilled once: the break simulated (e.g. a heartbeat withheld) pages
-      through a channel that doesn't depend on Amazon Q.
+- [x] The witness is chosen, with what it catches and misses written down, and ADR 0054 updated
+      (2026-12-01: no external witness; see "Decision").
+- [ ] ~~The chosen witness drilled once~~ N/A: no witness was built.
 - [ ] **API types regenerated** — N/A — no `crates/api/**`, `Cargo.{toml,lock}` or
       `libs/api-types/**` change.
-- [ ] **Docs updated** — `docs/runbooks/health.md`: what the witness's page means and where to look.
+- [ ] ~~**Docs updated** — `docs/runbooks/health.md`~~ N/A: no witness, so no page to explain.
+
+## Decision (2026-12-01)
+
+No external witness for now. Step 1 stays as the only change.
+
+- **What covers the 11-20..25 class:** since 2026-11-30 both explorer configurations log at
+  `ERROR`, so a delivery Slack refuses (`account_inactive`, `channel_not_found`) leaves a line in
+  `/aws/chatbot/*-soroban-explorer-alarms` (us-east-1), as prices' and x402's already did. The
+  operator (stkrolikiewicz) reads those log groups together with every alarm in ALARM in a manual
+  triage. Checked on 2026-12-01: no delivery error in any of the three projects' log groups
+  since 2026-11-25.
+- **What nobody is paged for:**
+  - a delivery that fails between two triages is found at the next one, not when it happens;
+  - the 08-18 class (SNS never publishes) leaves no Amazon Q log line at all. Rule 5 still
+    catches it when a deploy is the cause; a break made outside a deploy above Amazon Q stays
+    invisible.
+- **Why:** the three witness options each add a stack in us-east-1, a second paging channel or a
+  Slack read token, for a break seen twice in four months. The `ERROR` log makes the second
+  break visible after the fact, which is what was missing on 11-22.
+- **Return condition:** another break that reaches no one, or the explorer taking on on-call
+  paging (mainnet operations with a rota). Then step 2's options are the starting point.
