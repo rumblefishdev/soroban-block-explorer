@@ -1,0 +1,195 @@
+---
+name: sorobanscan-api
+description: Use when you need decoded Stellar testnet data from the SorobanScan explorer's index without running an indexer or holding an API key — a transaction with its decoded operations, contract events and invocation tree, a Soroban contract's decoded event history (beyond RPC's retention window), or a contract's public functions with their parameter and return types. Each request is paid per call in testnet USDC through x402 (0.001 USDC), with the stellar-x402 MCP tools or a short @x402/fetch script. Testnet preview.
+license: MIT
+---
+
+# SorobanScan API: pay per request
+
+[SorobanScan](https://sorobanscan.com) is a Stellar block explorer that indexes
+every contract, invocation and event. Rumble Fish runs it. Three of its API
+routes are sold one request at a time through [x402](https://www.x402.org): no
+API key, no account, no sign-up. The caller pays 0.001 USDC a request; the
+[stellar-x402 facilitator](https://x402-facilitator.sorobanscan.com) settles
+the payment on Stellar and pays the network fee.
+
+**Testnet preview.** Today the routes serve the explorer's **testnet** index
+and take **testnet USDC**. Mainnet data comes later.
+
+## When to use this skill
+
+Stellar RPC returns a transaction and its events as XDR, and keeps events for
+a limited window: about 7 days with the default retention. Horizon does not
+decode Soroban calls. Use this API when the task needs, on testnet:
+
+- **A decoded transaction**: its operations, contract events, the contract
+  invocation tree with arguments and return values, and the result code.
+- **A contract's event history**, decoded, newest first, past RPC's window.
+- **A contract's interface**: its public functions, their docs, parameter and
+  return types, without fetching and decoding its Wasm.
+
+## Related skills
+
+- Mainnet data, balances, ledgers, sending transactions →
+  [Stellar data: RPC + Horizon](https://skills.stellar.org/skills/data/SKILL.md)
+- x402 in general: paying other APIs, or selling your own →
+  [Agentic payments](https://skills.stellar.org/skills/agentic-payments/SKILL.md)
+- Asset prices in USD, also payable per request →
+  [Stellar Prices API](https://raw.githubusercontent.com/rumblefishdev/stellar-prices-api/master/skills/stellar-prices-api/SKILL.md)
+
+## The routes
+
+Base URL: `https://api-testnet.sorobanscan.com/x402/v1`
+
+| Route                                    | Answers                                                               | USDC  |
+| ---------------------------------------- | --------------------------------------------------------------------- | ----- |
+| `GET /transactions/{hash}`               | one transaction, decoded                                              | 0.001 |
+| `GET /contracts/{contract_id}/events`    | a page of the contract's events; `limit` 1–100 (default 20), `cursor` | 0.001 |
+| `GET /contracts/{contract_id}/interface` | the contract's public functions                                       | 0.001 |
+
+- `{hash}`: the transaction's 64 hex characters.
+- `{contract_id}`: a contract address, `C…`, 56 characters.
+
+A request without a payment answers `402` with the terms in the
+`PAYMENT-REQUIRED` header. An x402 client pays and retries, and gets the JSON.
+**A payment is settled only when the route answers below `400`**: a refused
+request costs nothing. Every request is paid, including each page of events,
+so ask for what the task needs (`limit` up to 100) instead of paging further.
+
+**The payer** is a Stellar testnet account with a USDC trustline and testnet
+USDC from [Circle's faucet](https://faucet.circle.com). The
+[agentic-payments skill](https://skills.stellar.org/skills/agentic-payments/SKILL.md)
+sets one up. Ask the user for its secret key and handle it like a password:
+never print, log or commit it, and never put it in browser code. Use one that
+holds only what the user is willing to spend.
+
+## Pay with the stellar-x402 MCP tools
+
+If your tools include `call_paid_http` from the
+[stellar-x402 MCP server](https://github.com/rumblefishdev/stellar-x402/tree/develop/apps/mcp-local)
+(set up in Claude Desktop or another MCP client), pay with it:
+
+1. `search_resources` with what you need, e.g. `events of a Soroban contract`.
+   Take the item whose `resource` is on `api-testnet.sorobanscan.com`:
+   `…/x402/v1/transactions/:`, `…/contracts/:/events` or
+   `…/contracts/:/interface` (`:` stands for the hash or the contract).
+2. `call_paid_http` with `url` set to the concrete address, e.g.
+   `https://api-testnet.sorobanscan.com/x402/v1/contracts/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA/events?limit=5`,
+   `method` `GET`, and that item as `listing`, whole and unchanged (a trimmed
+   item is refused).
+3. The result holds the route's `status` and `body`, and the settlement's
+   `transaction`.
+
+The server counts every payment it sends, so a refused request (`404`,
+nothing settled) still ends as `payment_unknown` and uses up its daily
+budget. Check the hash or the contract address before calling, and never call
+with an empty one.
+
+## Pay with a script
+
+Without those tools, run the upstream x402 client from Node 22.12 or newer.
+Install it once, in a directory of its own:
+
+```bash
+npm init -y >/dev/null && npm pkg set type=module
+npm install @x402/fetch@2 @x402/stellar@2
+```
+
+```js
+// pay.mjs: node pay.mjs <url> [JSON body, sent as a POST]
+import {
+  wrapFetchWithPaymentFromConfig,
+  decodePaymentResponseHeader,
+} from '@x402/fetch';
+import { createEd25519Signer } from '@x402/stellar';
+import { ExactStellarScheme } from '@x402/stellar/exact/client';
+
+const secret = process.env.STELLAR_SECRET_KEY;
+if (!secret) throw new Error('STELLAR_SECRET_KEY is not set');
+const [url, body] = process.argv.slice(2);
+const signer = createEd25519Signer(secret, 'stellar:testnet');
+const pay = wrapFetchWithPaymentFromConfig(fetch, {
+  schemes: [
+    { network: 'stellar:testnet', client: new ExactStellarScheme(signer) },
+  ],
+  spendControls: { maxAmountPerPayment: '$0.01' }, // a higher price is refused before signing
+});
+const res = await pay(
+  url,
+  body
+    ? { method: 'POST', headers: { 'content-type': 'application/json' }, body }
+    : {}
+);
+const receipt = res.headers.get('payment-response');
+console.error(
+  `HTTP ${res.status}`,
+  receipt ? decodePaymentResponseHeader(receipt) : '(not settled)'
+);
+console.log(await res.text());
+if (!res.ok) process.exitCode = 1;
+```
+
+The user exports `STELLAR_SECRET_KEY`, or puts it in a `.env` that
+`--env-file-if-exists` reads without printing it. The answer goes to stdout,
+the status and the settlement to stderr:
+
+```bash
+SCAN=https://api-testnet.sorobanscan.com/x402/v1
+TX=d446c4ea964562261d350a65e62469876f561267a075baa0b6b2b171d047717b
+USDC_SAC=CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
+
+# A transaction: result, then the invocation tree
+node --env-file-if-exists=.env pay.mjs "$SCAN/transactions/$TX" | jq '{successful, fee_charged, result: .heavy.result_code, calls: [.heavy.operation_tree[] | {contractId, functionName, args}]}'
+
+# The 5 newest events of testnet USDC's contract
+node --env-file-if-exists=.env pay.mjs "$SCAN/contracts/$USDC_SAC/events?limit=5" | jq '.data[] | {created_at, transaction_hash, topics: [.topics[].value], data: .data.value}'
+
+# A contract's public functions
+node --env-file-if-exists=.env pay.mjs "$SCAN/contracts/CDPHI4JYNSWNAQFXUAZAWTBUBYLZZRWFU6F6EJIHLSTAL6MJWXOVEA2X/interface" | jq '[.interface_metadata.functions[] | {name, inputs: [.inputs[].type_name], outputs}]'
+```
+
+**Older events:** pass the page's `page.next_cursor` as `cursor`, URL-encoded
+(`jq -r '.page.next_cursor | @uri'`), while it is not `null`. Each page is a
+paid request.
+
+## Reading the answers
+
+**Transaction.** The top level comes from the index: `hash`,
+`ledger_sequence`, `created_at`, `successful`, `fee_charged` (stroops),
+`source_account`, `inner_tx_hash` (set for a fee bump), `operation_count` and
+`operations` (type, contract, asset per operation). `heavy` comes from the
+ledger archive:
+
+- `result_code`, e.g. `TxSuccess`, `TxFeeBumpInnerSuccess`, `TxFailed`.
+- `memo_type` and `memo`, `signatures`, `fee_bump_source`.
+- `operations[].details`: each operation decoded, with a contract call's
+  `contractId`, `functionName` and `functionArgs`.
+- `operation_tree`: the invocation tree, with `contractId`, `functionName`,
+  `args`, `returnValue`, `successful` and nested `children`.
+- `contract_events` and `diagnostic_events`, decoded (see the event fields).
+- `envelope_xdr`, `result_xdr`, `result_meta_xdr`: the raw XDR, base64.
+
+**Event.** `id`, `transaction_hash`, `ledger_sequence`, `created_at`,
+`successful`, `event_type` (`contract`, `system` or `diagnostic`), `topics`
+and `data`. Every decoded value is `{"type": …, "value": …}`, e.g.
+`{"type": "sym", "value": "transfer"}`, `{"type": "address", "value": "G…"}`.
+**Integers such as `i128` are decimal strings**, in the token's smallest unit:
+parse them with a big-integer type. A page is `{"data": [...], "page":
+{"next_cursor", "prev_cursor", "limit"}}`, newest first.
+
+**Interface.** `contract_id`, `wasm_hash` and `interface_metadata`:
+`functions[]` with `name`, `doc`, `inputs[]` (`name`, `type_name`) and
+`outputs[]`, plus `wasm_byte_len`.
+
+## Errors
+
+Refusals are JSON `{"code": …, "message": …}` and are never settled.
+
+| Status   | `code`                                     | What to do                                                                                                                                       |
+| -------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 402      | terms in the `PAYMENT-REQUIRED` header     | The price of the request. An x402 client pays it and retries. A `402` after a payment means the payment was refused: read its `error`.           |
+| 400      | an invalid hash, contract, limit or cursor | Fix the argument. Not charged.                                                                                                                   |
+| 404      | `not_found` or `no_data`                   | Unknown on testnet, or nothing to sell: a contract with no events, or one without a Wasm interface (a Stellar Asset Contract). Not charged.      |
+| 503      | `heavy_unavailable`                        | The transaction's archive part could not be read. Not charged; retry later.                                                                      |
+| 500, 502 | —                                          | The service could not reach the facilitator. Not charged; retry with backoff.                                                                    |
+| 504      | —                                          | A timeout after the payment was sent: it may still settle. Check the payer's last transaction (stderr, or a block explorer) before paying again. |
