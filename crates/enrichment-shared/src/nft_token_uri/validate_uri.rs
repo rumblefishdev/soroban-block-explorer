@@ -73,50 +73,10 @@ pub(super) fn validate_uri(uri: &str) -> Result<(), NftTokenUriError> {
     Ok(())
 }
 
-/// Whether `cid` can name content. Checked: a CIDv0 (`Qm` + 44 base58
-/// characters, shape only) and a base32 CIDv1 (decoded). Encodings not checked
-/// here (base58 `z`, base36 `k`, …) pass and are left to the gateway, as
-/// before.
+/// Whether `cid` can name content: it decodes as a CID in any multibase
+/// encoding (`Qm…` CIDv0, `b…` base32, `z…` base58, …).
 pub(super) fn cid_decodes(cid: &str) -> bool {
-    if cid.starts_with('Q') {
-        const BASE58: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-        return cid.len() == 46 && cid.starts_with("Qm") && cid.chars().all(|c| BASE58.contains(c));
-    }
-    // CIDv1 in base32: multibase prefix `b` (lower case) or `B` (upper case).
-    let Some(base32) = cid.strip_prefix(['b', 'B']) else {
-        return true;
-    };
-    match data_encoding::BASE32_NOPAD.decode(base32.to_ascii_uppercase().as_bytes()) {
-        Ok(bytes) => is_cid_v1(&bytes),
-        Err(_) => false,
-    }
-}
-
-/// `<version 1><codec><hash code><digest length><digest>`, each header field an
-/// unsigned varint, and the digest exactly as long as it says.
-fn is_cid_v1(bytes: &[u8]) -> bool {
-    let mut rest = bytes;
-    let version = read_varint(&mut rest);
-    let codec = read_varint(&mut rest);
-    let hash_code = read_varint(&mut rest);
-    let digest_len = read_varint(&mut rest);
-    version == Some(1)
-        && codec.is_some()
-        && hash_code.is_some()
-        && digest_len == Some(rest.len() as u64)
-}
-
-/// Unsigned LEB128 varint, as multiformats use it (at most 9 bytes).
-fn read_varint(rest: &mut &[u8]) -> Option<u64> {
-    let mut value = 0u64;
-    for (i, &byte) in rest.iter().enumerate().take(9) {
-        value |= u64::from(byte & 0x7f) << (7 * i);
-        if byte & 0x80 == 0 {
-            *rest = &rest[i + 1..];
-            return Some(value);
-        }
-    }
-    None
+    cid::Cid::try_from(cid).is_ok()
 }
 
 #[cfg(test)]

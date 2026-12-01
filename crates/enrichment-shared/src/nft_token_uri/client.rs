@@ -416,10 +416,8 @@ pub(crate) fn gateway_url_to_ipfs(uri: &str) -> String {
     };
     // As in the reference `is-ipfs`: only a CID in the first segment names IPFS
     // content; `https://api.example.com/ipfs/1.json` is the host's own file.
-    // Checked are the CID forms `cid_decodes` decodes: `Qm…` and base32 `b…`.
     let cid = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let checkable = cid.starts_with("Qm") || cid.starts_with(['b', 'B']);
-    if host.contains('/') || !checkable || !cid_decodes(cid) {
+    if host.contains('/') || !cid_decodes(cid) {
         return uri.to_owned();
     }
     format!("ipfs://{rest}")

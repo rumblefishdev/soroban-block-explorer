@@ -138,6 +138,11 @@ fn validate_uri_rejects_a_cid_that_cannot_decode() {
         validate_uri("ipfs://QmShort/1.json"),
         Err(NftTokenUriError::MalformedUri { .. })
     ));
+    // Every multibase encoding is decoded, not only base32 and CIDv0.
+    assert!(matches!(
+        validate_uri("ipfs://zdj7WWeQ43G6JJvLWQWZpyHuAMq6uYWRjkBXFad11vE2LHhQ715"),
+        Err(NftTokenUriError::MalformedUri { .. })
+    ));
     // The gateway path form carries the CID in its second segment.
     assert!(matches!(
         validate_uri("ipfs://ipfs/bafkreib4534l4wdqxysgj5rrqtqtzwawkqfhfmoopwmvdvmkepnh5lnffi15"),
@@ -156,7 +161,7 @@ fn validate_uri_accepts_real_cids_with_and_without_a_path() {
         "ipfs://BAFKREIB4534L4WDQXYSGJ5RRQTQTZWAWKQFHFMOOPWMVDVMKEPNH5LNFFI",
         "ipfs://bafkqaaa",
         "ipfs://bafkreib4534l4wdqxysgj5rrqtqtzwawkqfhfmoopwmvdvmkepnh5lnffi%2F1.json",
-        // Encodings this check does not decode are left to the gateway.
+        // A base58 CIDv1 (multibase `z`).
         "ipfs://zdj7WWeQ43G6JJvLWQWZpyHuAMq6uYWRjkBXFad11vE2LHhQ7",
     ] {
         assert!(validate_uri(uri).is_ok(), "{uri}");

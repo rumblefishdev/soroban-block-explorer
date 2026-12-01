@@ -690,6 +690,15 @@ fn gateway_url_with_ipfs_first_segment_becomes_ipfs_uri() {
 }
 
 #[test]
+fn gateway_url_with_a_base58_cid_becomes_ipfs_uri() {
+    let cid = "zdj7WWeQ43G6JJvLWQWZpyHuAMq6uYWRjkBXFad11vE2LHhQ7";
+    assert_eq!(
+        super::gateway_url_to_ipfs(&format!("https://ipfs.io/ipfs/{cid}/1.json")),
+        format!("ipfs://{cid}/1.json")
+    );
+}
+
+#[test]
 fn non_gateway_urls_are_unchanged() {
     for u in [
         "https://example.com/metadata/1.json".to_owned(),

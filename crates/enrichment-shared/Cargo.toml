@@ -35,9 +35,9 @@ base64 = { workspace = true }
 # registrable domain) but never `circle.com` → `evil.com`. `domain_str` returns
 # the registrable domain; the list is compiled in, so there is no runtime fetch.
 psl = "2"
-# Base32 decode of an `ipfs://` CIDv1, to refuse a CID that cannot exist
-# before asking any gateway. Already in the tree via stellar-strkey.
-data-encoding = "2"
+# Decodes an IPFS CID in every multibase encoding, to refuse a CID that cannot
+# exist before asking any gateway (the multiformats reference implementation).
+cid = "0.11.3"
 # `data:` token URIs and images (task 0654): the WHATWG Fetch data-URL
 # processor browsers use, so we read an inline value exactly as `<img>` does.
 data-url = "0.3"
