@@ -93,6 +93,9 @@ Four defects in the metadata path, one task:
 Production measurements behind the four defects (2026-09-15/16):
 `notes/R-measured-2026-09.md`. Issue #684, a collection whose metadata and
 image are both inline `data:` URIs: `notes/R-issue-684-inline-data-uri.md`.
+A `token_uri` that names Pinata's gateway over `https://` never reaches the
+gateway pool and times out into the DLQ (2026-12-01, from task 0671):
+`notes/R-https-gateway-uri-2026-12-01.md`.
 
 ## Implementation
 
