@@ -32,8 +32,10 @@ on skills.stellar.org points to it, as the Prices API's skill does
 
 ## Stan teraz
 
-- Done: task created.
-- Next: `skills/sorobanscan-api/SKILL.md` + `LICENSE`, recipes run on testnet, fresh agents.
+- Done: `skills/sorobanscan-api/SKILL.md` + `LICENSE` (MIT); recipes and fresh agents passed
+  on testnet (Evidence below).
+- Next: review and merge; the skill reaches agents with the next release to `master`; then the
+  card's PR to stellar/stellar-dev-skill.
 - In force (akot, 2026-12-01): SorobanScan's API is offered to the public only through
   agentic payments (pay per request), described as a testnet preview; the skill pays with the
   stellar-x402 MCP tools when the agent has them, else with a script on the upstream
@@ -62,12 +64,30 @@ on skills.stellar.org points to it, as the Prices API's skill does
 
 ## Acceptance Criteria
 
-- [ ] `skills/sorobanscan-api/SKILL.md` exists; every recipe in it ran verbatim against
+- [x] `skills/sorobanscan-api/SKILL.md` exists; every recipe in it ran verbatim against
       testnet (transaction hashes in this file)
-- [ ] A fresh agent with only the skill and a testnet buyer key buys a contract's events, once
+- [x] A fresh agent with only the skill and a testnet buyer key buys a contract's events, once
       with the stellar-x402 MCP tools and once with the script
 - [ ] Released to `master`: the raw URL serves the skill
-- [ ] **Docs updated** — N/A: no change to the shape of the system; the routes are 0682's and
+- [x] **Docs updated** — N/A: no change to the shape of the system; the routes are 0682's and
       `docs/architecture/backend/backend-overview.md` already describes them.
-- [ ] **API types regenerated** — N/A: nothing under `crates/api/**`, `Cargo.*` or
+- [x] **API types regenerated** — N/A: nothing under `crates/api/**`, `Cargo.*` or
       `libs/api-types/**` changes.
+
+## Evidence (2026-12-01, buyer `GDARC6Q2…57VZ`, Node 22.22.1, `@x402/fetch` 2.32.0)
+
+The script's three blocks, cut out of `SKILL.md` and run unchanged, settled
+`dae275c2b4fb79001ed267ada3aad2f41f25f22c6c926f34dba43db714510fc8` (transaction),
+`fb71dc354da9d8bdd277276ba59f324fb0982132a078c316e1f1fb8dabe713d4` (events) and
+`6e414c2be2e2ff3be8ce45af0162c05c1e549e506416390f58d938ddbebde4ec` (interface); a second
+events page by `cursor`, `f153b9fe2a0b3e15c75f6b8a3ba559b4bf89e260905686ce35b2f66a824cc065`.
+Not settled, as the skill says: the USDC SAC's interface `404 no_data`, an unknown hash
+`404 not_found`, `xyz` `400 invalid_hash`.
+
+Fresh agents (`claude -p --model sonnet`, empty directory, only the skill,
+`--setting-sources project --strict-mcp-config`), asked for the 3 newest events of
+`CBIELTK6…DAMA` with no API key: with the script,
+`9ca53989e6e82f45a6f0bef4b27a66327ea0bdee544ce280941279d1731e79ab`; with the stellar-x402 MCP
+tools (built from its develop `d447139b`), `search_resources` then one `call_paid_http`,
+`004d97e117fd9b45c13bceeb66758bb4d63b0a0e43c2a65d58eb69e675911910`. Both decoded the amounts
+with 7 decimals and named the settlement.
