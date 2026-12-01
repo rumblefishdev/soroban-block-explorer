@@ -36,8 +36,8 @@ gets today.
 ## Stan teraz
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
-- Next: agree the change with the Prices and x402 teams (shared account), then
-  A and B in one alarm-stack deploy.
+- Done 2026-12-01: A, B and C in code, with 0674 (one alarm-stack change).
+- Next: the Prices and x402 teams' OK, then one alarm-stack deploy (Step 4).
 - In force: ADR 0054 rules 2, 3 and 5.
 
 ## Context
@@ -131,10 +131,10 @@ Rule 5: send one message through the chain and see it in the channel.
 
 - [ ] `describe-alarms` has no `*-ledger-processor-error-rate`.
 - [ ] `*-enrichment-worker-error-rate` reads one metric, AWS/Lambda Errors.
-- [ ] `processorErrorRateThreshold` is gone, or still read with a reason.
-- [ ] The runbooks, 0454 and the SCF notes in Steps 1 and 3 are updated.
+- [x] `processorErrorRateThreshold` is gone, or still read with a reason.
+- [x] The runbooks, 0454 and the SCF notes in Steps 1 and 3 are updated.
 - [ ] Rule 5: after the deploy, a message is seen in the channel.
-- [ ] **Docs updated**: `docs/architecture/infrastructure/infrastructure-overview.md`
+- [x] **Docs updated**: `docs/architecture/infrastructure/infrastructure-overview.md`
       §8.2, the alarm list.
 - [ ] **API types regenerated**: N/A.
 

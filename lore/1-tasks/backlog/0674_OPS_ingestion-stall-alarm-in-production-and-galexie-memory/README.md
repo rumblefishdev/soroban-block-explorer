@@ -36,7 +36,8 @@ makes the stall alarm the one ingestion alarm in both environments, deletes
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13;
   memory gets a panel, not an alarm, decided 2026-12-01 (Step 2).
-- Next: agree the change with the Prices and x402 teams, then Step 1.
+- Done 2026-12-01: Steps 1–3 in code, with 0672 (one alarm-stack change).
+- Next: the Prices and x402 teams' OK, then Step 4 (deploy and verify).
 - In force: ADR 0054 rules 2–5. Prices keeps its own BREACHING no-invocations
   alarm, so it loses attribution, not coverage.
 
@@ -118,14 +119,14 @@ expect exactly one page from `production-ingestion-stall` and one recovery.
 
 - [ ] `describe-alarms` shows both `*-ingestion-stall` alarms with the shape
       above, and none of the three deleted alarms.
-- [ ] Infra tests assert each environment's ingestion alarm names
-      (`testnet-environment.test.ts:160-162` does it for testnet only).
-- [ ] Every new or changed alarm states its rule 2/3/4 answer in a comment.
+- [x] Infra tests assert each environment's ingestion alarm names
+      (`testnet-environment.test.ts`, both environments).
+- [x] Every new or changed alarm states its rule 2/3/4 answer in a comment.
 - [ ] The dashboard shows Galexie's `MemoryUtilization` (Step 2).
 - [ ] A planned pause in production gives exactly one page and one recovery.
 - [ ] Rule 5: after the alarm-stack deploy, a message is seen in the channel.
 - [ ] The runbooks and tasks in Step 3 are updated.
-- [ ] **Docs updated**: `docs/architecture/infrastructure/infrastructure-overview.md`
+- [x] **Docs updated**: `docs/architecture/infrastructure/infrastructure-overview.md`
       §8.2, the alarm list.
 - [ ] **API types regenerated**: N/A, nothing under `crates/api`.
 

@@ -107,7 +107,7 @@ and region. What differs from production:
 - **Its own ClickHouse database**, `testnet` on the production box, reached as
   `testnet_reader` / `testnet_writer` through certs under
   `soroban/testnet/mtls/*` (`docs/architecture/security/clickhouse-rbac.md`).
-- **Ingestion alarms in place of Galexie's**: `testnet-ingestion-stall`, the
+- **No Galexie alarms**: `testnet-ingestion-stall`, as in production (task 0674), the
   newest indexed ledger older than 60 s for 3 minutes — also how a testnet
   reset shows up, then follow
   [`docs/runbooks/testnet-reset.md`](runbooks/testnet-reset.md); and

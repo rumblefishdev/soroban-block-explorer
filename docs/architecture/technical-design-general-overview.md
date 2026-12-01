@@ -472,10 +472,9 @@ Caching operates at two levels:
 
 - **Ingestion lag** — if the Galexie pipeline falls behind, the API continues serving
   data from the database with a freshness indicator showing the highest indexed ledger
-  sequence. A CloudWatch alarm fires when no new ledger file lands in S3 (zero
-  doorbell messages on the ingest queue) for the configured lag window
-  (`galexieLagMinutes`, 5 min in production), with missing data treated as
-  breaching — a silent stop is an alarm state, not "no data".
+  sequence. A CloudWatch alarm fires when the newest indexed ledger is over
+  60 s old for 3 minutes, whether Galexie or the indexer stopped, with missing
+  data treated as breaching — a silent stop is an alarm state, not "no data".
 - **Lambda cold starts** — mitigated via ARM/Graviton2 runtime and provisioned concurrency
   at higher traffic tiers.
 - **Database connections** — no proxy tier. Each Lambda constructs one
