@@ -694,6 +694,7 @@ fn non_gateway_urls_are_unchanged() {
     for u in [
         "https://example.com/metadata/1.json".to_owned(),
         format!("https://example.com/x/ipfs/{CID}"),
+        "https://api.example.com/ipfs/1.json".to_owned(),
         "https://ipfs.io/ipns/collection.example.eth/1.json".to_owned(),
         format!("ipfs://{CID}/1.json"),
         format!("http://ipfs.io/ipfs/{CID}"),
@@ -720,12 +721,12 @@ fn gateway_url_candidates_come_from_the_pool() {
     ];
     assert_eq!(
         super::ipfs_candidate_urls(
-            &super::gateway_url_to_ipfs("https://gateway.pinata.cloud/ipfs/QmX/1.json"),
+            &super::gateway_url_to_ipfs(&format!("https://gateway.pinata.cloud/ipfs/{CID}/1.json")),
             &gws,
         ),
         vec![
-            "https://gw-a/ipfs/QmX/1.json",
-            "https://gw-b/ipfs/QmX/1.json"
+            format!("https://gw-a/ipfs/{CID}/1.json"),
+            format!("https://gw-b/ipfs/{CID}/1.json")
         ]
     );
 }

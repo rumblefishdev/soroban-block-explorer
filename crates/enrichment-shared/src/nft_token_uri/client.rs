@@ -23,7 +23,7 @@ use tracing::{debug, instrument};
 
 use super::errors::{NftTokenUriError, is_endpoint_fault};
 use super::inline_metadata::metadata_from_data_uri;
-use super::validate_uri::validate_uri;
+use super::validate_uri::{cid_decodes, validate_uri};
 
 /// Body cap for NFT metadata JSON (typical files <10 KB).
 pub(super) const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -405,16 +405,24 @@ fn ipfs_candidate_urls(uri: &str, gateways: &[String]) -> Vec<String> {
     }
 }
 
-/// `https://<host>/ipfs/<rest>` → `ipfs://<rest>`, for any host; other URIs
+/// `https://<host>/ipfs/<cid>…` → `ipfs://<cid>…`, for any host; other URIs
 /// pass unchanged. `/ipns/` is a mutable name, not content, so it stays.
 pub(crate) fn gateway_url_to_ipfs(uri: &str) -> String {
     let Some(after_scheme) = uri.strip_prefix("https://") else {
         return uri.to_owned();
     };
-    match after_scheme.split_once("/ipfs/") {
-        Some((host, rest)) if !host.contains('/') => format!("ipfs://{rest}"),
-        _ => uri.to_owned(),
+    let Some((host, rest)) = after_scheme.split_once("/ipfs/") else {
+        return uri.to_owned();
+    };
+    // As in the reference `is-ipfs`: only a CID in the first segment names IPFS
+    // content; `https://api.example.com/ipfs/1.json` is the host's own file.
+    // Checked are the CID forms `cid_decodes` decodes: `Qm…` and base32 `b…`.
+    let cid = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let checkable = cid.starts_with("Qm") || cid.starts_with(['b', 'B']);
+    if host.contains('/') || !checkable || !cid_decodes(cid) {
+        return uri.to_owned();
     }
+    format!("ipfs://{rest}")
 }
 
 /// Single metadata GET: status check (3xx → `HttpStatus`, never panics),

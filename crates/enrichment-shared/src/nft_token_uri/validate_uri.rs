@@ -77,7 +77,7 @@ pub(super) fn validate_uri(uri: &str) -> Result<(), NftTokenUriError> {
 /// characters, shape only) and a base32 CIDv1 (decoded). Encodings not checked
 /// here (base58 `z`, base36 `k`, …) pass and are left to the gateway, as
 /// before.
-fn cid_decodes(cid: &str) -> bool {
+pub(super) fn cid_decodes(cid: &str) -> bool {
     if cid.starts_with('Q') {
         const BASE58: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
         return cid.len() == 46 && cid.starts_with("Qm") && cid.chars().all(|c| BASE58.contains(c));
