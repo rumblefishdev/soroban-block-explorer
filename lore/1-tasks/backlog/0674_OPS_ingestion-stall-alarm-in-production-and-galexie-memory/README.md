@@ -34,9 +34,9 @@ makes the stall alarm the one ingestion alarm in both environments, deletes
 
 ## Stan teraz
 
-- Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
-- Next: agree the change with the Prices and x402 teams (shared account), then
-  Step 1.
+- Done: findings verified in code and in read-only CloudWatch, 2026-11-13;
+  memory threshold decided 2026-12-01 (95% for 3 h, Step 2).
+- Next: agree the change with the Prices and x402 teams, then Step 1.
 - In force: ADR 0054 rules 2–5. Prices keeps its own BREACHING no-invocations
   alarm, so it loses attribution, not coverage.
 
@@ -90,11 +90,11 @@ and a forgotten re-enable stays in ALARM.
 
 ### Step 2: Galexie memory alarm
 
-Add `production-galexie-memory` on AWS/ECS `MemoryUtilization`, which is free
-and stays if Container Insights goes (0673). Pick a threshold the team acts
-on (restart the task or raise `galexieMemory`); rule 2 allows no standing
-breach. Since 08-01, "> 90% for 3 hours" would have paged 4 times and stayed
-above for 682 hours; 95% pages once (note). NOT_BREACHING: no data means no
+Add `production-galexie-memory` on AWS/ECS `MemoryUtilization` (free, stays if
+Container Insights goes, 0673): hourly Maximum > 95% for 3 of 3 (decided
+2026-12-01). Since 06-01 it pages once; 90% pages 11 times, 778 hours above.
+A page means restart the task or raise `galexieMemory`; no restart so far was
+memory (`notes/R-memory-2026-12-01.md`). NOT_BREACHING: no data means no
 task, which is the stall alarm's job (rule 3).
 
 ### Step 3: docs and readers
