@@ -121,7 +121,7 @@ published only after a persist; it climbs only during catch-up.
   denominator.
 - Turn Container Insights off.
 
-The memory alarm (0674) reads the free AWS/ECS series and is not affected.
+The memory panel (0674) reads the free AWS/ECS series and is not affected.
 
 ## Acceptance Criteria
 
