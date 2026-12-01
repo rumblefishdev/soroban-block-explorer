@@ -1,8 +1,8 @@
 //! `NftTokenUriFetcher` — LRU-cached Soroban RPC + HTTP/IPFS client.
 //!
 //! Pipeline: `simulateTransaction(InvokeContract(token_uri, [ScVal::U32]))`
-//! → ScVal::String → (`data:` → read in place) → `validate_uri` → `ipfs://`
-//! to gateway → HTTP GET → Content-Type branch. See `super::mod` for the side-by-side with
+//! → ScVal::String → (`data:` → read in place) → `https://<host>/ipfs/…` read as
+//! `ipfs://…` → `validate_uri` → `ipfs://` to gateway → HTTP GET → Content-Type branch. See `super::mod` for the side-by-side with
 //! SEP-1, the rationale for source-naming, and the defensive-guard list.
 
 use std::sync::Arc;
