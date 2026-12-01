@@ -673,3 +673,123 @@ async fn data_uri_metadata_is_read_without_asking_a_gateway() {
     .expect("inline metadata resolves");
     assert_eq!(got, json!({ "name": "Stroopies 0" }));
 }
+
+// Public IPFS gateway URLs (content addressed by CID) rewritten to ipfs://
+// so the worker's own gateway pool serves them instead of the rate-limited host.
+
+const CID: &str = "bafkreigqxj4bmqrqgzlmxkd3iyvb5nyzt7kmhwvk2ru3l4qqzmnhyk2h4e";
+
+#[test]
+fn gateway_url_with_ipfs_first_segment_becomes_ipfs_uri() {
+    assert_eq!(
+        super::gateway_url_to_ipfs(&format!("https://ipfs.io/ipfs/{CID}")),
+        format!("ipfs://{CID}")
+    );
+}
+
+#[test]
+fn gateway_url_keeps_sub_path_verbatim() {
+    assert_eq!(
+        super::gateway_url_to_ipfs("https://gateway.pinata.cloud/ipfs/QmX/1.json"),
+        "ipfs://QmX/1.json"
+    );
+}
+
+#[test]
+fn gateway_url_keeps_query_verbatim() {
+    assert_eq!(
+        super::gateway_url_to_ipfs(&format!(
+            "https://ipfs.io/ipfs/{CID}/7.json?filename=7.json"
+        )),
+        format!("ipfs://{CID}/7.json?filename=7.json")
+    );
+}
+
+#[test]
+fn gateway_url_rewrite_accepts_any_host() {
+    assert_eq!(
+        super::gateway_url_to_ipfs(&format!(
+            "https://nft-storage.unknown-host.example/ipfs/{CID}"
+        )),
+        format!("ipfs://{CID}")
+    );
+}
+
+#[test]
+fn gateway_url_without_ipfs_segment_is_unchanged() {
+    let u = "https://example.com/metadata/1.json";
+    assert_eq!(super::gateway_url_to_ipfs(u), u);
+}
+
+#[test]
+fn gateway_url_with_ipfs_not_first_segment_is_unchanged() {
+    let u = format!("https://example.com/x/ipfs/{CID}");
+    assert_eq!(super::gateway_url_to_ipfs(&u), u);
+}
+
+#[test]
+fn gateway_url_with_ipns_name_is_unchanged() {
+    let u = "https://ipfs.io/ipns/collection.example.eth/1.json";
+    assert_eq!(super::gateway_url_to_ipfs(u), u);
+}
+
+#[test]
+fn gateway_rewrite_leaves_ipfs_uri_unchanged() {
+    let u = format!("ipfs://{CID}/1.json");
+    assert_eq!(super::gateway_url_to_ipfs(&u), u);
+}
+
+#[test]
+fn gateway_rewrite_leaves_http_uri_unchanged() {
+    let u = format!("http://ipfs.io/ipfs/{CID}");
+    assert_eq!(super::gateway_url_to_ipfs(&u), u);
+}
+
+#[test]
+fn gateway_rewrite_leaves_data_uri_unchanged() {
+    let u = r#"data:application/json,{"name":"/ipfs/x"}"#;
+    assert_eq!(super::gateway_url_to_ipfs(u), u);
+}
+
+#[test]
+fn gateway_rewrite_leaves_empty_string_unchanged() {
+    assert_eq!(super::gateway_url_to_ipfs(""), "");
+}
+
+#[test]
+fn resolve_ipfs_moves_gateway_url_to_primary_gateway() {
+    assert_eq!(
+        resolve_ipfs_to_https(&format!("https://gateway.pinata.cloud/ipfs/{CID}/1.png")),
+        format!("{}{CID}/1.png", super::DEFAULT_IPFS_GATEWAYS[0])
+    );
+    assert_eq!(
+        super::DEFAULT_IPFS_GATEWAYS[0],
+        "https://ipfs.filebase.io/ipfs/"
+    );
+}
+
+#[test]
+fn resolve_ipfs_leaves_ipns_gateway_url_unchanged() {
+    let u = "https://ipfs.io/ipns/collection.example.eth/1.png";
+    assert_eq!(resolve_ipfs_to_https(u), u);
+}
+
+#[test]
+fn gateway_url_candidates_use_pool_not_original_host() {
+    let gws = vec![
+        "https://gw-a/ipfs/".to_owned(),
+        "https://gw-b/ipfs/".to_owned(),
+    ];
+    let got = super::ipfs_candidate_urls(
+        &super::gateway_url_to_ipfs("https://gateway.pinata.cloud/ipfs/QmX/1.json"),
+        &gws,
+    );
+    assert_eq!(
+        got,
+        vec![
+            "https://gw-a/ipfs/QmX/1.json",
+            "https://gw-b/ipfs/QmX/1.json"
+        ]
+    );
+    assert!(got.iter().all(|u| !u.contains("pinata")));
+}

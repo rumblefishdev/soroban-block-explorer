@@ -329,6 +329,10 @@ async fn fetch_uncached(
     if uri.trim_start().to_ascii_lowercase().starts_with("data:") {
         return metadata_from_data_uri(&uri);
     }
+    // A gateway URL names content by its CID, so any gateway in the pool
+    // serves it; the named host may refuse us. The CID is checked as for
+    // `ipfs://`.
+    let uri = gateway_url_to_ipfs(&uri);
     validate_uri(&uri)?;
     debug!(uri = %uri, "nft token_uri resolved; fetching metadata");
     fetch_metadata_with_failover(client, &uri, ipfs_gateways).await
@@ -398,6 +402,18 @@ fn ipfs_candidate_urls(uri: &str, gateways: &[String]) -> Vec<String> {
             .map(|gateway| format!("{gateway}{rest}"))
             .collect(),
         _ => vec![uri.to_owned()],
+    }
+}
+
+/// `https://<host>/ipfs/<rest>` → `ipfs://<rest>`, for any host; other URIs
+/// pass unchanged. `/ipns/` is a mutable name, not content, so it stays.
+pub(crate) fn gateway_url_to_ipfs(uri: &str) -> String {
+    let Some(after_scheme) = uri.strip_prefix("https://") else {
+        return uri.to_owned();
+    };
+    match after_scheme.split_once("/ipfs/") {
+        Some((host, rest)) if !host.contains('/') => format!("ipfs://{rest}"),
+        _ => uri.to_owned(),
     }
 }
 
@@ -669,14 +685,16 @@ fn decode_string_result(xdr_b64: &str, function_name: &str) -> Result<String, Nf
     })
 }
 
-/// `ipfs://...` → `https://<primary-gateway>/ipfs/...`; HTTPS passes through.
-/// Single-gateway resolution (the primary of [`DEFAULT_IPFS_GATEWAYS`]) for the
+/// `ipfs://...` and `https://<host>/ipfs/...` → `https://<primary-gateway>/ipfs/...`;
+/// other HTTPS passes through. Single-gateway resolution (the primary of [`DEFAULT_IPFS_GATEWAYS`]) for the
 /// `image`-field path in `enrich_and_persist::nft_token_uri`; the `token_uri`
 /// metadata fetch itself walks the full pool via `fetch_metadata_with_failover`.
 pub(crate) fn resolve_ipfs_to_https(uri: &str) -> String {
-    uri.strip_prefix("ipfs://")
-        .map(|rest| format!("{}{rest}", DEFAULT_IPFS_GATEWAYS[0]))
-        .unwrap_or_else(|| uri.to_owned())
+    let uri = gateway_url_to_ipfs(uri);
+    match uri.strip_prefix("ipfs://") {
+        Some(rest) => format!("{}{rest}", DEFAULT_IPFS_GATEWAYS[0]),
+        None => uri,
+    }
 }
 
 /// Extract bare host from `https://host[:port]/...` for error attribution.
