@@ -80,8 +80,9 @@ history:
   as its return condition
 - [Task 0488](../1-tasks/backlog/0488_OPS_backfill-must-not-starve-production.md), whose step 4
   plans a disk and a lag alarm
-- [Task 0683](../1-tasks/backlog/0683_OPS_external-witness-for-the-cloudwatch-slack-path.md):
-  an external witness for CloudWatch's delivery path, ADR 0054's return condition for it met
+- [Task 0683](../1-tasks/archive/0683_OPS_external-witness-for-the-cloudwatch-slack-path.md):
+  an external witness for CloudWatch's delivery path, ADR 0054's return condition for it met;
+  closed 2026-12-01 without one (`ERROR` logs and a manual triage, ADR 0054 Negative)
 - Tasks 0671–0674: CloudWatch-side work under ADR 0054's rules; their "In force" lines point here
   once this ADR is accepted
 - stellar-x402 ADR 0011 ("Logs, metrics and alerts") and task 0139; soroban-infrastructure
