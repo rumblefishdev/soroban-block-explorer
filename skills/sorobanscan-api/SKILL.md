@@ -10,7 +10,7 @@ license: MIT
 every contract, invocation and event. Rumble Fish runs it. Three of its API
 routes are sold one request at a time through [x402](https://www.x402.org): no
 API key, no account, no sign-up. The caller pays 0.001 USDC a request; the
-[stellar-x402 facilitator](https://x402-facilitator.sorobanscan.com) settles
+[stellar-x402 facilitator](https://sorobanscan.com/api/x402-facilitator/) settles
 the payment on Stellar and pays the network fee.
 
 **Testnet preview.** Today the routes serve the explorer's **testnet** index
@@ -59,9 +59,10 @@ so ask for what the task needs (`limit` up to 100) instead of paging further.
 **The payer** is a Stellar testnet account with a USDC trustline and testnet
 USDC from [Circle's faucet](https://faucet.circle.com). The
 [agentic-payments skill](https://skills.stellar.org/skills/agentic-payments/SKILL.md)
-sets one up. Ask the user for its secret key and handle it like a password:
-never print, log or commit it, and never put it in browser code. Use one that
-holds only what the user is willing to spend.
+sets one up. Its secret key stays with the user: they put it in the MCP
+server's config, or in `STELLAR_SECRET_KEY` for the script, themselves. Never
+ask for it in the chat, never print, log or commit it, and never put it in
+browser code. Use one that holds only what the user is willing to spend.
 
 ## Pay with the stellar-x402 MCP tools
 
@@ -185,11 +186,11 @@ parse them with a big-integer type. A page is `{"data": [...], "page":
 
 Refusals are JSON `{"code": …, "message": …}` and are never settled.
 
-| Status   | `code`                                     | What to do                                                                                                                                       |
-| -------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 402      | terms in the `PAYMENT-REQUIRED` header     | The price of the request. An x402 client pays it and retries. A `402` after a payment means the payment was refused: read its `error`.           |
-| 400      | an invalid hash, contract, limit or cursor | Fix the argument. Not charged.                                                                                                                   |
-| 404      | `not_found` or `no_data`                   | Unknown on testnet, or nothing to sell: a contract with no events, or one without a Wasm interface (a Stellar Asset Contract). Not charged.      |
-| 503      | `heavy_unavailable`                        | The transaction's archive part could not be read. Not charged; retry later.                                                                      |
-| 500, 502 | —                                          | The service could not reach the facilitator. Not charged; retry with backoff.                                                                    |
-| 504      | —                                          | A timeout after the payment was sent: it may still settle. Check the payer's last transaction (stderr, or a block explorer) before paying again. |
+| Status   | `code`                                     | What to do                                                                                                                                                                                                                      |
+| -------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 402      | terms in the `PAYMENT-REQUIRED` header     | The price of the request. An x402 client pays it and retries. A `402` after the payment without a `PAYMENT-RESPONSE` means it was refused: read its `error`. With one (`success: false`) it may still settle, as after a `504`. |
+| 400      | an invalid hash, contract, limit or cursor | Fix the argument. Not charged.                                                                                                                                                                                                  |
+| 404      | `not_found` or `no_data`                   | Unknown on testnet, or nothing to sell: a contract with no events, or one without a Wasm interface (a Stellar Asset Contract). Not charged.                                                                                     |
+| 503      | `heavy_unavailable`                        | The transaction's archive part could not be read. Not charged; retry later.                                                                                                                                                     |
+| 500, 502 | —                                          | The service could not reach the facilitator. A `500` is not charged: retry with backoff. A `502` can come after the payment was sent and may still settle, as after a `504`.                                                    |
+| 504      | —                                          | A timeout after the payment was sent: it may still settle. Check the payer's last transaction (stderr, or a block explorer) before paying again.                                                                                |
