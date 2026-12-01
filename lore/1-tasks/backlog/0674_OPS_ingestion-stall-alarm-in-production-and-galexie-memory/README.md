@@ -1,6 +1,6 @@
 ---
 id: '0674'
-title: 'OPS: production gets the ingestion-stall alarm; Galexie memory gets an alarm'
+title: 'OPS: production gets the ingestion-stall alarm; Galexie memory gets a dashboard panel'
 type: OPS
 status: backlog
 related_adr: ['0054']
@@ -21,7 +21,7 @@ history:
       notes/R-measured-2026-11-13.md.
 ---
 
-# OPS: production gets the ingestion-stall alarm; Galexie memory gets an alarm
+# OPS: production gets the ingestion-stall alarm; Galexie memory gets a dashboard panel
 
 ## Summary
 
@@ -30,12 +30,12 @@ created only without Galexie, so only testnet has it. Production's two queue
 alarms paged 9 times from 2026-10-29 to 11-13, for 2 incidents. This task
 makes the stall alarm the one ingestion alarm in both environments, deletes
 `production-galexie-ingestion-lag`, `production-ingestion-backlog-age` and
-`testnet-ingestion-backlog-age`, and gives Galexie its first memory alarm.
+`testnet-ingestion-backlog-age`, and puts Galexie's memory on the dashboard.
 
 ## Stan teraz
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13;
-  memory threshold decided 2026-12-01 (95% for 3 h, Step 2).
+  memory gets a panel, not an alarm, decided 2026-12-01 (Step 2).
 - Next: agree the change with the Prices and x402 teams, then Step 1.
 - In force: ADR 0054 rules 2–5. Prices keeps its own BREACHING no-invocations
   alarm, so it loses attribution, not coverage.
@@ -88,14 +88,13 @@ accepted standing state; the alarm re-arms when ingestion resumes. Rule 3: it
 is the only BREACHING ingestion witness. Rule 4: a planned pause pages once,
 and a forgotten re-enable stays in ALARM.
 
-### Step 2: Galexie memory alarm
+### Step 2: Galexie memory panel
 
-Add `production-galexie-memory` on AWS/ECS `MemoryUtilization` (free, stays if
-Container Insights goes, 0673): hourly Maximum > 95% for 3 of 3 (decided
-2026-12-01). Since 06-01 it pages once; 90% pages 11 times, 778 hours above.
-A page means restart the task or raise `galexieMemory`; no restart so far was
-memory (`notes/R-memory-2026-12-01.md`). NOT_BREACHING: no data means no
-task, which is the stall alarm's job (rule 3).
+A widget on `<env>-soroban-explorer` with AWS/ECS `MemoryUtilization` of
+`galexie-live` (free, stays if Container Insights goes, 0673). No alarm
+(decided 2026-12-01): no restart since 06-01 was memory, > 95% for 3 h would
+have paged once with no outage, and an OOM's outcome, a stopped export, pages
+through the stall alarm (rule 3). Data: `notes/R-memory-2026-12-01.md`.
 
 ### Step 3: docs and readers
 
@@ -121,8 +120,8 @@ expect exactly one page from `production-ingestion-stall` and one recovery.
       above, and none of the three deleted alarms.
 - [ ] Infra tests assert each environment's ingestion alarm names
       (`testnet-environment.test.ts:160-162` does it for testnet only).
-- [ ] Every new or changed alarm states its rule 2/3/4 answer in a comment;
-      the memory alarm's comment gives the data behind its threshold.
+- [ ] Every new or changed alarm states its rule 2/3/4 answer in a comment.
+- [ ] The dashboard shows Galexie's `MemoryUtilization` (Step 2).
 - [ ] A planned pause in production gives exactly one page and one recovery.
 - [ ] Rule 5: after the alarm-stack deploy, a message is seen in the channel.
 - [ ] The runbooks and tasks in Step 3 are updated.
