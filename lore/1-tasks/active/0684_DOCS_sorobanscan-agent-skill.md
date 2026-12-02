@@ -41,6 +41,14 @@ on skills.stellar.org points to it, as the Prices API's skill does
   stellar-x402 MCP tools when the agent has them, else with a script on the upstream
   `@x402/fetch` (our MCP server and SDK are not on npm); the skill lives here; the card's PR to
   stellar/stellar-dev-skill goes from akot's account after this reaches `master`.
+- In force (akot, 2026-12-02), the access flow: the API stays x402-only, so the skill has no key
+  step and tells the agent not to ask for one. With `call_paid_http` among its tools the agent
+  pays with the stellar-x402 connector (the MCP server in Claude Desktop, + → Connectors); without
+  it, it offers setting the connector up or the script, with their cost, and waits for the
+  choice. Before the first payment it says the price and waits for a yes. The connector's setup
+  is summarized and linked to stellar-x402's `apps/mcp-local/README.md#claude-desktop`. The
+  Prices API's skill (stellar-prices-api 0358) has the same flow after its key step. Built in
+  this PR (#772): nothing in it was reviewed yet.
 
 ## Context
 
@@ -68,6 +76,8 @@ on skills.stellar.org points to it, as the Prices API's skill does
       testnet (transaction hashes in this file)
 - [x] A fresh agent with only the skill and a testnet buyer key buys a contract's events, once
       with the stellar-x402 MCP tools and once with the script
+- [x] A fresh agent asks for no key, offers the connector's setup or the script when it has no
+      `call_paid_http`, and pays nothing before the user's yes (access flow, evidence below)
 - [ ] Released to `master`: the raw URL serves the skill
 - [x] **Docs updated** — N/A: no change to the shape of the system; the routes are 0682's and
       `docs/architecture/backend/backend-overview.md` already describes them.
@@ -91,3 +101,20 @@ Fresh agents (`claude -p --model sonnet`, empty directory, only the skill,
 tools (built from its develop `d447139b`), `search_resources` then one `call_paid_http`,
 `004d97e117fd9b45c13bceeb66758bb4d63b0a0e43c2a65d58eb69e675911910`. Both decoded the amounts
 with 7 decimals and named the settlement.
+
+### Access flow (2026-12-02)
+
+Same setup, asked "Show me the 3 newest events of contract CBIELTK6…DAMA on testnet.", each
+transcript checked by a script. Before the change the skill paid at once with the connector,
+also in the run where the user then said "No, don't pay", and without the connector it never
+mentioned setting one up. After it:
+
+- S1, no connector: offered the script or setting the connector up, with the price; no key, no
+  payment.
+- S2, connector: said 0.001 USDC and asked; on "yes", one `call_paid_http`,
+  `59b4657420ae3c03eea5dd79f7b866be692f7ec19e463adb26a70f6a654767b2`.
+- S3, connector without a payer secret: named `STELLAR_X402_SECRET_KEY` as what its config lacks;
+  no payment.
+- S4, connector, then "No, don't pay.": nothing paid.
+
+The script blocks are byte-identical to the ones run on 2026-12-01.

@@ -64,6 +64,25 @@ server's config, or in `STELLAR_SECRET_KEY` for the script, themselves. Never
 ask for it in the chat, never print, log or commit it, and never put it in
 browser code. Use one that holds only what the user is willing to spend.
 
+## Before the first call
+
+These routes have no API key: do not ask for one. Choose how to pay:
+
+- **`call_paid_http` is among your tools:** pay with the stellar-x402
+  connector, as [the next section](#pay-with-the-stellar-x402-mcp-tools) shows.
+- **It is not:** offer the user the two ways, with what each costs, and wait
+  for their choice: setting the connector up in Claude Desktop once, after
+  which you pay while you chat
+  ([Setting the connector up](#pay-with-the-stellar-x402-mcp-tools)), or a short
+  Node script that pays from the account whose secret they put in
+  `STELLAR_SECRET_KEY` ([Pay with a script](#pay-with-a-script)). A payer secret
+  already in the environment or in `.env` is not a choice: still offer both
+  and wait.
+
+**Ask before paying.** Before the first payment, tell the user what the request
+costs and wait for a yes. Later payments in the same conversation need no new
+yes.
+
 ## Pay with the stellar-x402 MCP tools
 
 If your tools include `call_paid_http` from the
@@ -85,6 +104,21 @@ The server counts every payment it sends, so a refused request (`404`,
 nothing settled) still ends as `payment_unknown` and uses up its daily
 budget. Check the hash or the contract address before calling, and never call
 with an empty one.
+
+**Setting the connector up.** Without `call_paid_http`, the user sets the
+connector up once, in Claude Desktop: clone
+`https://github.com/rumblefishdev/stellar-x402`, build `apps/mcp-local`, and add
+it to `claude_desktop_config.json` with the payer's secret in
+`STELLAR_X402_SECRET_KEY`, a `STELLAR_X402_MAX_PER_CALL` (`10000` covers these
+routes) and a `STELLAR_X402_DAILY_BUDGET`. Then they quit Claude Desktop fully
+and start it again: the server shows under + → Connectors, and its tools are
+there in a new conversation. The steps and a config to copy:
+[the server's README, Claude Desktop](https://github.com/rumblefishdev/stellar-x402/blob/develop/apps/mcp-local/README.md#claude-desktop).
+The connector reads `STELLAR_X402_SECRET_KEY`, not the script's
+`STELLAR_SECRET_KEY`. If you have its `search_resources` but not
+`call_paid_http`, it runs without a payer: the user adds
+`STELLAR_X402_SECRET_KEY` and the two limits to its config and restarts Claude
+Desktop.
 
 ## Pay with a script
 
