@@ -161,9 +161,11 @@ console.log(await res.text());
 if (!res.ok) process.exitCode = 1;
 ```
 
-The user exports `STELLAR_SECRET_KEY`, or puts it in a `.env` that
-`--env-file-if-exists` reads without printing it. The answer goes to stdout,
-the status and the settlement to stderr:
+The user puts `STELLAR_SECRET_KEY` in the project's `.env`, which
+`--env-file-if-exists` reads without printing it (give it that file's path when
+you run the script from its own directory). An `export` in another terminal does
+not reach this session; it works only if they start you again from that shell.
+The answer goes to stdout, the status and the settlement to stderr:
 
 ```bash
 SCAN=https://api-testnet.sorobanscan.com/x402/v1
