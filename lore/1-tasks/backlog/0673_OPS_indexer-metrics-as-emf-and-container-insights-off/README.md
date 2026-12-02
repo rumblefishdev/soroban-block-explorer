@@ -18,6 +18,10 @@ history:
       Created from the 2026-11-13 read-only review of CloudWatch in the shared
       AWS account 750702271865. Every figure was re-measured on 2026-11-13
       against origin/master 9b628f52.
+  - date: '2026-12-02'
+    status: backlog
+    who: stkrolikiewicz
+    note: Step 3 (C) in code, not deployed; notes/R-sidecar-2026-12-02.md.
 ---
 
 # OPS: indexer metrics as EMF, drop LastProcessedLedgerSequence, replace Container Insights with a sidecar
@@ -38,8 +42,10 @@ and the cost drops by about $14 a month.
 ## Stan teraz
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
-- Next: after 0674 (a stall alarm then watches the switch everywhere), agree
-  the change with the Prices and x402 teams.
+- Done 2026-12-02: Step 3 (C) in code, with two changes to the plan
+  (notes/R-sidecar-2026-12-02.md). Not deployed.
+- Next: deploy C (Ingestion, then CloudWatch; Galexie restarts, so agree the
+  window with the team), then Steps 1 and 2.
 - In force: same namespace, metric names and dimension. ADR 0054 rule 5 on
   every alarm-stack deploy.
 
@@ -110,18 +116,8 @@ published only after a persist; it climbs only during catch-up.
 
 ### Step 3: sidecar instead of Container Insights (C)
 
-- Add a non-essential container to the Galexie task. Every 5 minutes it reads
-  `${ECS_CONTAINER_METADATA_URI_V4}/task`, takes `EphemeralStorageMetrics`
-  `.Utilized` and `.Reserved` (MiB), and prints one EMF line.
-- Point the alarm at those values with the same math, threshold, periods and
-  NOT_BREACHING.
-- Do not use `df`. Fargate reserves disk that the metrics leave out and `df`
-  counts, per the AWS page "Fargate task ephemeral storage", read 2026-11-13.
-  The 60% threshold and the ~30% baseline were calibrated on the metric's own
-  denominator.
-- Turn Container Insights off.
-
-The memory panel (0674) reads the free AWS/ECS series and is not affected.
+Done in code 2026-12-02. What was built, the two changes to the plan, the
+EMF probe and the deploy order: notes/R-sidecar-2026-12-02.md.
 
 ## Acceptance Criteria
 

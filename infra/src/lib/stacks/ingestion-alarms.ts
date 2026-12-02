@@ -7,6 +7,10 @@ import type { Construct } from 'constructs';
 
 import type { EnvironmentConfig } from '../types.js';
 import { addGalexieProtocolWatch } from './galexie-protocol-watch.js';
+import {
+  GALEXIE_DISK_METRIC,
+  GALEXIE_DISK_NAMESPACE,
+} from './ingestion-stack.js';
 
 export interface IngestionAlarmsProps {
   readonly config: EnvironmentConfig;
@@ -98,54 +102,40 @@ export function addIngestionAlarms(
     // bump BEFORE a merge/catchup spike hits the "No space left on device"
     // ceiling (the 2026-07-01/02 deadlock: full disk → catchup never completes
     // → temp never cleaned → task wedged while `pgrep stellar-core` still
-    // reports healthy). Metric-math on % is robust to disk-size changes.
+    // reports healthy). A percentage is robust to disk-size changes.
     // Sustained 3×5 min avoids paging on a transient merge spike.
     // Re-arm answer (rule 2, ADR 0054): a level alarm is correct here — the
     // condition is "act before the ceiling", and acting (disk bump / temp
     // cleanup, see the 0367 runbook trail) drops utilization below 60%,
     // which clears and re-arms the alarm. Standing >60% is never accepted.
+    // Source (task 0673): the task's disk sidecar (`ingestion-stack.ts`),
+    // used / reserved × 100 from the task metadata, the same figures
+    // Container Insights reported before it was turned off.
     // ---------------------
-    const ephemeralUsed = new cloudwatch.Metric({
-      namespace: 'ECS/ContainerInsights',
-      metricName: 'EphemeralStorageUtilized',
-      dimensionsMap: {
-        ClusterName: galexieCluster.clusterName,
-        ServiceName: galexieService.serviceName,
-      },
-      period: cdk.Duration.minutes(5),
-      statistic: cloudwatch.Stats.MAXIMUM,
-    });
-    const ephemeralReserved = new cloudwatch.Metric({
-      namespace: 'ECS/ContainerInsights',
-      metricName: 'EphemeralStorageReserved',
-      dimensionsMap: {
-        ClusterName: galexieCluster.clusterName,
-        ServiceName: galexieService.serviceName,
-      },
-      period: cdk.Duration.minutes(5),
-      statistic: cloudwatch.Stats.MAXIMUM,
-    });
     withActions(
       new cloudwatch.Alarm(scope, 'GalexieEphemeralStorageAlarm', {
         alarmName: `${config.envName}-galexie-ephemeral-storage`,
         alarmDescription:
           'Galexie captive-core ephemeral disk >60% - approaching the deadlock ceiling; plan a disk bump.',
-        metric: new cloudwatch.MathExpression({
-          expression: '(used / reserved) * 100',
-          usingMetrics: { used: ephemeralUsed, reserved: ephemeralReserved },
+        metric: new cloudwatch.Metric({
+          namespace: GALEXIE_DISK_NAMESPACE,
+          metricName: GALEXIE_DISK_METRIC,
+          dimensionsMap: { Environment: config.envName },
           period: cdk.Duration.minutes(5),
-          label: 'Ephemeral Used (%)',
+          statistic: cloudwatch.Stats.MAXIMUM,
         }),
         threshold: config.galexieEphemeralUtilizationThreshold,
         comparisonOperator:
           cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
         evaluationPeriods: 3,
         datapointsToAlarm: 3,
-        // NOT_BREACHING is correct here (task 0455 review): Container
-        // Insights stops publishing when no task is running, so missing
-        // data means "service stopped", not "disk full" — and a stopped
-        // Galexie already pages via the stall alarm's BREACHING above.
-        // Paging here too would double-page one incident.
+        // NOT_BREACHING (task 0455 review): no datapoint means no task is
+        // running, not a full disk, and a stopped Galexie already pages
+        // through the stall alarm's BREACHING above; paging here too would
+        // double-page one incident.
+        // ponytail: a sidecar that keeps failing while Galexie runs is
+        // silent here too. ECS restarts it and its errors go to the
+        // galexie-live log group; a no-data guard waits until that happens.
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       })
     );

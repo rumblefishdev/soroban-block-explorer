@@ -220,6 +220,46 @@ describe('testnet environment', () => {
     expect(dashboard(templates)).not.toContain('MemoryUtilization');
   });
 
+  // Task 0673: Container Insights is off, and Galexie's disk alarm reads the
+  // metric its own sidecar prints, under the name the sidecar prints.
+  it("feeds production's disk alarm from Galexie's sidecar, not Container Insights", () => {
+    const prod = synth(production);
+    const [cluster] = ofType('Ingestion', 'AWS::ECS::Cluster', prod);
+    expect(cluster?.Properties['ClusterSettings']).toEqual([
+      { Name: 'containerInsights', Value: 'disabled' },
+    ]);
+    const live = ofType('Ingestion', 'AWS::ECS::TaskDefinition', prod).find(
+      (t) => t.Properties['Family'] === 'production-galexie-live'
+    );
+    const containers = live?.Properties['ContainerDefinitions'] as Array<
+      Record<string, unknown>
+    >;
+    const sidecar = containers.find((c) => c['Name'] === 'DiskMetrics');
+    expect(sidecar).toMatchObject({
+      Essential: false,
+      RestartPolicy: { Enabled: true },
+      ReadonlyRootFilesystem: true,
+    });
+    const script = (sidecar?.['Command'] as string[]).join(' ');
+    const alarm = ofType('CloudWatch', 'AWS::CloudWatch::Alarm', prod).find(
+      (a) =>
+        a.Properties['AlarmName'] === 'production-galexie-ephemeral-storage'
+    );
+    expect(alarm?.Properties).toMatchObject({
+      Threshold: 60,
+      Statistic: 'Maximum',
+      Period: 300,
+      Dimensions: [{ Name: 'Environment', Value: 'production' }],
+    });
+    expect(alarm?.Properties['Metrics']).toBeUndefined();
+    for (const name of [
+      alarm?.Properties['Namespace'],
+      alarm?.Properties['MetricName'],
+    ]) {
+      expect(script).toContain(`"${name as string}"`);
+    }
+  });
+
   // The indexer wakes itself through its own queue; AWS's loop guard would
   // drop every 17th hop of that chain, so it is off for this function only
   // and a runaway alarm takes its place.

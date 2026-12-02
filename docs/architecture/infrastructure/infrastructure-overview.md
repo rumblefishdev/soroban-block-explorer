@@ -862,7 +862,11 @@ The deployed alarms (production; authoritative definitions in
   ingestion alarm in both environments (task 0674): it sees Galexie stopping,
   the indexer paused or failing and a ledger missing on S3. The doorbell-rate
   and backlog-age widgets say which side stalled
-- Galexie ephemeral storage above 60% sustained 3×5 min
+- Galexie ephemeral storage above 60% sustained 3×5 min, read from a
+  non-essential sidecar in the Galexie task that prints the task metadata's
+  `EphemeralStorageMetrics` as an EMF line every minute
+  (`SorobanBlockExplorer/Galexie` `EphemeralStorageUtilization`, task 0673).
+  Container Insights is off on the ingestion cluster
 - Galexie protocol watch — a scheduled Lambda (every 3 h) reads the
   captive-core version of the image the Galexie service runs (from its ECR
   image config) and of the newest `stellar/stellar-galexie` image on Docker
