@@ -730,3 +730,37 @@ fn gateway_url_candidates_come_from_the_pool() {
         ]
     );
 }
+
+#[tokio::test]
+async fn gateway_token_uri_is_fetched_from_the_pool() {
+    let rpc = MockServer::start().await;
+    let xdr = scval_string_b64(&format!("https://gateway.pinata.cloud/ipfs/{CID}/1.json"));
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": { "latestLedger": 1, "results": [{ "auth": [], "xdr": xdr }] },
+        })))
+        .mount(&rpc)
+        .await;
+    let gateway = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path(format!("/ipfs/{CID}/1.json")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "name": "One" })))
+        .expect(1)
+        .mount(&gateway)
+        .await;
+
+    let client = reqwest::Client::new();
+    let contract = stellar_strkey::Contract([0xCD; 32]).to_string();
+    let got = super::fetch_uncached(
+        &client,
+        &[rpc.uri()],
+        &[format!("{}/ipfs/", gateway.uri())],
+        0,
+        &contract,
+        "1",
+    )
+    .await
+    .expect("metadata comes from the pool");
+    assert_eq!(got, json!({ "name": "One" }));
+}
