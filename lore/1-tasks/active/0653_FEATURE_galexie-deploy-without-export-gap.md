@@ -73,7 +73,8 @@ stop the old task as early as today.
 - [ ] `cdk diff` on production: only the live service's deployment
       configuration and the live task definition (health check, entrypoint).
 - [ ] Next Galexie deploy: no gap in the ledger bucket's `LastModified`
-      sequence, `galexie-ingestion-lag` stays OK, the old task stops only
+      sequence, `production-ingestion-stall` stays OK (it replaced
+      `galexie-ingestion-lag`, task 0674), the old task stops only
       after the new one logs "Skipped … (already exists)" or "Uploaded".
 - [ ] **Docs updated** — `docs/deployment.md` (Galexie recipe);
       `docs/architecture/**` checked for the rollout description.

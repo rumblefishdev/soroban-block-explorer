@@ -131,8 +131,8 @@ start, time it).
 ### Step 4: Related candidates from 0367, still open
 
 A ledger-advance health check instead of `pgrep` (0108); and cross-stack alarm
-wording so consumers are pointed at `production-galexie-ingestion-lag` first
-(prices side: stellar-prices-api task 0288).
+wording so consumers are pointed at `production-ingestion-stall` first (task
+0674; prices side: stellar-prices-api task 0288).
 
 ## Acceptance Criteria
 

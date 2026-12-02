@@ -381,6 +381,11 @@ asymmetry is deliberate:
 API Gateway stage throttling is independent of all of the above and is the only
 volumetric control on the AWS side (the partner usage plan was removed in task
 0679: on a `{proxy+}` method that requires no API key it limited nothing).
+On testnet the paid routes' `GET /x402/{proxy+}` has a method limit of its own,
+`10` rps / `20` burst (task 0682), so unpaid requests cannot spend the stage's
+budget. It equals Cloudflare's per-address limit, so one caller can fill it;
+callers then get `429` and nothing is charged. Only `GET` is mapped there: other
+methods under `/x402` get the gateway's own `403`.
 Production defaults are `50` rps / `100` burst. They are **not** unconditional: setting
 `loadTesting: true` raises both to the account ceiling for a coordinated
 load-test window (`LOAD_TEST_THROTTLE_RATE` / `_BURST` in
@@ -835,9 +840,9 @@ for why each was adopted and what it cost:
    the steady state to zero (the DLQs, the 5xx count), because it can be
    drained and re-armed.
 3. **Absence is `breaching` only where nothing else witnesses the same thing.**
-   Galexie ingestion lag uses it, where "no ledgers landed" has no other
-   witness; so does the Galexie protocol watch, where a function that stopped
-   running has none.
+   The ingestion stall alarm uses it, where "no ledger was indexed" has no
+   other witness; so does the Galexie protocol watch, where a function that
+   stopped running has none.
 4. **A page caused by planned work the operator just performed is cheap.**
    Pauses are not machine-readable; one knowing page per pause is the accepted
    design rather than a suppression mechanism.
@@ -850,12 +855,13 @@ for why each was adopted and what it cost:
    sending something found it.
 
 The deployed alarms (production; authoritative definitions in
-`infra/src/lib/stacks/cloudwatch-stack.ts`):
+`infra/src/lib/stacks/cloudwatch-stack.ts` and `ingestion-alarms.ts`):
 
-- Galexie ingestion lag — zero doorbells sent to the ingest queue in 5 min
-  (SQS `NumberOfMessagesSent`, one per S3 ledger object; the queue metric is
-  the alarm signal, S3 listing is only a diagnostic cross-check), missing data
-  treated as breaching
+- Ingestion stall — the newest indexed ledger over 60 s old for 3 minutes
+  (custom `IngestionLagSeconds`), missing data treated as breaching. The one
+  ingestion alarm in both environments (task 0674): it sees Galexie stopping,
+  the indexer paused or failing and a ledger missing on S3. The doorbell-rate
+  and backlog-age widgets say which side stalled
 - Galexie ephemeral storage above 60% sustained 3×5 min
 - Galexie protocol watch — a scheduled Lambda (every 3 h) reads the
   captive-core version of the image the Galexie service runs (from its ECR
@@ -869,16 +875,12 @@ The deployed alarms (production; authoritative definitions in
   `Errors`), missing data breaching. Pages when the Galexie or the crate for
   the next protocol is out, before the pubnet vote (task 0610); runbook
   [`docs/runbooks/galexie-protocol-watch.md`](../../runbooks/galexie-protocol-watch.md)
-- Ingest backlog age above 120 s for 3 consecutive minutes (set by
-  `ingestionBacklogAgeSeconds` in `infra/envs/production.json`) — the consumer-side
-  counterpart to the lag alarm (a planned indexer pause pages once, knowingly)
-- Ledger Processor error rate above 1% of Lambda invocations
 - Indexer ClickHouse write failures — **any** post-retry hard-failure log line
   in 5 min (zero tolerance; a matching line means the whole in-band retry
   envelope was exhausted)
 - Ledger Processor DLQ depth above 0
 - Type-1 enrichment DLQ depth above 0
-- Enrichment worker error rate above 1% of Lambda invocations
+- Enrichment worker errors — any Lambda `Errors` in 5 minutes (task 0672)
 - API Gateway 5xx — **any single** 5xx in a 5-minute window (zero tolerance;
   the response to a page is to fix the class, not to raise a threshold — see
   [`docs/runbooks/api-5xx.md`](../../runbooks/api-5xx.md))

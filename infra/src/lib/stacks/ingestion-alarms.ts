@@ -20,10 +20,10 @@ export interface IngestionAlarmsProps {
 }
 
 /**
- * Alarms on getting ledgers in: is our Galexie producing them (1, 1b) and is
- * a protocol upgrade coming that we are not ready for (1d) or, with the
- * public data lake, is the newest indexed ledger young (1c); and is the
- * indexer consuming them (1a).
+ * Alarms on getting ledgers in: is the newest indexed ledger young, whatever
+ * the source (1c, every environment); with our own Galexie, is its disk filling
+ * (1b) and is a protocol upgrade coming that we are not ready for (1d); with
+ * the public data lake, are the indexer's wake-ups multiplying (1e).
  * Part of `CloudWatchStack`; created in its scope, so the alarms keep their
  * construct ids.
  */
@@ -38,54 +38,49 @@ export function addIngestionAlarms(
     withActions,
   }: IngestionAlarmsProps
 ): void {
-  // Alarms 1 and 1b watch our own Galexie; with `public-lake` there is
-  // none (task 0553).
-  if (galexieCluster && galexieService) {
-    // ---------------------
-    // Alarm 1: Galexie ingestion lag
-    // Fires when NO new ledger has landed in S3 for `galexieLagMinutes` — i.e.
-    // the S3 → SNS → SQS doorbell rate on the ingest queue dropped to 0.
-    //
-    // Why this signal (SQS NumberOfMessagesSent) and not Lambda Invocations:
-    // the indexer's reconcile drains a contiguous backlog for up to 9 min per
-    // invocation (RECONCILE_DEADLINE = 540 s), so invocation STARTS can be ~9
-    // min apart even when healthy (any catchup/backlog burst). An
-    // invocation-based window therefore can't drop below ~10 min without
-    // false-firing. The doorbell rate tracks Galexie's ACTUAL output — one S3
-    // object (→ one SNS→SQS message) per ledger close, ~every 5-6 s —
-    // regardless of how the indexer batches, so a 5-min window is both safe and
-    // fast: 5 min with zero new objects ≈ 50 missed writes = Galexie stopped.
-    // A deliberate indexer pause (concurrency 0) does NOT trip this — doorbells
-    // still land in the queue; that is the point of measuring the input, not
-    // the consumer.
-    //
-    // treatMissingData: BREACHING is REQUIRED, not cosmetic. SQS (like Lambda)
-    // publishes no datapoint when idle — a true stop makes the metric go
-    // ABSENT, not 0. Under NOT_BREACHING that absence reads as healthy and the
-    // alarm can NEVER fire on the one condition it exists to catch. That bit us
-    // 2026-07-08: Galexie stalled ~16 h on the pubnet proto-27 upgrade and the
-    // old NOT_BREACHING invocations alarm stayed green the whole time (see
-    // lore-0367). BREACHING makes "no data" = alarm. Do NOT revert.
-    // ---------------------
-    withActions(
-      new cloudwatch.Alarm(scope, 'GalexieLagAlarm', {
-        alarmName: `${config.envName}-galexie-ingestion-lag`,
-        alarmDescription:
-          'No new ledgers landed in S3 (0 doorbells to the ingest queue) for the lag window - Galexie may have stopped writing.',
-        metric: new cloudwatch.Metric({
-          namespace: 'AWS/SQS',
-          metricName: 'NumberOfMessagesSent',
-          dimensionsMap: { QueueName: ingestQueue.queueName },
-          period: cdk.Duration.minutes(config.galexieLagMinutes),
-          statistic: cloudwatch.Stats.SUM,
-        }),
-        threshold: 1,
-        comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
-        evaluationPeriods: 1,
-        treatMissingData: cloudwatch.TreatMissingData.BREACHING,
-      })
-    );
+  // ---------------------
+  // Alarm 1c: ingestion stall (tasks 0553, 0674)
+  // The one ingestion alarm, in every environment: the newest indexed ledger
+  // is over 60 s old for 3 minutes, or none was indexed. It covers Galexie
+  // or the lake stopping, the indexer paused, crashing or failing every
+  // ledger, a ledger missing on S3 (that case returns Ok and acks the
+  // doorbell, `handler/mod.rs`) and a protocol upgrade the parser cannot
+  // decode. Replayed on production's 1-minute `IngestionLagSeconds` from
+  // 10-29 to 11-13 it gave 2 incidents where the old producer and consumer
+  // alarms paged 9 times, and paged 5 minutes earlier (lore-0674 notes);
+  // the healthy daily max was 7-30 s in production and near 10 s on testnet.
+  //
+  // ADR 0054: rule 2, lag over 60 s is never an accepted standing state and
+  // the alarm re-arms when ingestion resumes. Rule 3, it is the only
+  // BREACHING ingestion witness: a stalled indexer publishes no datapoint.
+  // Rule 4, a planned pause pages once, and a forgotten re-enable stays in
+  // ALARM.
+  //
+  // The construct id keeps its testnet-only name: renaming it would replace
+  // `testnet-ingestion-stall`, which CloudFormation refuses for a resource
+  // with a fixed name.
+  // ---------------------
+  withActions(
+    new cloudwatch.Alarm(scope, 'LakeStallAlarm', {
+      alarmName: `${config.envName}-ingestion-stall`,
+      alarmDescription:
+        'The newest indexed ledger is over 60 s old for 3 minutes, or none was indexed. Galexie or the lake stopped, the indexer is paused or failing, or a protocol upgrade it cannot decode. Runbook: docs/runbooks/health.md.',
+      metric: new cloudwatch.Metric({
+        namespace: 'SorobanBlockExplorer/Indexer',
+        metricName: 'IngestionLagSeconds',
+        dimensionsMap: { Environment: config.envName },
+        period: cdk.Duration.minutes(1),
+        statistic: cloudwatch.Stats.MAXIMUM,
+      }),
+      threshold: 60,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 3,
+      datapointsToAlarm: 3,
+      treatMissingData: cloudwatch.TreatMissingData.BREACHING,
+    })
+  );
 
+  if (galexieCluster && galexieService) {
     // Alarm 1d: is a Galexie with a newer captive core out, ours not on it,
     // or a soroban-env-host on a stellar-xdr our indexer lacks?
     addGalexieProtocolWatch(scope, {
@@ -95,55 +90,7 @@ export function addIngestionAlarms(
       indexerFunction,
       withActions,
     });
-  }
 
-  // ---------------------
-  // Alarm 1a: ingest backlog age — the consumer-side counterpart to Alarm 1
-  //
-  // Alarm 1 watches the PRODUCER (are ledgers landing in S3). This one
-  // watches whether they are being CONSUMED: the age of the oldest queued
-  // doorbell. The 2026-07-29 outage (lore-0454) sat exactly in that gap —
-  // Galexie kept delivering, the indexer persisted nothing for 19 minutes,
-  // all seven alarms stayed green, and this metric tracked it perfectly
-  // (0 → 1421 s) with nothing reading it.
-  //
-  // Deliberately a BARE threshold: one knowing page per planned pause is
-  // the accepted cost (ADR 0054 rule 4, which also records the measured
-  // `IF(received > 0, age, 0)` discriminator and why it was withdrawn).
-  //
-  // Threshold and window are measured, not guessed (732 h to 2026-08-04):
-  // the hourly max age had median 0 s / p90 1 s, and every hour above 60 s
-  // is the same set as above 600 s — known incidents and declared pauses,
-  // nothing in between. So any threshold in that band produces the same
-  // page count; 120 s buys the earliest detection (0454 replay: pages
-  // 09:43 vs 09:54 at 600 s, self-heal was 09:58). Three consecutive
-  // minutes so a single stray datapoint cannot page anyone.
-  //
-  // NOT_BREACHING: an empty idle queue publishes no datapoint, and silence
-  // of the producer is Alarm 1's job (BREACHING there) — paging both for
-  // one fault is how alarms get muted (ADR 0054 rule 3).
-  // ---------------------
-  withActions(
-    new cloudwatch.Alarm(scope, 'IngestBacklogAgeAlarm', {
-      alarmName: `${config.envName}-ingestion-backlog-age`,
-      alarmDescription:
-        'Queued ledgers are not being consumed - oldest doorbell exceeded the age threshold. Real stall (lore-0454 shape) OR a paused/forgotten event-source mapping; if you just paused the indexer on purpose, this page is expected. Runbook: docs/deployment.md (pause procedure) + docs/runbooks/live-tail-cutover.md.',
-      metric: new cloudwatch.Metric({
-        namespace: 'AWS/SQS',
-        metricName: 'ApproximateAgeOfOldestMessage',
-        dimensionsMap: { QueueName: ingestQueue.queueName },
-        period: cdk.Duration.minutes(1),
-        statistic: cloudwatch.Stats.MAXIMUM,
-      }),
-      threshold: config.ingestionBacklogAgeSeconds,
-      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-      evaluationPeriods: 3,
-      datapointsToAlarm: 3,
-      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-    })
-  );
-
-  if (galexieCluster && galexieService) {
     // ---------------------
     // Alarm 1b: Galexie ephemeral storage utilization (%)
     // captive-core's BucketList (current ledger state) + catchup temp live on
@@ -197,44 +144,12 @@ export function addIngestionAlarms(
         // NOT_BREACHING is correct here (task 0455 review): Container
         // Insights stops publishing when no task is running, so missing
         // data means "service stopped", not "disk full" — and a stopped
-        // Galexie already pages via the lag alarm's BREACHING above.
+        // Galexie already pages via the stall alarm's BREACHING above.
         // Paging here too would double-page one incident.
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       })
     );
   } else {
-    // ---------------------
-    // Alarm 1c: public-lake stall (task 0553)
-    // Reading the public data lake, ingestion is healthy while the newest
-    // indexed ledger stays young. One alarm covers a lake outage,
-    // a testnet reset (the old genesis folder stops growing; the sequence
-    // never goes backwards) and a protocol upgrade the parser cannot decode.
-    // Simulated 2026-09-30 on an hour of measured testnet arrivals: with the
-    // indexer pacing itself the lag peaks near 10 s, so 60 s for 3 minutes
-    // never pages on a healthy lake. BREACHING: a stalled indexer publishes
-    // no datapoint.
-    // ---------------------
-    withActions(
-      new cloudwatch.Alarm(scope, 'LakeStallAlarm', {
-        alarmName: `${config.envName}-ingestion-stall`,
-        alarmDescription:
-          'The newest indexed ledger is over 60 s old for 3 minutes, or none was indexed. Lake outage, testnet reset or an undecodable protocol upgrade. Runbook: docs/runbooks/testnet-reset.md.',
-        metric: new cloudwatch.Metric({
-          namespace: 'SorobanBlockExplorer/Indexer',
-          metricName: 'IngestionLagSeconds',
-          dimensionsMap: { Environment: config.envName },
-          period: cdk.Duration.minutes(1),
-          statistic: cloudwatch.Stats.MAXIMUM,
-        }),
-        threshold: 60,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-        evaluationPeriods: 3,
-        datapointsToAlarm: 3,
-        treatMissingData: cloudwatch.TreatMissingData.BREACHING,
-      })
-    );
-
     // ---------------------
     // Alarm 1e: runaway wake-ups (task 0553)
     // The indexer reading the lake wakes itself, and AWS's loop guard is off

@@ -2,7 +2,7 @@
 id: '0679'
 title: 'REFACTOR: remove dead API Gateway config (partner usage plan, second CORS, unused keys)'
 type: REFACTOR
-status: active
+status: done
 related_adr: ['0048']
 related_tasks: ['0677', '0678']
 tags: [phase-future, effort-small, priority-low, layer-infra]
@@ -24,6 +24,13 @@ history:
       branches (they carry the mTLS attachment task 0678 needs and the
       API_BASE_URL fallback) and the preflight MOCK (it answers the credentialed
       mint preflight of task 0677; removing it is a behaviour change).
+  - date: 2026-11-30
+    status: done
+    who: karolkow
+    note: >
+      PRs #747 and #749 [structure only] and #748 merged; ApiGateway stack
+      deployed on mainnet and testnet: no usage plan on either API, stage
+      cache off.
 ---
 
 # REFACTOR: remove dead API Gateway config
@@ -75,10 +82,23 @@ Fresh opus review of the goal alone (2026-11-19):
 
 ## Acceptance Criteria
 
-- [ ] Partner usage plan, key and quota removed; `cdk diff` shows only their
-      deletion.
-- [ ] Decision recorded on the second CORS layer (remove the MOCK or keep it).
-- [ ] Unused config keys and dead domain branches removed.
-- [ ] **Docs updated** — `docs/architecture/infrastructure/**` where they
-      describe these.
-- [ ] **API types regenerated** — N/A unless `crates/api` changes.
+- [x] Partner usage plan, key and quota removed (#748); no usage plan on
+      either API after deploy.
+- [x] Decision recorded on the second CORS layer: the preflight MOCK stays,
+      it answers the credentialed mint preflight of task 0677.
+- [x] Unused config keys removed (#747, #749); the API domain branches stay
+      (task 0678 needs the mTLS attachment).
+- [x] **Docs updated** — `infrastructure-overview.md`,
+      `technical-design-general-overview.md` (#748).
+- [x] **API types regenerated** — N/A, `crates/api` unchanged.
+
+## Design Decisions
+
+### From Plan
+
+1. **Remove only what is dead** — measured 0 usage on the plan on both APIs.
+
+### Emerged
+
+2. **The whole parked stage-cache config went too** (#749), not only the
+   immutable TTL: none of it ever ran.

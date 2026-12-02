@@ -3,7 +3,7 @@ id: '0054'
 title: 'One alarm engine for AWS signals, and three rules an alarm must satisfy'
 status: accepted
 deciders: [karolkow]
-related_tasks: ['0455', '0454', '0428', '0237']
+related_tasks: ['0455', '0454', '0428', '0237', '0683']
 related_adrs: []
 tags: [observability, ops, infrastructure, policy]
 links:
@@ -84,6 +84,24 @@ history:
       mitigation — an email co-subscriber — is withdrawn in the same pass: the
       denial happened above the subscribers, so email would have gone silent
       too. The external dead-man's-switch stays named and unadopted.
+  - date: 2026-12-01
+    status: accepted
+    who: stkrolikiewicz
+    note: >
+      The dead-man's-switch's return condition was met on 2026-11-20..25 (the Slack app removed
+      by hand, no deploy; a 44-minute production stall reached no one). Task 0683 weighed a
+      witness and closed without one: Amazon Q's delivery errors are now logged (`ERROR`) and
+      read in a manual triage. Recorded in Negative consequences with a new return condition.
+  - date: 2026-12-01
+    status: accepted
+    who: stkrolikiewicz
+    note: >
+      Tasks 0674 and 0672 change alarms this record names. Production gets
+      `ingestion-stall`, now the one ingestion alarm in both environments;
+      `galexie-ingestion-lag`, both `ingestion-backlog-age` and both
+      `ledger-processor-error-rate` are deleted, and the enrichment worker
+      alarm reads `Errors > 0`. The stall gate and the rule-3 example below
+      keep the names of their time.
 ---
 
 # ADR 0054: One alarm engine for AWS signals, and three rules an alarm must satisfy
@@ -411,7 +429,15 @@ Escalation chains, on-call rotations, acknowledgement, reminders.
   below the break. The full answer remains an external dead-man's-switch (see
   "Considered and withdrawn"), which also witnesses CloudWatch itself; still
   not adopted, and its return condition is a break that a deploy-time check
-  cannot see.
+  cannot see. **That condition was met on 2026-11-20..25**: the Slack app was
+  removed by hand, no deploy for rule 5 to catch, and a 44-minute production
+  stall on 11-22 reached no one. Task 0683 (2026-12-01) still adopts no
+  witness: Amazon Q now logs at `ERROR`, so a delivery Slack refuses leaves a
+  line in `/aws/chatbot/<configuration>` (us-east-1), read with the alarms in a
+  manual triage. Nobody is paged for the silence, and a break above Amazon Q
+  outside a deploy (SNS never publishing) leaves no line at all. Return
+  condition now: another break that reaches no one, or on-call paging for the
+  explorer.
 
 ---
 
