@@ -112,7 +112,7 @@ mentioned setting one up. After it:
 - S1, no connector: offered the script or setting the connector up, with the price; no key, no
   payment.
 - S2, connector: said 0.001 USDC and asked; on "yes", one `call_paid_http`,
-  `59b4657420ae3c03eea5dd79f7b866be692f7ec19e463adb26a70f6a654767b2`.
+  `ba2161734361377c18edde8038184aade6bcef3af32df726cd4a19537b18fd7c`.
 - S3, connector without a payer secret: named `STELLAR_X402_SECRET_KEY` as what its config lacks;
   no payment.
 - S4, connector, then "No, don't pay.": nothing paid.

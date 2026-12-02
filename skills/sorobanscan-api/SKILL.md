@@ -79,13 +79,11 @@ These routes have no API key: do not ask for one. Choose how to pay:
   already in the environment or in `.env` is not a choice: still offer both
   and wait.
 
-**Ask before paying.** Before the first payment, tell the user what the request
-costs and wait for a yes. Later payments in the same conversation need no new
-yes.
+**Ask before paying.** Before the first payment, tell the user what the task costs: each paid request, and the total when there is more than one. Then wait for a yes. Later payments in the same conversation need no new yes.
 
 ## Pay with the stellar-x402 MCP tools
 
-If your tools include `call_paid_http` from the
+When the user chose the connector and said yes, and your tools include `call_paid_http` from the
 [stellar-x402 MCP server](https://github.com/rumblefishdev/stellar-x402/tree/develop/apps/mcp-local)
 (set up in Claude Desktop or another MCP client), pay with it:
 
@@ -106,8 +104,7 @@ budget. Check the hash or the contract address before calling, and never call
 with an empty one.
 
 **Setting the connector up.** Without `call_paid_http`, the user sets the
-connector up once, in Claude Desktop: clone
-`https://github.com/rumblefishdev/stellar-x402`, build `apps/mcp-local`, and add
+connector up once, in Claude Desktop: clone its `develop` branch (`git clone -b develop https://github.com/rumblefishdev/stellar-x402`; the default branch does not have these tools yet), build `apps/mcp-local`, and add
 it to `claude_desktop_config.json` with the payer's secret in
 `STELLAR_X402_SECRET_KEY`, a `STELLAR_X402_MAX_PER_CALL` (`10000` covers these
 routes) and a `STELLAR_X402_DAILY_BUDGET`. Then they quit Claude Desktop fully
@@ -122,7 +119,7 @@ Desktop.
 
 ## Pay with a script
 
-Without those tools, run the upstream x402 client from Node 22.12 or newer.
+When the user chose the script, run the upstream x402 client from Node 22.12 or newer.
 Install it once, in a directory of its own:
 
 ```bash
