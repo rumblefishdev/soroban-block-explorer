@@ -125,8 +125,9 @@ make -C infra deploy-production-ingestion
 ### Step 5: Verify
 
 - ECS service `production-galexie` steady, one task running the new digest.
-- `production-galexie-ingestion-lag` alarm OK; new objects keep landing in the
-  ledger bucket.
+- `production-ingestion-stall` alarm OK (it replaced
+  `production-galexie-ingestion-lag`, task 0674); new objects keep landing in
+  the ledger bucket.
 - The 0610 watch's next run answers OK (our core = Hub core).
 - After the vote: `ledgers` contiguous across the vote ledger (read-only
   `chq`), both production DLQs at 0.

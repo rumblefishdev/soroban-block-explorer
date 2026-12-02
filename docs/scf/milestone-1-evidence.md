@@ -2640,6 +2640,12 @@ on a single pane.
 _Table 3 — Production monitoring alarms relevant to Milestone 1 ingestion and
 ClickHouse writes._
 
+_Note added 2026-12-01: the alarm names above are as submitted.
+`production-indexer-ch-write-failures` was replaced by
+`production-indexer-failures` on 2026-11-12, and
+`production-galexie-ingestion-lag` by `production-ingestion-stall` in tasks
+0672 and 0674._
+
 ![CloudWatch dashboard production-soroban-explorer showing ingestion and API health over a 12-hour window](screenshots/ac5-cloudwatch-production-dashboard-12h.png)
 
 _Figure 5 — CloudWatch dashboard `production-soroban-explorer` shows

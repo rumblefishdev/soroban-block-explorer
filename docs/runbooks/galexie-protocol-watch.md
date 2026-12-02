@@ -67,7 +67,7 @@ deploying early is safe.
    6-hour period ends, within 6 h.
 
 If the vote has already happened, Galexie has stopped at the vote ledger and
-`galexie-ingestion-lag` has paged too. Same deploy, now as an incident — then
+`production-ingestion-stall` has paged too. Same deploy, now as an incident — then
 check that no ledgers are missing (the continuity query in
 [`health.md`](health.md)).
 

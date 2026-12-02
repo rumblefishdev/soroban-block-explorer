@@ -68,6 +68,12 @@
 > Rationale, trade-offs, and the RDS retirement schedule are in
 > [ADR 0047](https://github.com/rumblefishdev/soroban-block-explorer/blob/develop/lore/2-adrs/0047_clickhouse-primary-api-datastore.md).
 
+_Note added 2026-12-01: the alarm names above are as submitted.
+`production-indexer-ch-write-failures` was replaced by
+`production-indexer-failures` on 2026-11-12, and
+`production-galexie-ingestion-lag` is replaced by `production-ingestion-stall`
+when tasks 0672 and 0674 reach production._
+
 _Editorial note: opens with the approved deliverable name to satisfy the form's
 "match initially approved" note; the AC mapping mirrors §7.4 of the technical
 design doc 1:1 (S3 → CH ledgers → CH events → IaC → monitoring); the pivot

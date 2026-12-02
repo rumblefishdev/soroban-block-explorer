@@ -495,15 +495,16 @@ aws s3 ls s3://production-stellar-ledger-data/ledgers/ \
   --recursive | tail -5
 # Expected: 5 files with mtime within the last few minutes.
 
-# 6. CW alarm for Galexie ingestion lag is in OK state. The alarm's CW
-#    name is set by CDK from the env-templated string in
-#    `cloudwatch-stack.ts::GalexieLagAlarm` — for production that
-#    resolves to "production-galexie-ingestion-lag", NOT the construct
-#    ID. Use the CW name, otherwise `describe-alarms --alarm-names`
+# 6. CW ingestion stall alarm is in OK state. The alarm's CW name is
+#    set by CDK from the env-templated string in
+#    `ingestion-alarms.ts::LakeStallAlarm` — for production that
+#    resolves to "production-ingestion-stall", NOT the construct ID
+#    (task 0674 replaced "production-galexie-ingestion-lag" with it).
+#    Use the CW name, otherwise `describe-alarms --alarm-names`
 #    returns an empty list and `[0].StateValue` is null.
 aws cloudwatch describe-alarms \
   --region eu-central-1 \
-  --alarm-names production-galexie-ingestion-lag \
+  --alarm-names production-ingestion-stall \
   --query 'MetricAlarms[0].StateValue'
 # Expected: "OK".
 
@@ -857,9 +858,12 @@ inflate part counts faster than the merger consolidates.
 
 Operator on-call until T+24h. Watch:
 
-- `<env>-galexie-ingestion-lag` — must stay OK (alarm `alarmName` set
-  by `cloudwatch-stack.ts::GalexieLagAlarm`, NOT the construct ID).
-  For production: `production-galexie-ingestion-lag`.
+- `<env>-ingestion-stall` — must stay OK (alarm `alarmName` set by
+  `ingestion-alarms.ts::LakeStallAlarm`, NOT the construct ID): the
+  newest indexed ledger over 60 s old for 3 minutes, from Galexie,
+  the indexer or a missing S3 object alike. A deliberate indexer pause
+  WILL trip it — one knowing page per pause is the accepted design (ADR
+  0054 rule 4), and it doubles as the forgot-to-re-enable bound.
 - `<env>-indexer-failures` alarm (CDK
   `IndexerFailureAlarm` in `cloudwatch-stack.ts`) — a log
   MetricFilter on the indexer log group matching the exact JSON
@@ -870,19 +874,8 @@ Operator on-call until T+24h. Watch:
   — a 5xx burst that the in-band retry envelope recovers from emits no
   such line, so a recovered ledger does NOT increment this metric.
   Pages via the same SNS topic / Slack channel as the other alarms.
-- `<env>-ledger-processor-error-rate` alarm — Lambda `Errors` /
-  `Invocations` ratio; complements the log-pattern alarm above (the
-  in-band retry envelope can succeed without spiking this rate even
-  when individual ledgers retry several times).
 - `<env>-ledger-processor-dlq-depth` alarm — any DLQ message = ledger
   permanently failed after all S3-redelivery attempts.
-- `<env>-ingestion-backlog-age` alarm — ledgers are queued but not being
-  consumed (oldest doorbell older than the configured age). This is the
-  consumer-side counterpart to `<env>-galexie-ingestion-lag`, which only sees
-  whether ledgers are landing in S3. A deliberate indexer pause WILL trip it
-  once the backlog crosses the threshold — one knowing page per pause is the
-  accepted design (ADR 0054 rule 4), and it doubles as the
-  forgot-to-re-enable bound.
 - CH disk usage growth — `df -h /var/lib/clickhouse` on the box.
   Expected: ~linear at steady-state pubnet ledger size (≈ 50–200 MiB /
   hour).
