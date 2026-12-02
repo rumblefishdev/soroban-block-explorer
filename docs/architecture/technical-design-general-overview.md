@@ -675,17 +675,17 @@ to drop per-object request cost — task 0278); and TLS on public ingress.
 
 ### 3.7 Monitoring and Alerting
 
-| Alarm                           | Threshold (production)                                  | Action      |
-| ------------------------------- | ------------------------------------------------------- | ----------- |
-| Galexie ingestion lag           | 0 new S3 ledger files (ingest-queue doorbells) in 5 min | SNS → Slack |
-| Galexie ephemeral storage       | >60% of task ephemeral disk, sustained 3×5 min          | SNS → Slack |
-| Ledger Processor error rate     | >1% of Lambda invocations in error                      | SNS → Slack |
-| Indexer failures                | >10 post-retry hard-failure log lines in 5 min          | SNS → Slack |
-| Ledger Processor DLQ depth      | >0 messages                                             | SNS → Slack |
-| Enrichment DLQ depth            | >0 messages                                             | SNS → Slack |
-| Enrichment worker error rate    | >1% of Lambda invocations in error                      | SNS → Slack |
-| API Gateway 5xx rate            | >0.5% of requests                                       | SNS → Slack |
-| Origin-lock canary (flag-gated) | direct-origin bypass answers instead of 403             | SNS → Slack |
+| Alarm                           | Threshold (production)                                                   | Action      |
+| ------------------------------- | ------------------------------------------------------------------------ | ----------- |
+| Ingestion stall                 | newest indexed ledger >60 s old, or none indexed, for 3×1 min            | SNS → Slack |
+| Galexie ephemeral storage       | >60% of task ephemeral disk, sustained 3×5 min                           | SNS → Slack |
+| Indexer runaway wake-ups        | >400 wake-up messages sent to the ingest queue in 15 min, twice in a row | SNS → Slack |
+| Indexer failures                | ≥1 post-retry hard-failure log line in 5 min                             | SNS → Slack |
+| Ledger Processor DLQ depth      | >0 messages                                                              | SNS → Slack |
+| Enrichment DLQ depth            | >0 messages                                                              | SNS → Slack |
+| Enrichment worker errors        | ≥1 Lambda invocation in error in 5 min                                   | SNS → Slack |
+| API Gateway 5xx                 | ≥1 5xx response in 5 min                                                 | SNS → Slack |
+| Origin-lock canary (flag-gated) | direct-origin bypass answers instead of 403                              | SNS → Slack |
 
 The thresholds above are the production baseline — and, since production is the only
 environment, the only baseline. The authoritative definitions (including each

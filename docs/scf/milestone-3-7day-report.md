@@ -64,6 +64,13 @@ that are pre-launch and must not be included.
 
   Both alarms fire on queue depth > 0, so a non-empty queue keeps them raised with no ongoing failure. Neither affected the tracked metrics: ledger completeness is independently verified at **0 gaps on every one of the seven days** (§ Sources), API error rate was 0.000 %, and ingestion lag stayed at 7–9 s.
 
+_Note added 2026-12-02: the alarm names above are as captured.
+`production-indexer-ch-write-failures` was replaced by
+`production-indexer-failures` on 2026-11-12. When tasks 0672 and 0674 reach
+production, `production-galexie-ingestion-lag` and
+`production-ledger-processor-error-rate` are removed, and
+`production-ingestion-stall` covers both._
+
 ## Sources — how each column is produced
 
 Every figure in the table above is reproducible from the sources below. All

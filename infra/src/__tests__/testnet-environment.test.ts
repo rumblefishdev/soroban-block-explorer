@@ -179,11 +179,23 @@ describe('testnet environment', () => {
       const stall = named(from, `${env}-ingestion-stall`);
       expect(stall?.Properties).toMatchObject({
         MetricName: 'IngestionLagSeconds',
+        Statistic: 'Maximum',
+        Period: 60,
         Threshold: 60,
         EvaluationPeriods: 3,
         DatapointsToAlarm: 3,
         TreatMissingData: 'breaching',
       });
+      // Every alarm pages and recovers in Slack: one alarm losing its
+      // actions would go silent with nothing else noticing.
+      for (const alarm of alarms(from)) {
+        expect(alarm.Properties['AlarmActions']).toEqual([
+          { Ref: expect.stringMatching(/^AlarmTopic/) },
+        ]);
+        expect(alarm.Properties['OKActions']).toEqual(
+          alarm.Properties['AlarmActions']
+        );
+      }
       const names = alarms(from).map((a) => a.Properties['AlarmName']);
       for (const gone of [
         'galexie-ingestion-lag',
