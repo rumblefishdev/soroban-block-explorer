@@ -46,7 +46,13 @@ export interface EnvironmentConfig {
   readonly galexieCpu: number;
   /** Fargate memory in MiB for Galexie tasks. Must be compatible with CPU — see https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-cpu-memory-error.html */
   readonly galexieMemory: number;
-  /** Ephemeral storage in GiB (21–200). Captive Core needs local disk for ledger catchup. */
+  /**
+   * Ephemeral storage in GiB (21–200). Captive Core needs local disk for ledger
+   * catchup. Production has 100: 30 filled during a catchup in 2026-07 (task
+   * 0286). No alarm warns before it fills (task 0673): a full disk stops the
+   * export and `ingestion-stall` pages, but ECS does not replace the task as it
+   * does after an OOM, so the fix is raising this and deploying (health.md).
+   */
   readonly galexieEphemeralStorage: number;
   /** Desired count for the Galexie live service (typically 1 — single writer). */
   readonly galexieDesiredCount: number;

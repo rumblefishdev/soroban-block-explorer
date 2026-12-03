@@ -47,11 +47,12 @@ export interface CloudWatchStackProps extends cdk.StackProps {
   /** Type-1 enrichment worker Lambda (task 0191) — errors alarm. */
   readonly enrichmentWorkerFunction: lambda.IFunction;
   /**
-   * Galexie ECS cluster — ephemeral-storage alarm dimensions. Absent with
-   * `ledgerSource: 'public-lake'`, which runs no Galexie (task 0553).
+   * Galexie ECS cluster — dimensions of the memory widget and the protocol
+   * watch. Absent with `ledgerSource: 'public-lake'`, which runs no Galexie
+   * (task 0553).
    */
   readonly galexieCluster?: ecs.ICluster;
-  /** Galexie live-ingest ECS service — ephemeral-storage alarm dimensions. */
+  /** Galexie live-ingest ECS service — the same dimensions. */
   readonly galexieService?: ecs.IBaseService;
   readonly restApi: apigateway.RestApi;
   /**
@@ -671,9 +672,8 @@ export class CloudWatchStack extends cdk.Stack {
             // backlog-age widget two widgets left, so a rate series shows the
             // same stall later and without paging.
             // Galexie ephemeral disk sat between 26.5% and 30.5% across 57
-            // days and never passed 40%, so a chart of it is a flat line; its
-            // alarm at 60% is the signal, because what it guards is a catchup
-            // spike, not the steady BucketList underneath.
+            // days and never passed 40%, so a chart of it is a flat line; it
+            // has no alarm since task 0673 (health.md).
             title: 'Last processed ledger sequence',
             left: [
               new cloudwatch.Metric({

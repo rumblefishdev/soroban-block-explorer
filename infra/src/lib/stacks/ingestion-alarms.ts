@@ -21,8 +21,8 @@ export interface IngestionAlarmsProps {
 
 /**
  * Alarms on getting ledgers in: is the newest indexed ledger young, whatever
- * the source (1c, every environment); with our own Galexie, is its disk filling
- * (1b) and is a protocol upgrade coming that we are not ready for (1d); with
+ * the source (1c, every environment); with our own Galexie, is a protocol
+ * upgrade coming that we are not ready for (1d); with
  * the public data lake, are the indexer's wake-ups multiplying (1e).
  * Part of `CloudWatchStack`; created in its scope, so the alarms keep their
  * construct ids.
@@ -93,9 +93,10 @@ export function addIngestionAlarms(
 
     // No Galexie disk alarm (task 0673). It read Container Insights, now off.
     // A full disk stops the export, and the stall alarm above pages on that
-    // (rule 3), as for memory in task 0674. Measured 26.5-31% of 100 GiB,
-    // flat for 60 days (health.md). A disk metric was built and dropped:
-    // 0673 notes/R-sidecar-2026-12-02.md.
+    // (rule 3). Unlike an OOM (task 0674), ECS does not replace the task, so
+    // the fix is by hand (types.ts `galexieEphemeralStorage`, health.md).
+    // Measured 26.5-30.5% of 100 GiB across 57 days (health.md). A disk
+    // metric was built and dropped: 0673 notes/R-sidecar-2026-12-02.md.
   } else {
     // ---------------------
     // Alarm 1e: runaway wake-ups (task 0553)

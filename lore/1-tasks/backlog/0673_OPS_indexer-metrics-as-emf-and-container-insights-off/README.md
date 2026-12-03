@@ -32,8 +32,8 @@ history:
 
 ## Summary
 
-Three changes to how metrics are emitted. Alarm protection stays the same,
-and the cost drops by about $14 a month.
+Three changes to how metrics are emitted, and one alarm less: Galexie's disk,
+whose filling now pages as a stall. The cost drops by about $14 a month.
 
 - A. The indexer calls PutMetricData once per ledger, and that pushes the
   whole account past the 1M free API requests. Emit the same metrics as EMF
@@ -47,8 +47,8 @@ and the cost drops by about $14 a month.
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
 - Done 2026-12-03: Step 3 (C) in code, no sidecar (Design Decisions 1).
-- Next: deploy C (Ingestion, then CloudWatch; Galexie does not restart), then
-  Steps 1 and 2.
+- Next: deploy C (Ingestion any time, Galexie does not restart; CloudWatch
+  after the 0674 planned-pause check), then Steps 1 and 2.
 - In force: same namespace, metric names and dimension. ADR 0054 rule 5 on
   every alarm-stack deploy.
 
@@ -101,8 +101,8 @@ command (`milestone-3-7day-report.md:173`) and the string guard
 (`declared-vs-emitted.spec.ts:156-184`), which only needs the name in
 `crates/`.
 
-Verify on testnet before removing anything. `list-metrics` must show the
-series, and SampleCount must still be about 17,280 a day. If extraction is
+Verify on testnet before removing anything: `get-metric-statistics`
+SampleCount must still be about 17,280 a day. If extraction is
 wrong, the metric goes missing and the stall alarm pages: loud, not silent.
 
 Then remove `cw_client` and the PutMetricData grant
@@ -118,13 +118,14 @@ published only after a persist; it climbs only during catch-up.
 
 ### Step 3: Container Insights off (C)
 
-`DISABLED` on the ingestion cluster, the disk alarm and its threshold removed.
-Deploy `-Ingestion`, then `-CloudWatch`. Dropped: notes/R-sidecar-2026-12-02.md.
+`DISABLED` on the ingestion cluster, the disk alarm removed. `-Ingestion` any
+time; `-CloudWatch` after the stall alarm, now the disk's only witness, pages
+and recovers in the 0674 planned pause (2026-12-07). Dropped: R-sidecar note.
 
 ## Design Decisions
 
 1. **No Galexie disk alarm, no sidecar (2026-12-03)**: a full disk pages as a
-   stall, as memory does in 0674 (notes/S-no-disk-alarm-2026-12-03.md).
+   stall that, unlike an OOM, needs a hand (notes/S-no-disk-alarm-2026-12-03.md).
 
 ## Acceptance Criteria
 
@@ -133,8 +134,8 @@ Deploy `-Ingestion`, then `-CloudWatch`. Dropped: notes/R-sidecar-2026-12-02.md.
 - [ ] A month later, account PutMetricData (AWS/Usage) is under 1M a month.
 - [ ] `LastProcessedLedgerSequence` is gone. Both dashboards plot
       `IngestionLagSeconds`.
-- [ ] `production-galexie-ephemeral-storage` is gone. `list-metrics` shows
-      no `ECS/ContainerInsights` series.
+- [ ] `production-galexie-ephemeral-storage` is gone. No
+      `ECS/ContainerInsights` series in `list-metrics --recently-active PT3H`.
 - [ ] Rule 5: after the alarm-stack deploy, a message is seen in the channel.
 - [ ] **Docs updated**: `indexing-pipeline-overview.md:297` and
       `docs/architecture/infrastructure/infrastructure-overview.md` (metrics,
@@ -144,7 +145,6 @@ Deploy `-Ingestion`, then `-CloudWatch`. Dropped: notes/R-sidecar-2026-12-02.md.
 ## Notes
 
 - No IAM `cloudwatch:namespace` condition guards EMF: a writer of the log group can write the metric.
-- If the account's other publishers grow, the explorer's 1.04M calls could
-  cost up to about $10 a month: the saving grows with them.
-- ADR 0054 Alternatives 1 and 1b reject Grafana. Superseding that ADR is out
-  of scope.
+- If other publishers grow, the explorer's 1.04M calls could cost up to
+  about $10 a month: the saving grows with them.
+- ADR 0054 Alternatives 1 and 1b reject Grafana; superseding it is out of scope.
