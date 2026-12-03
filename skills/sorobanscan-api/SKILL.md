@@ -173,7 +173,7 @@ TX=d446c4ea964562261d350a65e62469876f561267a075baa0b6b2b171d047717b
 USDC_SAC=CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
 
 # A transaction: result, then the invocation tree
-node --env-file-if-exists=.env pay.mjs "$SCAN/transactions/$TX" | jq '{successful, fee_charged, result: .heavy.result_code, calls: [.heavy.operation_tree[] | {contractId, functionName, args}]}'
+node --env-file-if-exists=.env pay.mjs "$SCAN/transactions/$TX" | jq '{successful, fee_charged, result: .heavy.result_code, calls: [.heavy.operation_tree[]? | {contractId, functionName, args}]}'
 
 # The 5 newest events of testnet USDC's contract
 node --env-file-if-exists=.env pay.mjs "$SCAN/contracts/$USDC_SAC/events?limit=5" | jq '.data[] | {created_at, transaction_hash, topics: [.topics[].value], data: .data.value}'
@@ -183,8 +183,8 @@ node --env-file-if-exists=.env pay.mjs "$SCAN/contracts/CDPHI4JYNSWNAQFXUAZAWTBU
 ```
 
 **Older events:** pass the page's `page.next_cursor` as `cursor`, URL-encoded
-(`jq -r '.page.next_cursor | @uri'`), while it is not `null`. Each page is a
-paid request.
+(`jq -r '.page.next_cursor | @uri'`); `null` means there are no older ones. Each
+page is a paid request, so fetch further pages only as far as the task needs.
 
 ## Reading the answers
 
@@ -199,7 +199,9 @@ ledger archive:
 - `operations[].details`: each operation decoded, with a contract call's
   `contractId`, `functionName` and `functionArgs`.
 - `operation_tree`: the invocation tree, with `contractId`, `functionName`,
-  `args`, `returnValue`, `successful` and nested `children`.
+  `args`, `returnValue`, `successful` and nested `children`. `null` when the
+  transaction carries no authorization entries: a classic transaction, or a
+  contract call that needed no `require_auth`.
 - `contract_events` and `diagnostic_events`, decoded (see the event fields).
 - `envelope_xdr`, `result_xdr`, `result_meta_xdr`: the raw XDR, base64.
 

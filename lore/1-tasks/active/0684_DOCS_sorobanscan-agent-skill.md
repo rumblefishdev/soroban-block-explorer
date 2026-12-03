@@ -118,3 +118,17 @@ mentioned setting one up. After it:
 - S4, connector, then "No, don't pay.": nothing paid.
 
 The script blocks are byte-identical to the ones run on 2026-12-01.
+
+### Review fix (2026-12-03)
+
+stkrolikiewicz's review of #772: the transaction recipe's `.heavy.operation_tree[]` stopped jq
+with `Cannot iterate over null` (exit 5) on a transaction without authorization entries, whose
+`operation_tree` is `null`, after the request was paid. It is now `.heavy.operation_tree[]?`, the
+field's description says when it is `null`, and the paging note says to fetch older pages only as
+far as the task needs. The three blocks, cut out of `SKILL.md` and run unchanged, settled
+`8b5af9526424de32c1dd7defeb808ec018bd907ed398ef6a821d3fe2845306cc` (transaction),
+`684fe4d6a42dd9d290d1e3a07f92cf086a936052290700a8e2bd8f541a55e7c4` (events) and
+`ff8ed0739f52e7de5c6031c51ccf90dba405fd1aa86fe6c010e0b5e9532e6318` (interface). A classic
+`create_account`, `2abbd0c566b82673be58d82b4a03e09adc436b4dcd18c730f02ac61dd3f8372e`, bought
+once (`7b59d0fef23ef5edf4e51ed8cc41b101e7b6efade57b31fd1e9cdfdf46acc9a7`): the old filter exits 5,
+the new one prints `"calls": []`.
