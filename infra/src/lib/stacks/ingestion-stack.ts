@@ -145,10 +145,13 @@ export class IngestionStack extends cdk.Stack {
     // ---------------------
     // ECS Cluster
     // ---------------------
+    // Container Insights off (task 0673): ~$11.40 a month for 38 series that
+    // only the Galexie disk alarm read, and that alarm is gone. DISABLED, not
+    // omitted: an omitted setting falls back to the account default.
     const cluster = new ecs.Cluster(this, 'IngestionCluster', {
       clusterName: `${config.envName}-ingestion`,
       vpc,
-      containerInsightsV2: ecs.ContainerInsights.ENABLED,
+      containerInsightsV2: ecs.ContainerInsights.DISABLED,
     });
     this.cluster = cluster;
 

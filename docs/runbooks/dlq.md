@@ -47,6 +47,12 @@ opportunistically alongside backfills, or quarterly).
      the enrichment actually lands. (Pre-2026-08-11 stragglers from dead
      domains are also safe to redrive — the connect failure now classifies
      permanent, so the retry writes the sentinel and acks.)
+     If the cause is outside our code (an issuer's `stellar.toml` that
+     times out, a third-party gateway), there is no fix to wait for and a
+     redrive only cycles the messages back: **Purge** once step 2 has
+     recorded every message. A failed fetch wrote no row, so the next
+     `backfill-enrichment-runner` default drain fetches it again
+     (task 0671, 2026-12-01).
 5. The alarm returns to OK on the empty queue — re-armed for the next
    event. If it pages weekly, fix the producing class; never widen the
    alarm (same policy as `docs/runbooks/api-5xx.md`).

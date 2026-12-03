@@ -46,7 +46,13 @@ export interface EnvironmentConfig {
   readonly galexieCpu: number;
   /** Fargate memory in MiB for Galexie tasks. Must be compatible with CPU — see https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-cpu-memory-error.html */
   readonly galexieMemory: number;
-  /** Ephemeral storage in GiB (21–200). Captive Core needs local disk for ledger catchup. */
+  /**
+   * Ephemeral storage in GiB (21–200). Captive Core needs local disk for ledger
+   * catchup. Production has 100: 30 filled during a catchup in 2026-07 (task
+   * 0286). No alarm warns before it fills (task 0673): a full disk stops the
+   * export and `ingestion-stall` pages, but ECS does not replace the task as it
+   * does after an OOM, so the fix is raising this and deploying (health.md).
+   */
   readonly galexieEphemeralStorage: number;
   /** Desired count for the Galexie live service (typically 1 — single writer). */
   readonly galexieDesiredCount: number;
@@ -398,13 +404,6 @@ export interface EnvironmentConfig {
   // Observability — CloudWatch alarms (consumed by CloudWatchStack)
 
   /**
-   * Ephemeral-storage utilization % threshold for the Galexie captive-core
-   * disk alarm. Baseline is ~30% (captive-core's BucketList = current ledger
-   * state); 60 gives long lead time to plan a disk bump before a merge/catchup
-   * spike hits the "No space left on device" ceiling (incident 2026-07-01/02).
-   */
-  readonly galexieEphemeralUtilizationThreshold: number;
-  /**
    * Minimum total impact (USD) a cost anomaly must reach before Cost Anomaly
    * Detection notifies the alarm topic (task 0449/0455). The account's
    * baseline is a few USD/day, so single-digit USD of unexplained daily
@@ -583,15 +582,6 @@ export function validateConfig(config: EnvironmentConfig): void {
       `costAnomalyAlertThresholdUsd must be > 0 and <= 1000 USD, got: ${config.costAnomalyAlertThresholdUsd}`
     );
   }
-  if (
-    config.galexieEphemeralUtilizationThreshold <= 0 ||
-    config.galexieEphemeralUtilizationThreshold > 100
-  ) {
-    errors.push(
-      `galexieEphemeralUtilizationThreshold must be between 0 and 100, got: ${config.galexieEphemeralUtilizationThreshold}`
-    );
-  }
-
   // Hetzner ClickHouse endpoint — per-env.
   if (!config.chDomainName) {
     errors.push(`chDomainName missing`);

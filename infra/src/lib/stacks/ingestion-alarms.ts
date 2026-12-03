@@ -21,8 +21,8 @@ export interface IngestionAlarmsProps {
 
 /**
  * Alarms on getting ledgers in: is the newest indexed ledger young, whatever
- * the source (1c, every environment); with our own Galexie, is its disk filling
- * (1b) and is a protocol upgrade coming that we are not ready for (1d); with
+ * the source (1c, every environment); with our own Galexie, is a protocol
+ * upgrade coming that we are not ready for (1d); with
  * the public data lake, are the indexer's wake-ups multiplying (1e).
  * Part of `CloudWatchStack`; created in its scope, so the alarms keep their
  * construct ids.
@@ -91,64 +91,12 @@ export function addIngestionAlarms(
       withActions,
     });
 
-    // ---------------------
-    // Alarm 1b: Galexie ephemeral storage utilization (%)
-    // captive-core's BucketList (current ledger state) + catchup temp live on
-    // the task's ephemeral disk. Baseline ~30%; >60% sustained = plan a disk
-    // bump BEFORE a merge/catchup spike hits the "No space left on device"
-    // ceiling (the 2026-07-01/02 deadlock: full disk → catchup never completes
-    // → temp never cleaned → task wedged while `pgrep stellar-core` still
-    // reports healthy). Metric-math on % is robust to disk-size changes.
-    // Sustained 3×5 min avoids paging on a transient merge spike.
-    // Re-arm answer (rule 2, ADR 0054): a level alarm is correct here — the
-    // condition is "act before the ceiling", and acting (disk bump / temp
-    // cleanup, see the 0367 runbook trail) drops utilization below 60%,
-    // which clears and re-arms the alarm. Standing >60% is never accepted.
-    // ---------------------
-    const ephemeralUsed = new cloudwatch.Metric({
-      namespace: 'ECS/ContainerInsights',
-      metricName: 'EphemeralStorageUtilized',
-      dimensionsMap: {
-        ClusterName: galexieCluster.clusterName,
-        ServiceName: galexieService.serviceName,
-      },
-      period: cdk.Duration.minutes(5),
-      statistic: cloudwatch.Stats.MAXIMUM,
-    });
-    const ephemeralReserved = new cloudwatch.Metric({
-      namespace: 'ECS/ContainerInsights',
-      metricName: 'EphemeralStorageReserved',
-      dimensionsMap: {
-        ClusterName: galexieCluster.clusterName,
-        ServiceName: galexieService.serviceName,
-      },
-      period: cdk.Duration.minutes(5),
-      statistic: cloudwatch.Stats.MAXIMUM,
-    });
-    withActions(
-      new cloudwatch.Alarm(scope, 'GalexieEphemeralStorageAlarm', {
-        alarmName: `${config.envName}-galexie-ephemeral-storage`,
-        alarmDescription:
-          'Galexie captive-core ephemeral disk >60% - approaching the deadlock ceiling; plan a disk bump.',
-        metric: new cloudwatch.MathExpression({
-          expression: '(used / reserved) * 100',
-          usingMetrics: { used: ephemeralUsed, reserved: ephemeralReserved },
-          period: cdk.Duration.minutes(5),
-          label: 'Ephemeral Used (%)',
-        }),
-        threshold: config.galexieEphemeralUtilizationThreshold,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-        evaluationPeriods: 3,
-        datapointsToAlarm: 3,
-        // NOT_BREACHING is correct here (task 0455 review): Container
-        // Insights stops publishing when no task is running, so missing
-        // data means "service stopped", not "disk full" — and a stopped
-        // Galexie already pages via the stall alarm's BREACHING above.
-        // Paging here too would double-page one incident.
-        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-      })
-    );
+    // No Galexie disk alarm (task 0673). It read Container Insights, now off.
+    // A full disk stops the export, and the stall alarm above pages on that
+    // (rule 3). Unlike an OOM (task 0674), ECS does not replace the task, so
+    // the fix is by hand (types.ts `galexieEphemeralStorage`, health.md).
+    // Measured 26.5-30.5% of 100 GiB across 57 days (health.md). A disk
+    // metric was built and dropped: 0673 notes/R-sidecar-2026-12-02.md.
   } else {
     // ---------------------
     // Alarm 1e: runaway wake-ups (task 0553)

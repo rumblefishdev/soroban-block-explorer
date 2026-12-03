@@ -20,6 +20,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: 'Both DLQs purged, alarms re-armed; NFT drain run (see Stan teraz)'
+  - date: '2026-12-03'
+    status: backlog
+    who: stkrolikiewicz
+    note: 'AC 2 and 3 closed: every class attributed; dlq.md gains the purge case'
 ---
 
 # OPS: drain both enrichment DLQs before their messages age out
@@ -47,6 +51,8 @@ task 0520 will lose its test material. This task drains them per
   both DLQs purged (alarms OK by 11:36:57 UTC, AC 1), NFT drain run;
   `sep1-assets` not run (103,438 untried keys); NFT cause noted in 0520:
   [R-purge-and-drain-2026-12-01](notes/R-purge-and-drain-2026-12-01.md).
+- Done 12-03: every class attributed (AC 2, table in the 12-01 note);
+  `dlq.md` gains the purge case (AC 3). Both DLQs still at 0, no page since.
 - Next: testnet's NFTs after its worker is deployed from `develop`.
 - In force: ADR 0054 rule 2 allows a level alarm on a DLQ only because it
   gets drained (:159-164). `dlq.md` names "cleared because the messages aged
@@ -77,11 +83,8 @@ What happened on 11-05, from 1-minute depth:
 - Testnet was redriven again at 14:22: 22 back at 14:31 and 43 at 14:32.
 - Each return paged once.
 
-The worker was deployed after that (`get-function-configuration`
-LastModified):
-
-- testnet on 2026-11-06 13:13 UTC;
-- production on 2026-11-12 13:37 UTC, the release that carries #705 and #709.
+The worker was deployed after that (`get-function-configuration`): testnet
+2026-11-06 13:13 UTC, production 2026-11-12 13:37 UTC (#705 and #709).
 
 Depth has not reached 0 since, so there has been no redrive on the new code.
 That redrive is 0520's step 3: "fetches must succeed through
@@ -130,10 +133,11 @@ Both alarms are OK and both queues are at 0.
 - [x] Both DLQs reach 0 and both alarms reach OK through a redrive or a
       recorded purge, not through retention (purge 2026-12-01; testnet OK at
       11:36:17 UTC, production at 11:36:57 UTC).
-- [ ] Every message class is attributed in 0520's notes or here.
-- [ ] `dlq.md` says to redrive once the fix for the cause is deployed, if
-      that step turns out to be missing.
-- [ ] **Docs updated**: N/A, operational work that changes no shape.
+- [x] Every message class is attributed here (R-purge-and-drain-2026-12-01).
+- [x] `dlq.md` says to redrive once the fix for the cause is deployed, if
+      that step turns out to be missing (it was there, steps 3-4; the purge
+      case for an outside cause was not, added 2026-12-03).
+- [x] **Docs updated**: `docs/runbooks/dlq.md`, step 4.
 - [ ] **API types regenerated**: N/A.
 
 ## Notes
@@ -142,9 +146,5 @@ Both alarms are OK and both queues are at 0.
   "Periodic re-notification ... Rejected"). The answer is the drain.
 - Until the drain, worker crashes page only through
   `*-enrichment-worker-error-rate`, so keep that alarm (task 0672).
-- The 2026-11-13 review said testnet "grew from 22 to 43 without a new
-  notification". That is not a latch: both numbers came from one redrive
-  (14:31, 14:32), and it paged once at 14:33. The 10-15 episode above is the
-  real evidence.
 - ADR 0054 Alternatives 1 and 1b reject Grafana. Superseding that ADR is out
   of scope.
