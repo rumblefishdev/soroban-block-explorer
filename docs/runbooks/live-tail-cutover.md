@@ -583,14 +583,15 @@ Also watch the CW custom metric:
 aws cloudwatch get-metric-statistics \
   --region eu-central-1 \
   --namespace SorobanBlockExplorer/Indexer \
-  --metric-name LastProcessedLedgerSequence \
+  --metric-name IngestionLagSeconds \
   --dimensions Name=Environment,Value=production \
   --start-time $(date -u -d '5 min ago' +%FT%TZ) \
   --end-time   $(date -u +%FT%TZ) \
   --period 60 --statistics Maximum
 ```
 
-Expected: a monotonically increasing series, each datapoint ≥ previous.
+Expected: a datapoint every minute, in single-digit seconds. The ledger
+sequence itself is B-2's `max(sequence)`.
 
 ### B-2 — Verification (T+30 min)
 

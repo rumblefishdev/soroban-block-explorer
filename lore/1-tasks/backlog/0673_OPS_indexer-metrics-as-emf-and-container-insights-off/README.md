@@ -26,6 +26,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: Step 3 changed before review to no sidecar (Design Decisions 1).
+  - date: '2026-12-03'
+    status: backlog
+    who: stkrolikiewicz
+    note: Steps 1 and 2 in code, stacked on Step 3's PR; not deployed.
 ---
 
 # OPS: indexer metrics as EMF, drop LastProcessedLedgerSequence, Container Insights off
@@ -45,10 +49,11 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
 
 ## Stan teraz
 
-- Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
-- Done 2026-12-03: Step 3 (C) in code, no sidecar (Design Decisions 1).
-- Next: deploy C (Ingestion any time, Galexie does not restart; CloudWatch
-  after the 0674 planned-pause check), then Steps 1 and 2.
+- Done 2026-12-03: Step 3 (C) in code, no sidecar (Design Decisions 1);
+  Steps 1 and 2 (A, B) in code in a second PR on top of it.
+- Next: deploy C (Ingestion any time; CloudWatch after the 0674 planned-pause
+  check). A and B: Compute to testnet, check the series, then production
+  Compute and CloudWatch; production Compute also ships #765 (0682): Adam first.
 - In force: same namespace, metric names and dimension. ADR 0054 rule 5 on
   every alarm-stack deploy.
 
@@ -60,8 +65,7 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
   10-14 to 11-12. It has run at 41,531 a day since 11-07.
 - `IngestionLagSeconds` SampleCount was 518,348 in production plus 518,389 in
   testnet over 30 days, so the indexer made 1,036,737 calls: 89%.
-- The call is made per ledger, inside the loop (`handler/mod.rs:392-408`).
-  One `put_metric_data` sends both datums (:618-623).
+- One call per ledger, inside the loop, with both datums.
 - The October bill (`ce get-cost-and-usage`) has `EUC1-CW:Requests` at
   1,142,240 requests for $1.42: the first 1M is free, then $0.01 per 1,000.
   At the November rate that is about $2.46 a month.
@@ -76,8 +80,7 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
   it (`cloudwatch-stack.ts:731-744`) and none for `IngestionLagSeconds`.
 - `handler/mod.rs:584-585` says `IngestionLagSeconds` "feeds the D3 AC3
   dashboard", which is false today.
-- Other readers: `live-tail-cutover.md:579-591`, a one-off check, and
-  `indexing-pipeline-overview.md:297`, a description.
+- Also named in `live-tail-cutover.md` and `indexing-pipeline-overview.md`.
 
 **C. Container Insights.**
 
@@ -86,7 +89,6 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
   $0.30 each, about $11.40 a month.
 - Only `production-galexie-ephemeral-storage` reads them: used / reserved ×
   100 > 60 (`ingestion-alarms.ts:161-203`). No dashboard does.
-- Off also removes `/aws/ecs/containerinsights/production-ingestion/performance`.
 
 ## Implementation Plan
 
@@ -105,8 +107,8 @@ Verify on testnet before removing anything: `get-metric-statistics`
 SampleCount must still be about 17,280 a day. If extraction is
 wrong, the metric goes missing and the stall alarm pages: loud, not silent.
 
-Then remove `cw_client` and the PutMetricData grant
-(`compute-stack.ts:541-551`).
+`cw_client` and the PutMetricData grant go in the same change: testnet runs
+it first, and a revert brings both back.
 
 ### Step 2: drop the sequence (B)
 
@@ -144,7 +146,5 @@ and recovers in the 0674 planned pause (2026-12-07). Dropped: R-sidecar note.
 
 ## Notes
 
-- No IAM `cloudwatch:namespace` condition guards EMF: a writer of the log group can write the metric.
-- If other publishers grow, the explorer's 1.04M calls could cost up to
-  about $10 a month: the saving grows with them.
+- No IAM `cloudwatch:namespace` condition guards EMF: a log-group writer can write the metric.
 - ADR 0054 Alternatives 1 and 1b reject Grafana; superseding it is out of scope.

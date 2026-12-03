@@ -7,7 +7,6 @@
 
 use indexer::handler;
 
-use aws_sdk_cloudwatch::Client as CloudWatchClient;
 use aws_sdk_s3::Client as S3Client;
 use aws_sdk_sqs::Client as SqsClient;
 use lambda_runtime::{Error, service_fn};
@@ -73,7 +72,6 @@ async fn main() -> Result<(), Error> {
     info!("mTLS ClickHouse client ready");
 
     let aws_config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let cw_client = CloudWatchClient::new(&aws_config);
     let sqs_client = SqsClient::new(&aws_config);
 
     let enrichment_publisher =
@@ -117,7 +115,6 @@ async fn main() -> Result<(), Error> {
         s3_client,
         bucket,
         key_prefix,
-        cw_client,
         ch_client,
         enrichment_publisher,
         // Task 0283 live G9 — fresh per cold start; warms across invocations.

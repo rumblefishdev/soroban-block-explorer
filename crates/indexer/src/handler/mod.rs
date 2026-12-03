@@ -25,7 +25,6 @@ pub mod enrichment_publish;
 pub mod lake_pacing;
 pub mod process;
 
-use aws_sdk_cloudwatch::Client as CloudWatchClient;
 use aws_sdk_s3::Client as S3Client;
 use aws_sdk_s3::error::DisplayErrorContext;
 use db_clickhouse::persist::persist_ledger_clickhouse;
@@ -123,7 +122,6 @@ pub struct HandlerState {
     /// whose Galexie writes at the bucket root; the network's folder when the
     /// bucket is the public data lake (testnet).
     pub key_prefix: String,
-    pub cw_client: CloudWatchClient,
     /// ClickHouse client (mTLS to Hetzner via Caddy). Construction lives
     /// in `main.rs` cold start; cloning is cheap (the underlying
     /// `hyper-util` pool is `Arc`-shared).
@@ -391,7 +389,6 @@ async fn process_s3_object(
 
     for ledger_meta in batch.ledger_close_metas.iter() {
         let parsed = process::parse_ledger(ledger_meta);
-        let ledger_sequence = parsed.ledger.sequence;
         let ledger_closed_at = parsed.ledger.closed_at;
         let metadata_writes =
             crate::contract_metadata::contract_metadata_writes(&state.ch_client, &parsed)
@@ -405,7 +402,7 @@ async fn process_s3_object(
             &state.classification_cache,
         )
         .await?;
-        publish_indexer_metrics(&state.cw_client, ledger_sequence, ledger_closed_at).await;
+        emit_ingestion_lag(ledger_closed_at);
 
         // Mint = the token_uri-set event → the enrichment candidate. Non-mint
         // re-appearances (transfers) are already enriched or backfill's job.
@@ -575,56 +572,40 @@ fn ingestion_lag_secs(now_secs: i64, ledger_closed_at_secs: i64) -> i64 {
     (now_secs - ledger_closed_at_secs).max(0)
 }
 
-/// Best-effort CW metric publish. Failures are warn-logged and do not abort the
-/// batch — the metrics are operator visibility only; the authoritative state of
-/// `LastProcessedLedgerSequence` is the `ledgers` table in CH.
-///
-/// Emits two datums in one call:
-/// - `LastProcessedLedgerSequence` — last ledger written.
-/// - `IngestionLagSeconds` — wall-clock seconds between ledger close and this
-///   write (end-to-end ingestion lag; feeds the D3 AC3 dashboard + AC6 report).
-async fn publish_indexer_metrics(
-    cw_client: &CloudWatchClient,
-    ledger_sequence: u32,
-    ledger_closed_at_secs: i64,
-) {
-    use aws_sdk_cloudwatch::types::{Dimension, MetricDatum, StandardUnit};
-
+/// `IngestionLagSeconds` as one EMF line on stdout (task 0673): CloudWatch
+/// Logs turns it into the metric, with no PutMetricData call per ledger.
+/// Wall-clock seconds between ledger close and this write; feeds
+/// `*-ingestion-stall`, the dashboards' lag widget and the SCF 7-day report.
+fn emit_ingestion_lag(ledger_closed_at_secs: i64) {
     let env_name = std::env::var("ENV_NAME").unwrap_or_else(|_| "unknown".to_string());
-    let dimension = Dimension::builder()
-        .name("Environment")
-        .value(&env_name)
-        .build();
-
-    let now_secs = std::time::SystemTime::now()
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(ledger_closed_at_secs);
+        .unwrap_or_default();
+    let now_secs = i64::try_from(now.as_secs()).unwrap_or(ledger_closed_at_secs);
     let lag_secs = ingestion_lag_secs(now_secs, ledger_closed_at_secs);
+    // A raw line, not `tracing`: EMF must be the whole log event, and the
+    // tracing formatter wraps fields in its own JSON.
+    println!(
+        "{}",
+        ingestion_lag_emf(&env_name, lag_secs, now.as_millis())
+    );
+}
 
-    let sequence_datum = MetricDatum::builder()
-        .metric_name("LastProcessedLedgerSequence")
-        .dimensions(dimension.clone())
-        .value(f64::from(ledger_sequence))
-        .unit(StandardUnit::None)
-        .build();
-    let lag_datum = MetricDatum::builder()
-        .metric_name("IngestionLagSeconds")
-        .dimensions(dimension)
-        .value(lag_secs as f64)
-        .unit(StandardUnit::Seconds)
-        .build();
-
-    let result = cw_client
-        .put_metric_data()
-        .namespace("SorobanBlockExplorer/Indexer")
-        .metric_data(sequence_datum)
-        .metric_data(lag_datum)
-        .send()
-        .await;
-    if let Err(e) = result {
-        warn!(ledger_sequence, error = %e, "failed to publish indexer CW metrics");
-    }
+/// The EMF document: namespace, metric name, unit and `Environment`
+/// dimension as the PutMetricData call had them.
+fn ingestion_lag_emf(env_name: &str, lag_secs: i64, timestamp_ms: u128) -> serde_json::Value {
+    serde_json::json!({
+        "_aws": {
+            "Timestamp": timestamp_ms as u64,
+            "CloudWatchMetrics": [{
+                "Namespace": "SorobanBlockExplorer/Indexer",
+                "Dimensions": [["Environment"]],
+                "Metrics": [{ "Name": "IngestionLagSeconds", "Unit": "Seconds" }],
+            }],
+        },
+        "Environment": env_name,
+        "IngestionLagSeconds": lag_secs,
+    })
 }
 
 #[cfg(test)]
