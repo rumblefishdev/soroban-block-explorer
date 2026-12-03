@@ -1,6 +1,6 @@
 ---
 id: '0673'
-title: 'OPS: indexer metrics as EMF, drop LastProcessedLedgerSequence, replace Container Insights with a sidecar'
+title: 'OPS: indexer metrics as EMF, drop LastProcessedLedgerSequence, Container Insights off'
 type: OPS
 status: backlog
 related_adr: ['0054']
@@ -22,9 +22,13 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: Step 3 (C) in code, not deployed; notes/R-sidecar-2026-12-02.md.
+  - date: '2026-12-03'
+    status: backlog
+    who: stkrolikiewicz
+    note: Step 3 changed before review to no sidecar (Design Decisions 1).
 ---
 
-# OPS: indexer metrics as EMF, drop LastProcessedLedgerSequence, replace Container Insights with a sidecar
+# OPS: indexer metrics as EMF, drop LastProcessedLedgerSequence, Container Insights off
 
 ## Summary
 
@@ -36,16 +40,15 @@ and the cost drops by about $14 a month.
   lines on stdout instead (about $2.3 a month).
 - B. Stop publishing `LastProcessedLedgerSequence`. Only one widget reads it
   (about $0.60 a month).
-- C. Turn Container Insights off on `production-ingestion`. One alarm reads
-  it; feed that alarm from a sidecar instead (about $11 a month).
+- C. Turn Container Insights off on `production-ingestion` and remove the
+  one alarm that reads it, Galexie's disk alarm (about $11.50 a month).
 
 ## Stan teraz
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
-- Done 2026-12-02: Step 3 (C) in code, with two changes to the plan
-  (notes/R-sidecar-2026-12-02.md). Not deployed.
-- Next: deploy C (Ingestion, then CloudWatch; Galexie restarts, so agree the
-  window with the team), then Steps 1 and 2.
+- Done 2026-12-03: Step 3 (C) in code, no sidecar (Design Decisions 1).
+- Next: deploy C (Ingestion, then CloudWatch; Galexie does not restart), then
+  Steps 1 and 2.
 - In force: same namespace, metric names and dimension. ADR 0054 rule 5 on
   every alarm-stack deploy.
 
@@ -83,8 +86,7 @@ and the cost drops by about $14 a month.
   $0.30 each, about $11.40 a month.
 - Only `production-galexie-ephemeral-storage` reads them: used / reserved ×
   100 > 60 (`ingestion-alarms.ts:161-203`). No dashboard does.
-- Turning it off also removes the log group
-  `/aws/ecs/containerinsights/production-ingestion/performance` (1 day, 2.2 MB).
+- Off also removes `/aws/ecs/containerinsights/production-ingestion/performance`.
 
 ## Implementation Plan
 
@@ -114,10 +116,15 @@ at `SELECT max(sequence) FROM ledgers`, which the same runbook's B-2 already
 queries. During a stall the lag goes absent, like the sequence, because it is
 published only after a persist; it climbs only during catch-up.
 
-### Step 3: sidecar instead of Container Insights (C)
+### Step 3: Container Insights off (C)
 
-Done in code 2026-12-02. What was built, the two changes to the plan, the
-EMF probe and the deploy order: notes/R-sidecar-2026-12-02.md.
+`DISABLED` on the ingestion cluster, the disk alarm and its threshold removed.
+Deploy `-Ingestion`, then `-CloudWatch`. Dropped: notes/R-sidecar-2026-12-02.md.
+
+## Design Decisions
+
+1. **No Galexie disk alarm, no sidecar (2026-12-03)**: a full disk pages as a
+   stall, as memory does in 0674 (notes/S-no-disk-alarm-2026-12-03.md).
 
 ## Acceptance Criteria
 
@@ -126,8 +133,8 @@ EMF probe and the deploy order: notes/R-sidecar-2026-12-02.md.
 - [ ] A month later, account PutMetricData (AWS/Usage) is under 1M a month.
 - [ ] `LastProcessedLedgerSequence` is gone. Both dashboards plot
       `IngestionLagSeconds`.
-- [ ] `production-galexie-ephemeral-storage` reads the sidecar's metric and
-      has data. `list-metrics` shows no `ECS/ContainerInsights` series.
+- [ ] `production-galexie-ephemeral-storage` is gone. `list-metrics` shows
+      no `ECS/ContainerInsights` series.
 - [ ] Rule 5: after the alarm-stack deploy, a message is seen in the channel.
 - [ ] **Docs updated**: `indexing-pipeline-overview.md:297` and
       `docs/architecture/infrastructure/infrastructure-overview.md` (metrics,
@@ -136,9 +143,6 @@ EMF probe and the deploy order: notes/R-sidecar-2026-12-02.md.
 
 ## Notes
 
-- The Step 3 deploy changes the task definition, so Galexie restarts. Expect
-  about 25 minutes of catch-up and one stall page (`health.md:66-73`). Plan
-  it with 0653.
 - No IAM `cloudwatch:namespace` condition guards EMF: a writer of the log group can write the metric.
 - If the account's other publishers grow, the explorer's 1.04M calls could
   cost up to about $10 a month: the saving grows with them.

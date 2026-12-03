@@ -11,48 +11,6 @@ import type { Construct } from 'constructs';
 
 import type { EnvironmentConfig } from '../types.js';
 
-/**
- * Galexie's disk metric (task 0673): published by the sidecar below and read
- * by `production-galexie-ephemeral-storage` (`ingestion-alarms.ts`). Both
- * sides use these constants, so the contract lives in this one file; it is
- * not in `crates/`, which is why the declared-vs-emitted guard does not see
- * it.
- */
-export const GALEXIE_DISK_NAMESPACE = 'SorobanBlockExplorer/Galexie';
-export const GALEXIE_DISK_METRIC = 'EphemeralStorageUtilization';
-
-/** busybox 1.37 (wget, grep, awk), pinned to its multi-arch index digest. */
-const DISK_SIDECAR_IMAGE =
-  'public.ecr.aws/docker/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec';
-
-/**
- * Once a minute: the task's `EphemeralStorageMetrics` (MiB) from the ECS task
- * metadata endpoint v4, printed as one EMF line, utilization in percent. Not
- * `df`: Fargate reserves disk the metadata leaves out, and the 60% threshold
- * was calibrated on the metadata's own denominator (the same one Container
- * Insights reported).
- */
-export function galexieDiskScript(envName: string): string {
-  const emf =
-    `{"_aws":{"Timestamp":%s000,"CloudWatchMetrics":[{"Namespace":"${GALEXIE_DISK_NAMESPACE}",` +
-    `"Dimensions":[["Environment"]],"Metrics":[{"Name":"${GALEXIE_DISK_METRIC}","Unit":"Percent"}]}]},` +
-    `"Environment":"${envName}","${GALEXIE_DISK_METRIC}":%s,"UtilizedMiB":%s,"ReservedMiB":%s}\\n`;
-  return [
-    'while :; do',
-    `  m=$(wget -qO- "$ECS_CONTAINER_METADATA_URI_V4/task" | tr -d ' \\t\\n' | grep -o '"EphemeralStorageMetrics":{[^}]*}')`,
-    `  u=$(echo "$m" | grep -o '"Utilized":[0-9]*' | cut -d: -f2)`,
-    `  r=$(echo "$m" | grep -o '"Reserved":[0-9]*' | cut -d: -f2)`,
-    '  if [ -n "$u" ] && [ -n "$r" ] && [ "$r" -gt 0 ]; then',
-    `    p=$(awk -v u="$u" -v r="$r" 'BEGIN { printf "%.2f", u * 100 / r }')`,
-    `    printf '${emf}' "$(date +%s)" "$p" "$u" "$r"`,
-    '  else',
-    '    echo "no EphemeralStorageMetrics in task metadata: $m" >&2',
-    '  fi',
-    '  sleep 60',
-    'done',
-  ].join('\n');
-}
-
 const STOP_TIMEOUT_MIN = 2;
 const STOP_TIMEOUT_MAX = 120;
 
@@ -187,10 +145,9 @@ export class IngestionStack extends cdk.Stack {
     // ---------------------
     // ECS Cluster
     // ---------------------
-    // Container Insights is off (task 0673): its 38 series cost ~$11.40 a
-    // month and only the ephemeral-storage alarm read them; that alarm now
-    // reads the disk sidecar below. DISABLED, not omitted: an omitted
-    // setting falls back to the account default.
+    // Container Insights off (task 0673): ~$11.40 a month for 38 series that
+    // only the Galexie disk alarm read, and that alarm is gone. DISABLED, not
+    // omitted: an omitted setting falls back to the account default.
     const cluster = new ecs.Cluster(this, 'IngestionCluster', {
       clusterName: `${config.envName}-ingestion`,
       vpc,
@@ -322,25 +279,6 @@ export class IngestionStack extends cdk.Stack {
       { containerPath: '/data', sourceVolume: 'data', readOnly: false },
       { containerPath: '/tmp', sourceVolume: 'tmp', readOnly: false }
     );
-
-    // Disk sidecar (task 0673): prints the task's disk utilization as an EMF
-    // line once a minute; CloudWatch Logs extracts it with no agent and no
-    // format header (probed with a plain PutLogEvents, 2026-12-02).
-    // Non-essential, so it can never stop Galexie; ECS restarts it if it
-    // exits. It reaches ECR Public through the task's public IP, like the
-    // Galexie image.
-    liveTaskDef.addContainer('DiskMetrics', {
-      image: ecs.ContainerImage.fromRegistry(DISK_SIDECAR_IMAGE),
-      essential: false,
-      enableRestartPolicy: true,
-      memoryReservationMiB: 16,
-      readonlyRootFilesystem: true,
-      logging: ecs.LogDrivers.awsLogs({
-        logGroup: liveLogGroup,
-        streamPrefix: 'disk',
-      }),
-      command: ['/bin/sh', '-c', galexieDiskScript(config.envName)],
-    });
     taskDefs.push(liveTaskDef);
 
     // ---------------------

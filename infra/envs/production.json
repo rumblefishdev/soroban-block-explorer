@@ -67,7 +67,6 @@
   "enableOriginLockCanary": false,
   "xraySamplingRate": 0.05,
   "xrayReservoirSize": 1,
-  "galexieEphemeralUtilizationThreshold": 60,
   "costAnomalyAlertThresholdUsd": 3,
   "chDomainName": "ch.sorobanscan.com",
   "mtlsSecretNamePrefix": "soroban/production/mtls"

@@ -213,51 +213,16 @@ describe('testnet environment', () => {
       });
       expect(worker?.Properties['Metrics']).toBeUndefined();
     }
-    expect(named(prod, 'production-galexie-ephemeral-storage')).toBeDefined();
-    const dashboard = (from: Templates) =>
-      JSON.stringify(ofType('CloudWatch', 'AWS::CloudWatch::Dashboard', from));
-    expect(dashboard(prod)).toContain('MemoryUtilization');
-    expect(dashboard(templates)).not.toContain('MemoryUtilization');
-  });
-
-  // Task 0673: Container Insights is off, and Galexie's disk alarm reads the
-  // metric its own sidecar prints, under the name the sidecar prints.
-  it("feeds production's disk alarm from Galexie's sidecar, not Container Insights", () => {
-    const prod = synth(production);
+    // Task 0673: no disk alarm, and Container Insights off, set explicitly.
+    expect(named(prod, 'production-galexie-ephemeral-storage')).toBeUndefined();
     const [cluster] = ofType('Ingestion', 'AWS::ECS::Cluster', prod);
     expect(cluster?.Properties['ClusterSettings']).toEqual([
       { Name: 'containerInsights', Value: 'disabled' },
     ]);
-    const live = ofType('Ingestion', 'AWS::ECS::TaskDefinition', prod).find(
-      (t) => t.Properties['Family'] === 'production-galexie-live'
-    );
-    const containers = live?.Properties['ContainerDefinitions'] as Array<
-      Record<string, unknown>
-    >;
-    const sidecar = containers.find((c) => c['Name'] === 'DiskMetrics');
-    expect(sidecar).toMatchObject({
-      Essential: false,
-      RestartPolicy: { Enabled: true },
-      ReadonlyRootFilesystem: true,
-    });
-    const script = (sidecar?.['Command'] as string[]).join(' ');
-    const alarm = ofType('CloudWatch', 'AWS::CloudWatch::Alarm', prod).find(
-      (a) =>
-        a.Properties['AlarmName'] === 'production-galexie-ephemeral-storage'
-    );
-    expect(alarm?.Properties).toMatchObject({
-      Threshold: 60,
-      Statistic: 'Maximum',
-      Period: 300,
-      Dimensions: [{ Name: 'Environment', Value: 'production' }],
-    });
-    expect(alarm?.Properties['Metrics']).toBeUndefined();
-    for (const name of [
-      alarm?.Properties['Namespace'],
-      alarm?.Properties['MetricName'],
-    ]) {
-      expect(script).toContain(`"${name as string}"`);
-    }
+    const dashboard = (from: Templates) =>
+      JSON.stringify(ofType('CloudWatch', 'AWS::CloudWatch::Dashboard', from));
+    expect(dashboard(prod)).toContain('MemoryUtilization');
+    expect(dashboard(templates)).not.toContain('MemoryUtilization');
   });
 
   // The indexer wakes itself through its own queue; AWS's loop guard would
