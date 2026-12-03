@@ -549,17 +549,8 @@ export class ComputeStack extends cdk.Stack {
     // IAM Grants (non-mTLS)
     // ---------------------
     ledgerBucket?.grantRead(processorFunction);
-    processorFunction.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['cloudwatch:PutMetricData'],
-        resources: ['*'],
-        conditions: {
-          StringEquals: {
-            'cloudwatch:namespace': 'SorobanBlockExplorer/Indexer',
-          },
-        },
-      })
-    );
+    // No cloudwatch:PutMetricData: the indexer's one metric is an EMF log
+    // line since task 0673, written through the log group.
 
     enrichmentQueue.grantSendMessages(processorFunction);
     enrichmentQueue.grantConsumeMessages(enrichmentWorkerFunction);
