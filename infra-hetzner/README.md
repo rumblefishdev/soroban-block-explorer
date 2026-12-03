@@ -419,13 +419,37 @@ facilitator with its OpenBao and Postgres.
 2. **Tell the three teams** the day before and again when you start:
    `#soroban-block-explorer-bot`, `#stellar-x402-bot` and the
    stellar-prices-api team.
-3. **Nothing else running:** no deploy, no backfill, and not during the
-   Borg backup (Sunday 03:30 UTC, `BORG_CRON_*`).
-4. **Pause the explorer's consumers** with the quick lever in
-   [`docs/deployment.md`](../docs/deployment.md) (disable the event-source
-   mapping of `production-soroban-explorer-indexer` and of
-   `production-soroban-explorer-enrichment-worker`), so no reconcile fails
-   into a DLQ while ClickHouse is down. The indexer resumes from its cursor.
+3. **Nothing else running:** no deploy, no backfill, and none of the box's
+   scheduled backups: x402's pgBackRest backup (daily 02:30 UTC,
+   `x402-backup-testnet@production.timer`), the OpenBao snapshot (daily
+   03:15 UTC, `x402-openbao-snapshot.timer`) and Borg (Sunday 03:30 UTC,
+   `BORG_CRON_*`). In practice: not between 02:30 and 04:00 UTC.
+4. **Pause every consumer that writes to this ClickHouse:** the explorer's
+   indexer and enrichment worker in both environments, and
+   stellar-prices-api's ledger processor. Disabling an event-source mapping
+   loses nothing: the messages wait in their queues (the quick lever in
+   [`docs/deployment.md`](../docs/deployment.md); for prices, its own
+   `docs/runbooks/0139-asset-id-migration.md`, W3). Never set a function's
+   concurrency to 0 instead: throttled receives count toward
+   `maxReceiveCount` and push messages to the DLQ.
+
+   ```bash
+   export AWS_REGION=eu-central-1 AWS_PROFILE=<your admin profile>
+   CONSUMERS='production-soroban-explorer-indexer production-soroban-explorer-enrichment-worker
+              testnet-soroban-explorer-indexer testnet-soroban-explorer-enrichment-worker
+              prices-production-ledger-processor'
+   for f in $CONSUMERS; do
+     for u in $(aws lambda list-event-source-mappings --function-name "$f" --query 'EventSourceMappings[].UUID' --output text); do
+       echo "$f $(aws lambda update-event-source-mapping --uuid "$u" --no-enabled --query State --output text)"
+     done
+   done
+   ```
+
+   This is for noise, not for data: the indexers resume from their cursors
+   and prices from its ClickHouse cursor. Without the pause every doorbell
+   fails while ClickHouse is down, `*-indexer-failures` and
+   `*-ledger-processor-dlq-depth` page, and the DLQs need a purge afterwards.
+
 5. **Note x402's state:** `systemctl list-units 'x402*'` and the
    `/supported` check (stellar-x402 `docs/runbook.md`, "Reboots and Docker
    upgrades": nothing else to do for x402 beforehand).
@@ -437,21 +461,54 @@ ssh deploy@<ch-prod-01-ip> 'sudo systemctl reboot'
 ```
 
 The pages that follow are expected, one each (ADR 0054 rule 4): the
-explorer's `ingestion-stall` and `api-gateway-5xx`, stellar-prices-api's
-ClickHouse-side alarms, x402's uptime probe and the monitoring VM's target
+explorer's `production-ingestion-stall`, `testnet-ingestion-stall` and
+`api-gateway-5xx`, stellar-prices-api's ClickHouse-side alarms (among them
+`prices-production-ledger-processor-lag`, whose queue ages while its
+consumer is paused), x402's uptime probe and the monitoring VM's target
 rules. Each one recovers when its side is back.
 
 ### After
 
-1. **ClickHouse and Caddy** are up by themselves (`restart: unless-stopped`):
-   run [Post-deploy verification](#post-deploy-verification).
+1. **ClickHouse and Caddy** come back through `soroban-stack.service`, not
+   through their restart policy: its `ExecStop` ran `compose down` at
+   shutdown, and at boot `ExecStart` runs `up -d` within 300 s. Run
+   [Post-deploy verification](#post-deploy-verification). If the stack is
+   not up:
+
+   ```bash
+   systemctl status soroban-stack
+   journalctl -u soroban-stack -b
+   cd /srv/app && sudo docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+   sudo systemctl restart soroban-stack   # once the cause is clear
+   ```
+
+   A cause in an image or config is fixed through [Routine deploy](#routine-deploy),
+   never by an edit on the box.
+
 2. **x402** came back by itself: `systemctl list-units 'x402*'` all
-   active, `bao status` says `Sealed false`, `/supported` answers 200
-   (stellar-x402 `docs/runbook.md`, "Reboots and Docker upgrades").
-3. **The flag is gone:** `test ! -f /var/run/reboot-required && uptime`.
-4. **Resume** both event-source mappings (`--enabled`), then watch
-   `production-ingestion-stall` go back to OK and run the continuity query
-   in [`docs/runbooks/health.md`](../docs/runbooks/health.md).
+   active, `/supported` answers 200, and OpenBao says `Sealed false`
+   (stellar-x402 `docs/runbook.md`, "Reboots and Docker upgrades"):
+
+   ```bash
+   cd /srv/x402/openbao && sudo docker compose exec -T openbao bao status
+   ```
+
+3. **The new kernel runs.** The missing flag proves nothing: `/run` is
+   cleared by any boot, even one into the old kernel. Compare the running
+   kernel with the newest one installed:
+
+   ```bash
+   ssh deploy@<ch-prod-01-ip> 'uname -r; ls /boot/vmlinuz-* | sort -V | tail -1; uptime'
+   ```
+
+   Done when `uname -r` matches the newest `vmlinuz-*`. A reboot restarts
+   every process, so the libraries need no check of their own.
+
+4. **Resume** the consumers: the loop from Before step 4 with `--enabled`.
+   Then watch `production-ingestion-stall`, `testnet-ingestion-stall` and
+   `prices-production-ledger-processor-lag` go back to OK, check that
+   `prices-ingest-dlq-production` and the explorer's DLQs are empty, and run
+   the continuity query in [`docs/runbooks/health.md`](../docs/runbooks/health.md).
 5. **Tell the teams** it is done, and record the date and anything that
    needed a hand in task 0237.
 
