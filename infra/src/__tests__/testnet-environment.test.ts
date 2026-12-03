@@ -213,7 +213,12 @@ describe('testnet environment', () => {
       });
       expect(worker?.Properties['Metrics']).toBeUndefined();
     }
-    expect(named(prod, 'production-galexie-ephemeral-storage')).toBeDefined();
+    // Task 0673: no disk alarm, and Container Insights off, set explicitly.
+    expect(named(prod, 'production-galexie-ephemeral-storage')).toBeUndefined();
+    const [cluster] = ofType('Ingestion', 'AWS::ECS::Cluster', prod);
+    expect(cluster?.Properties['ClusterSettings']).toEqual([
+      { Name: 'containerInsights', Value: 'disabled' },
+    ]);
     const dashboard = (from: Templates) =>
       JSON.stringify(ofType('CloudWatch', 'AWS::CloudWatch::Dashboard', from));
     expect(dashboard(prod)).toContain('MemoryUtilization');

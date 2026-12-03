@@ -859,10 +859,10 @@ The deployed alarms (production; authoritative definitions in
 
 - Ingestion stall — the newest indexed ledger over 60 s old for 3 minutes
   (custom `IngestionLagSeconds`), missing data treated as breaching. The one
-  ingestion alarm in both environments (task 0674): it sees Galexie stopping,
+  ingestion alarm in both environments (task 0674): it sees Galexie stopping
+  (a full disk or memory included, tasks 0673 and 0674),
   the indexer paused or failing and a ledger missing on S3. The doorbell-rate
   and backlog-age widgets say which side stalled
-- Galexie ephemeral storage above 60% sustained 3×5 min
 - Galexie protocol watch — a scheduled Lambda (every 3 h) reads the
   captive-core version of the image the Galexie service runs (from its ECR
   image config) and of the newest `stellar/stellar-galexie` image on Docker

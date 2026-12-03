@@ -678,7 +678,6 @@ to drop per-object request cost — task 0278); and TLS on public ingress.
 | Alarm                           | Threshold (production)                                                   | Action      |
 | ------------------------------- | ------------------------------------------------------------------------ | ----------- |
 | Ingestion stall                 | newest indexed ledger >60 s old, or none indexed, for 3×1 min            | SNS → Slack |
-| Galexie ephemeral storage       | >60% of task ephemeral disk, sustained 3×5 min                           | SNS → Slack |
 | Indexer runaway wake-ups        | >400 wake-up messages sent to the ingest queue in 15 min, twice in a row | SNS → Slack |
 | Indexer failures                | ≥1 post-retry hard-failure log line in 5 min                             | SNS → Slack |
 | Ledger Processor DLQ depth      | >0 messages                                                              | SNS → Slack |
