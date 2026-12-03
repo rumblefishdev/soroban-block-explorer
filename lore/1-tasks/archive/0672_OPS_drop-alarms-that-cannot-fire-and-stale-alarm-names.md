@@ -2,7 +2,7 @@
 id: '0672'
 title: 'OPS: delete the indexer error-rate alarms, make the worker alarm Errors > 0, fix stale alarm names'
 type: OPS
-status: backlog
+status: completed
 related_adr: ['0054']
 related_tasks: ['0454', '0455', '0553', '0674', '0671']
 tags: ['effort-small', 'priority-medium', 'monitoring', 'observability']
@@ -16,6 +16,10 @@ history:
       Created from the 2026-11-13 read-only review of CloudWatch in the shared
       AWS account 750702271865. Every figure was re-measured on 2026-11-13
       against origin/master 9b628f52.
+  - date: '2026-12-02'
+    status: completed
+    who: stkrolikiewicz
+    note: Deployed with 0674 (#770, release #775); rule 5 seen in both channels.
 ---
 
 # OPS: delete the indexer error-rate alarms, make the worker alarm Errors > 0, fix stale alarm names
@@ -36,8 +40,7 @@ gets today.
 ## Stan teraz
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
-- Done 2026-12-01: A, B and C in code, with 0674 (one alarm-stack change).
-- Next: the Prices and x402 teams' OK, then one alarm-stack deploy (Step 4).
+- Done: A, B and C with 0674 (#770), deployed 2026-12-02 (release #775).
 - In force: ADR 0054 rules 2, 3 and 5.
 
 ## Context
@@ -129,14 +132,14 @@ Rule 5: send one message through the chain and see it in the channel.
 
 ## Acceptance Criteria
 
-- [ ] `describe-alarms` has no `*-ledger-processor-error-rate`.
-- [ ] `*-enrichment-worker-error-rate` reads one metric, AWS/Lambda Errors.
+- [x] `describe-alarms` has no `*-ledger-processor-error-rate`.
+- [x] `*-enrichment-worker-error-rate` reads one metric, AWS/Lambda Errors.
 - [x] `processorErrorRateThreshold` is gone, or still read with a reason.
 - [x] The runbooks, 0454 and the SCF notes in Steps 1 and 3 are updated.
-- [ ] Rule 5: after the deploy, a message is seen in the channel.
+- [x] Rule 5: after the deploy, a message is seen in the channel.
 - [x] **Docs updated**: `docs/architecture/infrastructure/infrastructure-overview.md`
       §8.2, the alarm list.
-- [ ] **API types regenerated**: N/A.
+- [x] **API types regenerated**: N/A.
 
 ## Notes
 
