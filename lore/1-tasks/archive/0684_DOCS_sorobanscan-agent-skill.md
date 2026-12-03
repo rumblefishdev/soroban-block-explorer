@@ -2,7 +2,7 @@
 id: '0684'
 title: 'Agent skill for the paid SorobanScan routes, listed on skills.stellar.org'
 type: DOCS
-status: active
+status: completed
 related_adr: []
 related_tasks: ['0682']
 tags: [effort-small, priority-medium, x402, agents, docs]
@@ -18,6 +18,14 @@ history:
       Created and started. Item 5 of the M1/M2 polish list: a skill that teaches an agent to
       buy SorobanScan data per request (0682's routes), listed on skills.stellar.org like the
       Prices API's.
+  - date: 2026-12-03
+    status: completed
+    who: adamkoot
+    note: >
+      Merged as #772 (78f56de7d) after stkrolikiewicz's review (3 comments, fixed in f6eb810f7)
+      and released to `master` by #778 (b62caeb43), with no tag: nothing deploys. The raw URL
+      serves the skill. The card on skills.stellar.org is a PR to stellar/stellar-dev-skill from
+      akot's account, after the Prices API's release; it changes no file here.
 ---
 
 # Agent skill for the paid SorobanScan routes, listed on skills.stellar.org
@@ -33,9 +41,10 @@ on skills.stellar.org points to it, as the Prices API's skill does
 ## Stan teraz
 
 - Done: `skills/sorobanscan-api/SKILL.md` + `LICENSE` (MIT); recipes and fresh agents passed
-  on testnet (Evidence below).
-- Next: review and merge; the skill reaches agents with the next release to `master`; then the
-  card's PR to stellar/stellar-dev-skill.
+  on testnet (Evidence below). Merged as #772, on `master` since #778 (2026-12-03): the raw URL
+  serves it.
+- Left, outside this repository: the card's PR to stellar/stellar-dev-skill, from akot's
+  account, once the Prices API's skill is on its `master` too.
 - In force (akot, 2026-12-01): SorobanScan's API is offered to the public only through
   agentic payments (pay per request), described as a testnet preview; the skill pays with the
   stellar-x402 MCP tools when the agent has them, else with a script on the upstream
@@ -48,7 +57,7 @@ on skills.stellar.org points to it, as the Prices API's skill does
   choice. Before the first payment it says the price and waits for a yes. The connector's setup
   is summarized and linked to stellar-x402's `apps/mcp-local/README.md#claude-desktop`. The
   Prices API's skill (stellar-prices-api 0358) has the same flow after its key step. Built in
-  this PR (#772): nothing in it was reviewed yet.
+  #772 before its review.
 
 ## Context
 
@@ -78,7 +87,7 @@ on skills.stellar.org points to it, as the Prices API's skill does
       with the stellar-x402 MCP tools and once with the script
 - [x] A fresh agent asks for no key, offers the connector's setup or the script when it has no
       `call_paid_http`, and pays nothing before the user's yes (access flow, evidence below)
-- [ ] Released to `master`: the raw URL serves the skill
+- [x] Released to `master`: the raw URL serves the skill (#778, 2026-12-03)
 - [x] **Docs updated** — N/A: no change to the shape of the system; the routes are 0682's and
       `docs/architecture/backend/backend-overview.md` already describes them.
 - [x] **API types regenerated** — N/A: nothing under `crates/api/**`, `Cargo.*` or
