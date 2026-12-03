@@ -54,7 +54,7 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
 - Next: deploy C (Ingestion any time; CloudWatch after the 0674 planned-pause
   check). A and B: Compute to testnet, check the series, then production
   Compute and CloudWatch; production Compute also ships #765 (0682): Adam first.
-- In force: same namespace, metric names and dimension. ADR 0054 rule 5 on
+- In force: same namespace, `IngestionLagSeconds` name and dimension. ADR 0054 rule 5 on
   every alarm-stack deploy.
 
 ## Context

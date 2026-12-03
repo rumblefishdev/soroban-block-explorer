@@ -590,7 +590,9 @@ aws cloudwatch get-metric-statistics \
   --period 60 --statistics Maximum
 ```
 
-Expected: a datapoint every minute, in single-digit seconds. The ledger
+Expected: a datapoint every minute. The lag may be high while the indexer
+drains the backlog from the cutover point, and falls to single-digit seconds
+once it has caught up; no datapoints at all is the failure. The ledger
 sequence itself is B-2's `max(sequence)`.
 
 ### B-2 — Verification (T+30 min)

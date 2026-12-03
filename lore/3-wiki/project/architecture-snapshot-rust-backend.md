@@ -139,7 +139,8 @@ Notes:
   SEP-0050 (NFT) vs SEP-0041 (fungible) WASM-signature classifications. Task
   0118 Phase 1 ships the pure classifier in `xdr-parser/src/classification.rs`;
   Phase 2 write-time filtering is scaffolded but task 0118 remains blocked.
-- Indexer publishes `LastProcessedLedgerSequence` to CloudWatch.
+- Indexer prints `IngestionLagSeconds` as an EMF line on stdout; CloudWatch
+  Logs turns it into the metric (task 0673).
 - Partition creation / pruning handled by `db-partition-mgmt` on an EventBridge
   schedule — see [`partition-pruning-runbook.md`](../partition-pruning-runbook.md).
 
