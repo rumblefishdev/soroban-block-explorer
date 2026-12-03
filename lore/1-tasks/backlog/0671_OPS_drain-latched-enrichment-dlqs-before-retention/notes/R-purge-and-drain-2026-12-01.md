@@ -49,3 +49,24 @@ of 11-16, 11-17 and 11-25. Recorded for the fix in 0520's
 
 `sep1-assets`: the default drain would walk all 103,438 untried asset keys,
 not this task's 11. Draining that historical gap is a decision of its own.
+
+## Every class, attributed (AC 2, 2026-12-03)
+
+All 83 messages the DLQs held between 11-05 and the purge, by class. Counts and keys are in
+[R-dlq-contents-2026-11-19](R-dlq-contents-2026-11-19.md).
+
+| Class                                                                                                                                  | Queue, sent                                                    | Messages | Cause                                                                                                                                                | Ends in                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------: | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `sep1_assets`, `stellar.toml` 5xx from `dev.radox.net` (3 issuers)                                                                     | testnet, 11-05                                                 |       39 | the issuers' host answers 5xx; outside our code                                                                                                      | evidenced one-off: came back from the 11-19 redrive; purged                                      |
+| `nft_token_uri`, `ipfs.io` 429                                                                                                         | testnet, 11-05                                                 |        4 | the testnet worker predates 0520's gateway pool                                                                                                      | 0520, step 3 waits for testnet's deploy from `develop`                                           |
+| `nft_token_uri`, `gateway.pinata.cloud` error sending request                                                                          | testnet 11-17 (3); production 11-16 to 11-25 (6, one contract) |        9 | Pinata past the 5 s timeout. Production: a literal `https://` Pinata URI skips the pool. Testnet: the old pool or the same URI shape, not told apart | 0520, `notes/R-https-gateway-uri-2026-12-01.md`                                                  |
+| `sep1_assets`, `stellar.toml` timeout on scam-looking issuer domains (`wtg-qfs.com`, `wwg1wga-qfs.com`, `xrpflip.org`, `nyseflip.com`) | production, 11-19 to 11-29                                     |       15 | the host is down (DNS `SERVFAIL`) or was out; a timeout is transient, so no sentinel                                                                 | evidenced one-offs, purged; no row was written, so the runner's default drain fetches them again |
+| not read                                                                                                                               | production, 11-05                                              |       16 | aged out before the 11-19 read. They came back from the redrive of 0520's 30 IPFS fetches on code before the gateway fix, so IPFS by inference       | 0520; production has run the fix since 11-12                                                     |
+
+Since the purge neither DLQ has received a message and neither alarm has left OK (read
+2026-12-03). The scam-domain timeouts arrived four times in ten days: if they page about weekly
+from now on, `dlq.md` step 5 asks for a fix to that class, not a wider alarm.
+
+The 2026-11-13 review said testnet "grew from 22 to 43 without a new notification". That was
+not a latch: both numbers came from one redrive (14:31, 14:32), which paged once at 14:33. The
+latch's real cost is the 10-15 episode in the task and the 19 silent arrivals in production.
