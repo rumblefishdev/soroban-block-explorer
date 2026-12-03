@@ -360,7 +360,8 @@ Alternative 1b, stellar-x402 ADR 0011).
 - [x] 0237's stellar-x402 task opened: the `host.ts` row, the `metrics-catalog` entry, the
       `unit_of()` case, and who runs the re-pin in what order; ADR 0011's sentence on its agent
       scraping ClickHouse left as it is (stellar-x402 task 0166, its PR #289, 2026-11-30).
-- [ ] 0237's owner for reboots and planned-reboot procedure written (task 0237's gate).
+- [x] 0237's owner for reboots and planned-reboot procedure written (task 0237's gate):
+      stkrolikiewicz, and `infra-hetzner/README.md`, "Planned reboot" (2026-12-01).
 - [ ] 0488 step 4 reread under rule 1: its disk alarm already exists twice; its lag alarm is a
       Lambda measure, so CloudWatch.
 - [ ] On acceptance, ADR 0054 (`0054_one-alarm-engine-and-three-rules-for-alarms.md`) gets a
