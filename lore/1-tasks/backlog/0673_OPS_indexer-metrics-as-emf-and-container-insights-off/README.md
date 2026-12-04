@@ -55,7 +55,7 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
   check). A and B: Compute to testnet, check the series, then production
   Compute and CloudWatch; production Compute also ships #765 (0682): Adam first.
 - In force: same namespace, `IngestionLagSeconds` name and dimension. ADR 0054 rule 5 on
-  every alarm-stack deploy.
+  every alarm-stack deploy; ADR 0062 keeps the lag in CloudWatch.
 
 ## Context
 

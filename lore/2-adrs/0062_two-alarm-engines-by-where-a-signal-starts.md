@@ -1,7 +1,7 @@
 ---
 id: '0062'
 title: "Two alarm engines by where a signal starts, with ADR 0054's rules for both"
-status: proposed
+status: accepted
 deciders: [karolkow, stkrolikiewicz]
 related_tasks:
   [
@@ -61,6 +61,14 @@ history:
       day; his three notes for the tasks that build on it are in decisions 1 and 2 (x402's
       `PutMetricData` scope, the metrics network's pinned subnet and `default`'s `::/0`) and in
       task 0683 (us-east-1).
+  - date: 2026-12-04
+    status: accepted
+    who: stkrolikiewicz
+    note: >
+      Gates closed. 0237's stellar-x402 task is open (0166) and its planned reboot is written
+      (#774). 0488 step 4 reread under rule 1: its disk alarm exists on both sides already and
+      its lag alarm is a Lambda measure, so both stay in CloudWatch. ADR 0054 records that this
+      ADR amends its rule 1, and the "In force" lines of 0671–0674 cite both.
 ---
 
 # ADR 0062: Two alarm engines by where a signal starts, with ADR 0054's rules for both
@@ -83,8 +91,8 @@ history:
 - [Task 0683](../1-tasks/archive/0683_OPS_external-witness-for-the-cloudwatch-slack-path.md):
   an external witness for CloudWatch's delivery path, ADR 0054's return condition for it met;
   closed 2026-12-01 without one (`ERROR` logs and a manual triage, ADR 0054 Negative)
-- Tasks 0671–0674: CloudWatch-side work under ADR 0054's rules; their "In force" lines point here
-  once this ADR is accepted
+- Tasks 0671–0674: CloudWatch-side work under ADR 0054's rules; their "In force" lines cite this ADR
+  beside ADR 0054
 - stellar-x402 ADR 0011 ("Logs, metrics and alerts") and task 0139; soroban-infrastructure
   `monitoring/README.md`
 
@@ -362,9 +370,9 @@ Alternative 1b, stellar-x402 ADR 0011).
       scraping ClickHouse left as it is (stellar-x402 task 0166, its PR #289, 2026-11-30).
 - [x] 0237's owner for reboots and planned-reboot procedure written (task 0237's gate):
       stkrolikiewicz, and `infra-hetzner/README.md`, "Planned reboot" (2026-12-01).
-- [ ] 0488 step 4 reread under rule 1: its disk alarm already exists twice; its lag alarm is a
-      Lambda measure, so CloudWatch.
-- [ ] On acceptance, ADR 0054 (`0054_one-alarm-engine-and-three-rules-for-alarms.md`) gets a
+- [x] 0488 step 4 reread under rule 1: its disk alarm already exists twice; its lag alarm is a
+      Lambda measure, so CloudWatch (2026-12-04).
+- [x] On acceptance, ADR 0054 (`0054_one-alarm-engine-and-three-rules-for-alarms.md`) gets a
       history note that 0062 amends its rule 1, and the "In force" lines of 0671–0674 cite both.
 
 ---

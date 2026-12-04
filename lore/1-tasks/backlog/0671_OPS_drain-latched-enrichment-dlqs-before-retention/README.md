@@ -54,7 +54,7 @@ task 0520 will lose its test material. This task drains them per
 - Done 12-03: every class attributed (AC 2, table in the 12-01 note);
   `dlq.md` gains the purge case (AC 3). Both DLQs still at 0, no page since.
 - Next: testnet's NFTs after its worker is deployed from `develop`.
-- In force: ADR 0054 rule 2 allows a level alarm on a DLQ only because it
+- In force: ADR 0054 (rule 1 as amended by ADR 0062). Rule 2 allows a level alarm on a DLQ only because it
   gets drained (:159-164). `dlq.md` names "cleared because the messages aged
   out" as the failure this rule exists to stop.
 

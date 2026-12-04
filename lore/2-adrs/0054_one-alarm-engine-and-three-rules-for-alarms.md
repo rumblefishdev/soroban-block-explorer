@@ -4,7 +4,7 @@ title: 'One alarm engine for AWS signals, and three rules an alarm must satisfy'
 status: accepted
 deciders: [karolkow]
 related_tasks: ['0455', '0454', '0428', '0237', '0683']
-related_adrs: []
+related_adrs: ['0062']
 tags: [observability, ops, infrastructure, policy]
 links:
   - infra/src/lib/stacks/cloudwatch-stack.ts
@@ -102,6 +102,13 @@ history:
       `ledger-processor-error-rate` are deleted, and the enrichment worker
       alarm reads `Errors > 0`. The stall gate and the rule-3 example below
       keep the names of their time.
+  - date: 2026-12-04
+    status: accepted
+    who: stkrolikiewicz
+    note: >
+      ADR 0062 (`0062_two-alarm-engines-by-where-a-signal-starts.md`) amends rule 1: host facts
+      and ClickHouse's own metrics go to Prometheus on the monitoring VM, AWS-side signals stay
+      here. Rules 2–5 and the "Considered and withdrawn" list stay in force for both engines.
 ---
 
 # ADR 0054: One alarm engine for AWS signals, and three rules an alarm must satisfy
