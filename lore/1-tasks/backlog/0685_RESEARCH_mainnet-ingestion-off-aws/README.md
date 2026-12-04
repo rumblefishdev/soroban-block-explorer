@@ -1,0 +1,149 @@
+---
+id: '0685'
+title: 'RESEARCH: move mainnet ingestion from AWS to ch-prod-01 (Galexie, raw ledger files, indexers)'
+type: RESEARCH
+status: backlog
+related_adr: ['0006', '0047', '0052', '0062']
+related_tasks: ['0237', '0553', '0560', '0650', '0653', '0667', '0673', '0674']
+tags:
+  [
+    priority-high,
+    effort-large,
+    layer-infrastructure,
+    galexie,
+    ingestion,
+    hetzner,
+    cost,
+  ]
+links: []
+history:
+  - date: '2026-12-04'
+    status: backlog
+    who: karolkow
+    note: >
+      Created as a handoff. Holds the research and the decisions taken so far
+      while planning the move; building waits until the x402 facilitator
+      milestones on the shared host are done.
+---
+
+# RESEARCH: move mainnet ingestion from AWS to ch-prod-01
+
+## Summary
+
+Galexie (stellar-core + export) runs on ECS Fargate and is about **55% of the
+shared AWS account's net bill** (November 2026) on its own. ch-prod-01, the
+Hetzner box that already runs ClickHouse, has the room to carry it. This task
+plans the move of mainnet ingestion off AWS: Galexie first, then possibly the
+raw ledger files, the indexers and the enrichment worker. Planning only; it ends
+with the open decisions below taken and a build plan split into PRs.
+
+## Stan teraz
+
+- Done: inventory of what the move touches in three projects; capacity, cost,
+  disk IO and file-reader research (`notes/`).
+- In force: the decisions in the table below.
+- Next: decision 1 ("everything, in two stages?").
+- Nothing built, deployed or changed in production.
+
+## Goal and scope
+
+**Destination:** a decided plan for mainnet ingestion leaving AWS: Galexie, the
+raw ledger files, and whether the file readers (explorer indexer,
+stellar-prices-api ledger processor) and the enrichment worker move too. The
+enrichment worker joined the cost comparison on 2026-12-04; whether it moves is
+part of decision 1. Testnet is analysed after mainnet.
+
+Out of scope: API Lambdas, API Gateway, CloudFront (they stay in AWS); a standby
+for the single ClickHouse host (separate; it weighs more once Galexie shares it).
+
+## Decisions so far
+
+| Decision                                                             | Why                                                                                                           |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Galexie runs on ch-prod-01, not on ECS and not on a separate server. | Largest cost item; the box has the room (`notes/R-capacity-ch-prod-01.md`).                                   |
+| No data-lake fallback for mainnet ingestion.                         | Galexie caught up by itself after both long stalls; `ledgers` 50,457,424–65,802,787 has 0 gaps.               |
+| Mainnet first; testnet decided after the mainnet plan.               | Cost sits on mainnet; testnet reads the public lake and works.                                                |
+| Planning now, build after the x402 facilitator milestones.           | The box is shared with the facilitator.                                                                       |
+| Rejected: indexers on the box with files left in S3.                 | Egress for every file read (prices re-reads ~6–7×) costs more than the move saves (`notes/R-cost-shares.md`). |
+
+## Open decisions, in order
+
+Recommendations are the researcher's, not taken.
+
+1. **Move everything, in two stages?** Stage 1: Galexie only; files stay in S3,
+   indexers stay Lambdas. Stage 2: files, explorer indexer, prices ledger
+   processor and enrichment on the box. Galexie alone ~55%; with 30-day
+   retention ~59%; stage 2 adds **~8 points** (11 if X-Ray, which can be cut
+   anyway, and the deferred testnet indexer are counted), for ~2–3 weeks of work
+   and stellar-prices-api changes (estimate). Stage 2 makes database, files and
+   indexers fail together with the host, and needs an S3-compatible store on
+   the box with conditional PUT (`If-None-Match`), unverified for any candidate
+   (Galexie's Filesystem backend is "not recommended for production").
+   Recommended: two stages; stage 2 may be dropped if its gain is too small.
+2. **Keep raw files 30 days, wherever they live?** Today nothing is deleted
+   (ADR 0006, whose own cost trigger is being crossed about now): 615 GB,
+   +~92 GB a month. On the box the full set would take ~85% of the free disk and
+   run out in 1–2 months. No reader of old files was found; 38 of 40 sampled
+   ledgers decode equal to the lake (2 protocol-30 ledgers not decodable
+   locally). 30 days covers the oldest ClickHouse backup (weekly, 4 kept) by
+   only ~2 days and the longest stall seen (16 h) easily. Needs
+   stellar-prices-api's agreement (their ADR 0007 leans on indefinite
+   retention). Recommended: 30 days.
+3. **When does the 7-day trial run?** One mainnet Galexie on the box writing to a
+   scratch S3 prefix, memory cap ≤16 GiB, low CPU weight, persistent volume.
+   Fail if uploads lag the Fargate task, ClickHouse inserts or the facilitator
+   slow down, or a restart takes ≥10 min. It needs first: the network below, S3
+   access below, and a lower ClickHouse limit (a container recreate, best done in
+   an agreed reboot window; no shared slot is agreed yet, see 0237).
+4. **Testnet:** stays on the lake, own Galexie, or a Galexie only to rehearse
+   protocol upgrades. After the mainnet plan.
+
+Needed before the trial:
+
+- **Network:** ClickHouse service users trust 172.30.0.0/16 (`users.d/services.xml`),
+  which is also the Docker daemon's default address pool and the Compose
+  network's range. Galexie needs an explicitly pinned subnet outside it (ADR 0062
+  records the same trap).
+- **Memory limits:** ClickHouse `mem_limit: 108g` + Galexie 16 + x402 3.6 =
+  127.6 GiB > 125.7 physical, no swap; at 13 GiB only ~1 GiB is left.
+- **S3 access without a static key** (IAM Roles Anywhere already runs on the box
+  for x402). Today's Galexie role can read and write the bucket.
+
+Then:
+
+- **Alarms and `galexie-protocol-watch`** read ECS: move them first. ADR 0062
+  routes host alarms through x402's probe and says "nothing new runs for the
+  explorer" on the host; Galexie changes that, so the ADR needs an amendment.
+  The soroban-infrastructure monitoring VM is a candidate home.
+- **Cutover:** both exporters on one bucket (`append` uses conditional PUT, so
+  duplicates are refused), then ECS `desiredCount 0` as the rollback.
+- **stellar-prices-api** (stage 2): it takes the bucket from SSM
+  `/platform/{env}/*` and is woken by SNS → SQS; it already has a local-disk fetcher.
+- ADR 0047 point 3 ("Galexie stays on AWS ECS Fargate") and ADR 0006 updated.
+
+## Related tasks
+
+- 0650, 0653, 0560, 0667, 0673, 0674: ECS-specific Galexie work; decide which
+  still matter once Galexie leaves ECS.
+- 0237: reboot-required alert, gated on a planned-reboot procedure.
+- 0553: testnet environment (reads the lake).
+
+## Acceptance Criteria
+
+- [ ] Every open decision above is taken and recorded here.
+- [ ] stellar-prices-api agreed to the retention and, for stage 2, its changes.
+- [ ] The 7-day trial ran; result in `notes/`.
+- [ ] A build plan exists: tasks, PR split, cutover and rollback steps.
+- [ ] **Docs updated** — N/A for this planning task; the build tasks update
+      `docs/architecture/**`, ADR 0006, ADR 0047 and ADR 0062.
+- [ ] **API types regenerated** — N/A — nothing under `crates/api/**`,
+      `Cargo.{toml,lock}` or `libs/api-types/**`.
+
+## Notes
+
+- `notes/R-capacity-ch-prod-01.md` — RAM, CPU, disk space and IO, measured.
+- `notes/R-cost-shares.md` — each part as a share of the AWS bill.
+- `notes/R-galexie-storage-restart-resume.md` — backends, restart, resume, protocol votes.
+- `notes/R-raw-files-readers-retention.md` — readers, lake equality, retention.
+- `notes/R-premise-attack-and-from-scratch.md` — independent review, from-scratch design.
+- `notes/G-diagrams.md` — today, stage 1, stage 2.
