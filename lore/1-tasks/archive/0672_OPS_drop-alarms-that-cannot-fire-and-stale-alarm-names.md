@@ -41,7 +41,7 @@ gets today.
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
 - Done: A, B and C with 0674 (#770), deployed 2026-12-02 (release #775).
-- In force: ADR 0054 rules 2, 3 and 5.
+- In force: ADR 0054 rules 2, 3 and 5; ADR 0062 keeps these alarms in CloudWatch.
 
 ## Context
 

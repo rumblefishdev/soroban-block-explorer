@@ -43,7 +43,7 @@ makes the stall alarm the one ingestion alarm in both environments, deletes
   rule 5 seen 2026-12-02 (release #775, notes/R-deploy-2026-12-02.md).
 - Next: the planned pause in production (Step 4), agreed with the team
   ahead; it can share a window with the ch-prod-01 reboot (0237).
-- In force: ADR 0054 rules 2–5. Prices keeps its own BREACHING no-invocations
+- In force: ADR 0054 rules 2–5; ADR 0062 keeps ingestion alarms in CloudWatch. Prices keeps its own BREACHING no-invocations
   alarm, so it loses attribution, not coverage.
 
 ## Context
