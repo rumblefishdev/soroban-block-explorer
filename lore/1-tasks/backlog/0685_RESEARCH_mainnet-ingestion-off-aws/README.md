@@ -147,3 +147,4 @@ Then:
 - `notes/R-premise-attack-and-from-scratch.md` — independent review, from-scratch design.
 - `notes/G-diagrams.md` — today, stage 1, stage 2.
 - `notes/R-related-work.md` — related tasks in three projects, alternatives not chosen, constraints.
+- `notes/R-disk-retention-local-store.md` — disk growth and 80% horizon, no add-ons (auction), 14 vs 30 days, local S3 store tested (versitygw).
