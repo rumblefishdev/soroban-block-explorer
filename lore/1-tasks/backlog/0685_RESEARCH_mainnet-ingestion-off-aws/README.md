@@ -70,8 +70,8 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
 
 1. **Move everything, in two stages?** Stage 1: Galexie only; files stay in S3,
    indexers stay Lambdas. Stage 2: files, explorer indexer, prices ledger
-   processor and enrichment on the box. Share of the bill saved: Galexie alone
-   ~55%, with 30-day retention ~59%, **everything ~70%** (itemised in
+   processor and enrichment on the box. Saved a month (net): Galexie alone
+   ~152 USD (~55%), with 30-day retention ~162, **everything ~193 (~70%)** (itemised in
    `notes/R-cost-shares.md`). Stage 2 adds ~8 points (11 counting X-Ray, cut-able
    anyway, and the deferred testnet indexer) for ~2–3 weeks and
    stellar-prices-api changes (estimate). Stage 2 makes database, files and
