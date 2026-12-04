@@ -386,8 +386,8 @@ Alternative 1b, stellar-x402 ADR 0011).
 - [ ] `docs/architecture/frontend/frontend-overview.md`: N/A — the frontend is unchanged.
 - [ ] `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`: N/A — its alarms stay
       in CloudWatch.
-- [ ] `docs/architecture/infrastructure/infrastructure-overview.md`: pending — which engine
-      watches what, and this ADR linked at the monitoring section.
+- [x] `docs/architecture/infrastructure/infrastructure-overview.md`: updated — §8.2 says which
+      engine watches what and links this ADR; §8.1 corrects ClickHouse's metrics endpoint.
 - [ ] `docs/architecture/xdr-parsing/xdr-parsing-overview.md`: N/A — unrelated.
 
 ---

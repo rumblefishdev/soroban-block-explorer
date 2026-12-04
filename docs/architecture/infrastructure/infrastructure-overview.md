@@ -808,9 +808,13 @@ CloudWatch dashboards should expose at least:
 
 ClickHouse server-side metrics (CPU, memory, query latency, merge
 backpressure) live on the Hetzner box itself via CH's native
-Prometheus endpoint (`127.0.0.1:9363`) and `system.metric_log` —
-they are NOT mirrored to CloudWatch. Pull-side scraping is deferred
-to a follow-up monitoring task per task 0216 future work.
+Prometheus endpoint (`config.d/prometheus.xml`; port 9363 on every
+interface inside the container, reachable from the Compose network, not
+published on the host) and `system.metric_log` — they are NOT mirrored
+to CloudWatch. Nothing scrapes the endpoint yet: per
+[ADR 0062](../../../lore/2-adrs/0062_two-alarm-engines-by-where-a-signal-starts.md)
+it waits for a task that needs those metrics, and that task makes the
+monitoring VM's agent on ch-prod-01 scrape it (§8.2).
 
 The server's own log tables keep 30 days (task 0563,
 `config.d/system-logs.xml`): `metric_log`, `asynchronous_metric_log`,
@@ -822,14 +826,34 @@ rotated file log under `/srv/clickhouse-logs`, a few days deep.
 
 ### 8.2 Alerting Surface
 
-**One engine, one path, five rules.** Every AWS-side signal alarms through
-CloudWatch and reaches a human through SNS -> Chatbot -> Slack; no component
-notifies anyone directly, and no second notifier is added for an AWS-side
-signal. The rules below govern every alarm in the list, including ones added
-later — see [ADR 0054](../../../lore/2-adrs/0054_one-alarm-engine-and-three-rules-for-alarms.md)
+**Two engines, chosen by where a signal starts**
+([ADR 0062](../../../lore/2-adrs/0062_two-alarm-engines-by-where-a-signal-starts.md),
+amending rule 1 of ADR 0054). Each signal has exactly one:
+
+| Where the signal starts                                                               | Engine and path                                                                                                                                                            | Examples                                                                                          |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| AWS: a metric an AWS resource emits, or one our Lambdas measure as part of their work | CloudWatch, SNS -> Chatbot -> Slack; thresholds in `CloudWatchStack`                                                                                                       | every alarm listed below                                                                          |
+| The Hetzner host, or ClickHouse's own metrics                                         | Prometheus and Alertmanager on the monitoring VM `monitoring-hel1-01` (soroban-infrastructure `monitoring/`), Slack; dashboards in Grafana at `monitoring.sorobanscan.com` | ch-prod-01's root disk and memory (`x402-disk-root`, `x402-memory`); a pending reboot (task 0237) |
+
+- **Nothing runs on the host for the explorer.** The VM's one writer is
+  stellar-x402's Prometheus agent on ch-prod-01, which owns the host's
+  metrics; a host fact the explorer needs becomes a row in x402's host probe
+  and rules.
+- **Exception: a fact that must page when the VM can't** (a dead VM, a
+  whole-Hetzner outage) goes to CloudWatch — a fact ClickHouse serves over
+  SQL through an mTLS Lambda, a host fact through x402's CloudWatch agent on
+  ch-prod-01. Neither route is built until a fact needs it.
+- **No signal goes through both**, unless it already has an alarm on each side
+  for its own reason: ClickHouse's disk is `prices-production-ch-disk-free` in
+  stellar-prices-api's CloudWatch and `x402-disk-root` in Prometheus.
+
+**One path per engine, five rules.** No component notifies anyone directly,
+and no other notifier (a webhook, an email relay, a cron that posts) is added
+for any signal. Rules 2–5 govern both engines; the list below is CloudWatch's,
+including alarms added later — see [ADR 0054](../../../lore/2-adrs/0054_one-alarm-engine-and-three-rules-for-alarms.md)
 for why each was adopted and what it cost:
 
-1. **CloudWatch is the engine, SNS -> Chatbot -> Slack is the path.**
+1. **CloudWatch is the engine for AWS-side signals, SNS -> Chatbot -> Slack is the path.**
    Components emit metrics; they do not notify. Thresholds, suppression and
    routing are declared together so they can be reviewed as a set. Every
    alarm's description is written for the person it wakes: what is happening,
@@ -887,9 +911,10 @@ The deployed alarms (production; authoritative definitions in
 - Origin-lock canary (flag-gated, off until the Cloudflare cutover) — a direct
   origin answering instead of 403
 
-These values are the production baseline. ClickHouse-side alerts
-(query backpressure, partition merge stalls, disk usage) live on
-the Hetzner box, separate from CloudWatch — see `infra-hetzner/`.
+These values are the production baseline. ClickHouse-side alerts are
+not here: the host's disk and memory alarm on the monitoring VM (table
+above), and ClickHouse's own metrics (query backpressure, merge stalls)
+have no alarm until a task needs one (§8.1).
 
 ### 8.3 Recovery Assumptions
 
