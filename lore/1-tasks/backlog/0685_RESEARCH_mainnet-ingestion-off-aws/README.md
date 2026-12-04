@@ -147,3 +147,4 @@ Then:
 - `notes/R-raw-files-readers-retention.md` — readers, lake equality, retention.
 - `notes/R-premise-attack-and-from-scratch.md` — independent review, from-scratch design.
 - `notes/G-diagrams.md` — today, stage 1, stage 2.
+- `notes/R-related-work.md` — related tasks in three projects, alternatives not chosen, constraints.
