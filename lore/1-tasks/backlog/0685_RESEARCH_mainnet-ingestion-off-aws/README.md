@@ -66,37 +66,36 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
 | Planning now, build after the x402 facilitator milestones.           | The box is shared with the facilitator.                                                                       |
 | Rejected: indexers on the box with files left in S3.                 | Egress for every file read (prices re-reads ~6–7×) costs more than the move saves (`notes/R-cost-shares.md`). |
 
-## Open decisions, in order
-
-Recommendations are the researcher's, not taken.
+## Open decisions, in order (recommendations are the researcher's)
 
 1. **Move everything, in two stages?** Stage 1: Galexie only; files stay in S3,
    indexers stay Lambdas. Stage 2: files, explorer indexer, prices ledger
-   processor and enrichment on the box. Galexie alone ~55%; with 30-day
-   retention ~59%; stage 2 adds **~8 points** (11 if X-Ray, which can be cut
-   anyway, and the deferred testnet indexer are counted), for ~2–3 weeks of work
-   and stellar-prices-api changes (estimate). Stage 2 makes database, files and
+   processor and enrichment on the box. Share of the bill saved: Galexie alone
+   ~55%, with 30-day retention ~59%, **everything ~70%** (itemised in
+   ). Stage 2 adds ~8 points (11 counting X-Ray, cut-able
+   anyway, and the deferred testnet indexer) for ~2–3 weeks and
+   stellar-prices-api changes (estimate). Stage 2 makes database, files and
    indexers fail together with the host, and needs an S3-compatible store on
    the box with conditional PUT (`If-None-Match`), unverified for any candidate
    (Galexie's Filesystem backend is "not recommended for production").
    Recommended: two stages; stage 2 may be dropped if its gain is too small.
-2. **Keep raw files 30 days, wherever they live?** Today nothing is deleted
-   (ADR 0006, whose own cost trigger is being crossed about now): 615 GB,
-   +~92 GB a month. On the box the full set would take ~85% of the free disk and
-   run out in 1–2 months. No reader of old files was found; 38 of 40 sampled
-   ledgers decode equal to the lake (2 protocol-30 ledgers not decodable
-   locally). 30 days covers the oldest ClickHouse backup (weekly, 4 kept) by
-   only ~2 days and the longest stall seen (16 h) easily. Needs
-   stellar-prices-api's agreement (their ADR 0007 leans on indefinite
-   retention). Recommended: 30 days.
+2. **Clean up indexed raw files: keep 30 days?** Today nothing is deleted
+   (ADR 0006; its own cost trigger is being crossed about now): 615 GB,
+   +~92 GB a month. Options: 30-day lifecycle (its first run also removes the
+   files already there); delete right after both readers passed (a cleaner
+   reading two cursors from ClickHouse, small extra gain); keep forever (files
+   stay in S3: on the box they would fill the free disk in 1–2 months). No
+   reader of old files was found; 38 of 40 sampled ledgers decode equal to the
+   lake. 30 days covers the oldest ClickHouse backup (weekly, 4 kept) by ~2 days.
+   Needs stellar-prices-api's agreement (their ADR 0007 leans on indefinite
+   retention). Recommended: 30 days, applicable now, before any move.
 3. **When does the 7-day trial run?** One mainnet Galexie on the box writing to a
    scratch S3 prefix, memory cap ≤16 GiB, low CPU weight, persistent volume.
    Fail if uploads lag the Fargate task, ClickHouse inserts or the facilitator
    slow down, or a restart takes ≥10 min. It needs first: the network below, S3
    access below, and a lower ClickHouse limit (a container recreate, best done in
    an agreed reboot window; no shared slot is agreed yet, see 0237).
-4. **Testnet:** stays on the lake, own Galexie, or a Galexie only to rehearse
-   protocol upgrades. After the mainnet plan.
+4. **Testnet:** lake, own Galexie, or one only to rehearse upgrades; after mainnet.
 
 Needed before the trial:
 
