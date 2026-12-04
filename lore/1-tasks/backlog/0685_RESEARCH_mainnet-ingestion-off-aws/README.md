@@ -72,7 +72,7 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
    indexers stay Lambdas. Stage 2: files, explorer indexer, prices ledger
    processor and enrichment on the box. Share of the bill saved: Galexie alone
    ~55%, with 30-day retention ~59%, **everything ~70%** (itemised in
-   ). Stage 2 adds ~8 points (11 counting X-Ray, cut-able
+   `notes/R-cost-shares.md`). Stage 2 adds ~8 points (11 counting X-Ray, cut-able
    anyway, and the deferred testnet indexer) for ~2–3 weeks and
    stellar-prices-api changes (estimate). Stage 2 makes database, files and
    indexers fail together with the host, and needs an S3-compatible store on
