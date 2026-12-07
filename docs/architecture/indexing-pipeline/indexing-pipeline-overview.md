@@ -294,9 +294,9 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    cost on an unrecognised permanent error (3 wasted retries → same DLQ
    terminal state). See `is_retryable_bad_response` /
    `CH_PERMANENT_CODES` in `crates/indexer/src/handler/mod.rs`
-5. emit a CW custom metric `LastProcessedLedgerSequence` after each
-   ledger's commit — fire-and-forget; failures are warn-logged but do not
-   abort the batch
+5. print `IngestionLagSeconds` as one EMF line on stdout after each
+   ledger's commit; CloudWatch Logs turns it into the custom metric, with
+   no API call (task 0673)
 6. **enrichment SQS publish is stubbed** (task 0241) — re-enablement
    awaits the paired CH-aware rewrite of producer + `enrichment-worker`
    write path. See [`enrichment.md`](./enrichment.md) for the design intent

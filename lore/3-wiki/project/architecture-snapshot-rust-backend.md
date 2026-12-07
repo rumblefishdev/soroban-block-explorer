@@ -11,21 +11,21 @@ DDL, endpoint contracts, or deployment details; it points to where those live.
 
 ## Stack
 
-| Layer                | Technology                                                         | Version     |
-| -------------------- | ------------------------------------------------------------------ | ----------- |
-| Web framework        | axum                                                               | 0.8         |
-| Lambda runtime       | lambda_http / lambda_runtime                                       | 1           |
-| OpenAPI              | utoipa + utoipa-axum + utoipa-swagger-ui                           | 5 / 0.2 / 9 |
-| Database             | sqlx (no ORM; compile-time-checked queries)                        | 0.8         |
-| Middleware           | tower-http (cors, trace)                                           | 0.6         |
-| XDR                  | stellar-xdr (`features = ["curr"]`)                                | 26          |
-| Observability        | tracing + tracing-subscriber                                       | 0.1 / 0.3   |
-| AWS SDK              | aws-config, aws-sdk-s3, aws-sdk-cloudwatch, aws-sdk-secretsmanager | 1           |
-| Compression          | zstd                                                               | 0.13        |
-| Build tool           | cargo-lambda                                                       | 1           |
-| Rust edition         | 2024 (all crates)                                                  | —           |
-| Postgres (local dev) | `postgres:16-alpine` via `docker-compose.yml`                      | 16          |
-| Monorepo runner      | Nx                                                                 | 22.6.1      |
+| Layer                | Technology                                     | Version     |
+| -------------------- | ---------------------------------------------- | ----------- |
+| Web framework        | axum                                           | 0.8         |
+| Lambda runtime       | lambda_http / lambda_runtime                   | 1           |
+| OpenAPI              | utoipa + utoipa-axum + utoipa-swagger-ui       | 5 / 0.2 / 9 |
+| Database             | sqlx (no ORM; compile-time-checked queries)    | 0.8         |
+| Middleware           | tower-http (cors, trace)                       | 0.6         |
+| XDR                  | stellar-xdr (`features = ["curr"]`)            | 26          |
+| Observability        | tracing + tracing-subscriber                   | 0.1 / 0.3   |
+| AWS SDK              | aws-config, aws-sdk-s3, aws-sdk-secretsmanager | 1           |
+| Compression          | zstd                                           | 0.13        |
+| Build tool           | cargo-lambda                                   | 1           |
+| Rust edition         | 2024 (all crates)                              | —           |
+| Postgres (local dev) | `postgres:16-alpine` via `docker-compose.yml`  | 16          |
+| Monorepo runner      | Nx                                             | 22.6.1      |
 
 ## Workspace Layout
 
@@ -139,7 +139,8 @@ Notes:
   SEP-0050 (NFT) vs SEP-0041 (fungible) WASM-signature classifications. Task
   0118 Phase 1 ships the pure classifier in `xdr-parser/src/classification.rs`;
   Phase 2 write-time filtering is scaffolded but task 0118 remains blocked.
-- Indexer publishes `LastProcessedLedgerSequence` to CloudWatch.
+- Indexer prints `IngestionLagSeconds` as an EMF line on stdout; CloudWatch
+  Logs turns it into the metric (task 0673).
 - Partition creation / pruning handled by `db-partition-mgmt` on an EventBridge
   schedule — see [`partition-pruning-runbook.md`](../partition-pruning-runbook.md).
 

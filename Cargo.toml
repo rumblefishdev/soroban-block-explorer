@@ -58,7 +58,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # and SigV4a, which only S3 multi-region access points need. Leaving them out
 # makes the api and indexer Lambdas ~2 MB smaller.
 aws-config = { version = "1", features = ["behavior-version-latest"] }
-aws-sdk-cloudwatch = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
 aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
 aws-sdk-sqs = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
 

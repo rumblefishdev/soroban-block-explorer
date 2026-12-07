@@ -674,15 +674,17 @@ export class CloudWatchStack extends cdk.Stack {
             // Galexie ephemeral disk sat between 26.5% and 30.5% across 57
             // days and never passed 40%, so a chart of it is a flat line; it
             // has no alarm since task 0673 (health.md).
-            title: 'Last processed ledger sequence',
+            // The lag, not the last ledger sequence (task 0673): the same
+            // series and statistic `*-ingestion-stall` reads.
+            title: 'Ingestion lag',
             left: [
               new cloudwatch.Metric({
                 namespace: 'SorobanBlockExplorer/Indexer',
-                metricName: 'LastProcessedLedgerSequence',
+                metricName: 'IngestionLagSeconds',
                 dimensionsMap: { Environment: config.envName },
                 period: cdk.Duration.minutes(1),
                 statistic: cloudwatch.Stats.MAXIMUM,
-                label: 'Last indexed ledger',
+                label: 'Ingestion lag (s)',
               }),
             ],
             width: 6,
