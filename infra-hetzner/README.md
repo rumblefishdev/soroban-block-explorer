@@ -400,9 +400,9 @@ until a reboot; on Ubuntu 24.04 that flag comes back about every 15 days.
 
 **Slot:** weekly, at a time agreed with the teams that run on this box
 (the explorer, stellar-prices-api, stellar-x402). Not agreed yet: until it
-is, each reboot is agreed ahead. stellar-x402's rule for a missed slot
-(its task 0166) is pinned only after the first reboot by this procedure,
-which is also stellar-x402 task 0115's reboot test.
+is, each reboot is agreed ahead. The first reboot by this procedure was on
+2026-12-07, so stellar-x402's rule for a missed slot (its task 0166) can be
+pinned.
 
 Everything on the box stops for the reboot: ClickHouse (the explorer's API,
 indexer and enrichment, and stellar-prices-api), Caddy, and x402's
@@ -435,10 +435,10 @@ facilitator with its OpenBao and Postgres.
 
    ```bash
    export AWS_REGION=eu-central-1 AWS_PROFILE=<your admin profile>
-   CONSUMERS='production-soroban-explorer-indexer production-soroban-explorer-enrichment-worker
+   CONSUMERS=(production-soroban-explorer-indexer production-soroban-explorer-enrichment-worker
               testnet-soroban-explorer-indexer testnet-soroban-explorer-enrichment-worker
-              prices-production-ledger-processor'
-   for f in $CONSUMERS; do
+              prices-production-ledger-processor)
+   for f in "${CONSUMERS[@]}"; do
      for u in $(aws lambda list-event-source-mappings --function-name "$f" --query 'EventSourceMappings[].UUID' --output text); do
        echo "$f $(aws lambda update-event-source-mapping --uuid "$u" --no-enabled --query State --output text)"
      done
@@ -465,7 +465,8 @@ explorer's `production-ingestion-stall`, `testnet-ingestion-stall` and
 `api-gateway-5xx`, stellar-prices-api's ClickHouse-side alarms (among them
 `prices-production-ledger-processor-lag`, whose queue ages while its
 consumer is paused), x402's uptime probe and the monitoring VM's target
-rules. Each one recovers when its side is back.
+rules. Each one recovers when its side is back. The two stall pages come about
+10 minutes after the pause (measured 2026-12-07); don't hold the reboot for them.
 
 ### After
 

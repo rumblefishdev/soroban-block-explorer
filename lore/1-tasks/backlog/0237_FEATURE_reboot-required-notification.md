@@ -40,6 +40,13 @@ history:
       side is a row in `host.ts`, a metrics-catalog entry and a `unit_of()` case (the rule file
       is generated), in a task of its own in stellar-x402. The explorer side checks that the
       hook exists.
+  - date: '2026-12-07'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      First planned reboot by the procedure, 12:00–12:19 CET: kernel 6.8.0-151, after 206 days up;
+      also x402's 0115 and 0674's pause. Nothing needed a hand on the box. The procedure's consumer
+      loop failed in zsh and is an array now. The weekly slot is still not agreed.
 ---
 
 # FEATURE: reboot-required alert for ch-prod-01
@@ -70,21 +77,15 @@ Without an alert:
 - Security patches lose half their value if the live process keeps running the old binary for
   weeks.
 
-On 2026-11-30 the host had been up 199 days (`OSUptime`).
-
 ## Implementation
 
 ### Gate: an owner and a procedure, before any rule
 
-- **Owner of reboots and patching on ch-prod-01: stkrolikiewicz**, the explorer's admin. Until
-  now this was open (stellar-x402 ADR 0011: "reboots and patching are shared, and their owner is
-  open"), and the people who can reboot are the explorer's admins (stellar-x402
-  `docs/runbook.md`).
+- **Owner of reboots and patching on ch-prod-01: stkrolikiewicz**, the explorer's admin.
 - **A planned-reboot procedure** in `infra-hetzner/README.md`, next to the unplanned one: a weekly
   slot, who is told before it, the stack's stop and start, the checks after (ClickHouse, the
   indexer catching up, x402's facilitator).
-- **Its first use is the reboot x402's task 0115 (its reboot test) needs**, so the rule doesn't
-  start on a host that already owes one.
+- **Its first use: x402's reboot test (its task 0115)**, done 2026-12-07.
 
 ### The writer (here)
 
@@ -126,8 +127,8 @@ reboot needed".
 
 ## Acceptance Criteria
 
-- [ ] The owner is recorded and the planned-reboot procedure is in `infra-hetzner/README.md`
-      (both done 2026-12-01), used once (x402's 0115 reboot) before the rule is pinned.
+- [x] The owner is recorded and the planned-reboot procedure is in `infra-hetzner/README.md`
+      (both done 2026-12-01), used once (x402's 0115 reboot, 2026-12-07) before the rule is pinned.
 - [ ] The stellar-x402 task is done: probe, catalog, `host.ts` row, the probe's test covering both
       values of `reboot_required`, the panel, and the re-pin in the order it names.
 - [ ] The rule fired once into `#stellar-x402-bot` from a drill series and resolved (ADR 0062,

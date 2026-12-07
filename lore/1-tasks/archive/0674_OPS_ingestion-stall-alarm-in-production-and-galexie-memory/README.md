@@ -2,7 +2,7 @@
 id: '0674'
 title: 'OPS: production gets the ingestion-stall alarm; Galexie memory gets a dashboard panel'
 type: OPS
-status: backlog
+status: completed
 related_adr: ['0054']
 related_tasks: ['0454', '0455', '0553', '0560', '0650', '0653', '0672', '0673']
 tags:
@@ -23,6 +23,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: Deployed (#770, release #775), rule 5 passed; notes/R-deploy-2026-12-02.md.
+  - date: '2026-12-07'
+    status: completed
+    who: stkrolikiewicz
+    note: The planned pause gave one ALARM and one OK; notes/R-drill-2026-12-07.md.
 ---
 
 # OPS: production gets the ingestion-stall alarm; Galexie memory gets a dashboard panel
@@ -41,8 +45,7 @@ makes the stall alarm the one ingestion alarm in both environments, deletes
 - Done: findings verified 2026-11-13; memory gets a panel, not an alarm
   (2026-12-01); Steps 1–3 with 0672 in #770, deployed to both networks and
   rule 5 seen 2026-12-02 (release #775, notes/R-deploy-2026-12-02.md).
-- Next: the planned pause in production (Step 4), agreed with the team
-  ahead; it can share a window with the ch-prod-01 reboot (0237).
+- Done: the planned pause (Step 4), in the window of the 2026-12-07 reboot (0237).
 - In force: ADR 0054 rules 2–5; ADR 0062 keeps ingestion alarms in CloudWatch. Prices keeps its own BREACHING no-invocations
   alarm, so it loses attribution, not coverage.
 
@@ -120,7 +123,7 @@ expect exactly one page from `production-ingestion-stall` and one recovery.
       (`testnet-environment.test.ts`, both environments).
 - [x] Every new or changed alarm states its rule 2/3/4 answer in a comment.
 - [x] The dashboard shows Galexie's `MemoryUtilization` (Step 2).
-- [ ] A planned pause in production gives exactly one page and one recovery.
+- [x] A planned pause in production gives exactly one page and one recovery.
 - [x] Rule 5: after the alarm-stack deploy, a message is seen in the channel.
 - [x] The runbooks and tasks in Step 3 are updated.
 - [x] **Docs updated**: `docs/architecture/infrastructure/infrastructure-overview.md`
