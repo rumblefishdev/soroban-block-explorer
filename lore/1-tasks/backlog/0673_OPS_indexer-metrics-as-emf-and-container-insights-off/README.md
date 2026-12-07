@@ -30,6 +30,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: Steps 1 and 2 in code, stacked on Step 3's PR; not deployed.
+  - date: '2026-12-07'
+    status: backlog
+    who: stkrolikiewicz
+    note: A, B and C deployed to production; notes/R-deploy-2026-12-07.md.
 ---
 
 # OPS: indexer metrics as EMF, drop LastProcessedLedgerSequence, Container Insights off
@@ -49,11 +53,8 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
 
 ## Stan teraz
 
-- Done 2026-12-03: Step 3 (C) in code, no sidecar (Design Decisions 1);
-  Steps 1 and 2 (A, B) in code in a second PR on top of it.
-- Next: deploy C (Ingestion any time; CloudWatch after the 0674 planned-pause
-  check). A and B: Compute to testnet, check the series, then production
-  Compute and CloudWatch; production Compute also ships #765 (0682): Adam first.
+- Done: A, B and C in production since 2026-12-07 (notes/R-deploy-2026-12-07.md).
+- Next: on 2027-01-07, the account's PutMetricData count for the month.
 - In force: same namespace, `IngestionLagSeconds` name and dimension. ADR 0054 rule 5 on
   every alarm-stack deploy; ADR 0062 keeps the lag in CloudWatch.
 
@@ -78,8 +79,6 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
 
 - No alarm reads it. Both dashboards (`get-dashboard`) have one widget for
   it (`cloudwatch-stack.ts:731-744`) and none for `IngestionLagSeconds`.
-- `handler/mod.rs:584-585` says `IngestionLagSeconds` "feeds the D3 AC3
-  dashboard", which is false today.
 - Also named in `live-tail-cutover.md` and `indexing-pipeline-overview.md`.
 
 **C. Container Insights.**
@@ -113,7 +112,7 @@ it first, and a revert brings both back.
 ### Step 2: drop the sequence (B)
 
 Stop emitting it, and replace the widget with `IngestionLagSeconds` Maximum,
-which makes `handler/mod.rs:584-585` true. Point `live-tail-cutover.md:579-591`
+the series the stall alarm reads. Point `live-tail-cutover.md:579-591`
 at `SELECT max(sequence) FROM ledgers`, which the same runbook's B-2 already
 queries. During a stall the lag goes absent, like the sequence, because it is
 published only after a persist; it climbs only during catch-up.
@@ -131,18 +130,18 @@ and recovers in the 0674 planned pause (2026-12-07). Dropped: R-sidecar note.
 
 ## Acceptance Criteria
 
-- [ ] `IngestionLagSeconds` arrives through EMF with an unchanged SampleCount
+- [x] `IngestionLagSeconds` arrives through EMF with an unchanged SampleCount
       (testnet, then production); the PutMetricData grant is removed.
 - [ ] A month later, account PutMetricData (AWS/Usage) is under 1M a month.
-- [ ] `LastProcessedLedgerSequence` is gone. Both dashboards plot
+- [x] `LastProcessedLedgerSequence` is gone. Both dashboards plot
       `IngestionLagSeconds`.
-- [ ] `production-galexie-ephemeral-storage` is gone. No
+- [x] `production-galexie-ephemeral-storage` is gone. No
       `ECS/ContainerInsights` series in `list-metrics --recently-active PT3H`.
-- [ ] Rule 5: after the alarm-stack deploy, a message is seen in the channel.
-- [ ] **Docs updated**: `indexing-pipeline-overview.md:297` and
+- [x] Rule 5: after the alarm-stack deploy, a message is seen in the channel.
+- [x] **Docs updated**: `indexing-pipeline-overview.md:297` and
       `docs/architecture/infrastructure/infrastructure-overview.md` (metrics,
       Container Insights).
-- [ ] **API types regenerated**: N/A.
+- [x] **API types regenerated**: N/A.
 
 ## Notes
 
