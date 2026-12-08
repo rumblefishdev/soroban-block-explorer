@@ -47,8 +47,12 @@ risk. Why and how much: prices task 0359.
    refreshable views, so a restore would have lost them.
 5. **`.tmp.*` tables are skipped in both.** A refreshable view creates one for
    the seconds of each refresh; listed and then gone, it would fail the run.
-6. **Fixed two steps of the restore procedure**: `borg extract --target` does not
-   exist, and the parts are not readable by `deploy`.
+6. **Fixed the restore procedure**: `borg extract --target` does not exist, the
+   parts are not readable by `deploy`, a table over 50 GB was not dropped. It now
+   drops only what the archive holds, or restoring `prices` in place would delete
+   the copies we skip.
+7. **A server without `prices` is a warning, not a failure**, so that the playbook's
+   first-run backup passes on a new box.
 
 ## Acceptance Criteria
 

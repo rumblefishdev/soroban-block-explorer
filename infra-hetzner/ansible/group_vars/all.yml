@@ -173,9 +173,7 @@ storagebox_authorized_keys: []
 
 # First-run validation: after the key is wired, run `ch-backup`
 # once and assert the repo lists a `ch-*` archive. Set false to
-# skip the (potentially long) full-backup roundtrip on re-runs. On a box
-# without the `prices` database this run fails after the `ch-*` archive is
-# written; re-run the playbook.
+# skip the (potentially long) full-backup roundtrip on re-runs.
 storagebox_run_backup_validation: "{{ lookup('env', 'STORAGEBOX_RUN_BACKUP_VALIDATION') | default('true', true) | bool }}"
 borg_repo_path: "{{ lookup('env', 'BORG_REPO_PATH') | default('./backups/clickhouse', true) }}"
 

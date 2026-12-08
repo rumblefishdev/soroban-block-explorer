@@ -424,7 +424,8 @@ facilitator with its OpenBao and Postgres.
    `x402-backup-testnet@production.timer`), the OpenBao snapshot (daily
    03:15 UTC, `x402-openbao-snapshot.timer`) and Borg (Sunday 03:30 UTC,
    `BORG_CRON_*`). In practice: not between 02:30 and 04:00 UTC, and on
-   Sunday not before `/var/log/ch-backup.log` ends with `Done`.
+   Sunday only once Borg is done:
+   `sudo flock -n /run/lock/ch-backup.lock echo idle` prints `idle`.
 4. **Pause every consumer that writes to this ClickHouse:** the explorer's
    indexer and enrichment worker in both environments, and
    stellar-prices-api's ledger processor. Disabling an event-source mapping
@@ -583,7 +584,10 @@ in stellar-x402, never an edit on the server.
    > a new box), stop the prices ledger processor before the `prices` pass and
    > start it cold after step e2. It keeps its list of pools in memory: running
    > through the restore it would skip their trades, and never write back the
-   > pools it learned since the backup.
+   > pools it learned since the backup. Stop the prices cleanup worker too, until
+   > the coarse candles are rolled
+   > ([`docs/backups.md`](../docs/backups.md#after-a-restore--re-ingest-the-gap)):
+   > it deletes the 1-minute candles they are rolled from.
 
    The archive contains: immutable MergeTree **parts**, the **live schema**
    (`_schema.sql` — `SHOW CREATE` of every table+dictionary), the **views**
@@ -622,10 +626,12 @@ in stellar-x402, never an edit on the server.
 
    # c) recreate the EXACT snapshot schema (replaces the init.sql schema the
    #    stack just created — so the recreated tables match the frozen parts
-   #    even if prod had online ALTERs not in init.sql).
+   #    even if prod had online ALTERs not in init.sql). Only the archive's
+   #    tables are dropped: the rest, like the copies in prices that the
+   #    backup skips, could not be restored.
    chq --query="CREATE DATABASE IF NOT EXISTS $DB"
-   for t in $(chq --query="SELECT name FROM system.tables WHERE database='$DB' AND engine!='Dictionary'"); do
-     chq --query="DROP TABLE IF EXISTS $DB.\`$t\` SYNC"
+   for t in $(chq --query="SELECT name FROM system.tables WHERE database='$DB' AND engine IN ('View', 'MaterializedView')") $(cut -f2 "$SHADOW/_table_uuids.tsv"); do
+     chq --query="DROP TABLE IF EXISTS $DB.\`$t\` SYNC SETTINGS max_table_size_to_drop = 0"
    done
    for d in $(chq --query="SELECT name FROM system.dictionaries WHERE database='$DB'"); do
      chq --query="DROP DICTIONARY IF EXISTS $DB.\`$d\`"
@@ -690,8 +696,9 @@ in stellar-x402, never an edit on the server.
    rm -rf "${SHADOW:?}"
    ```
 
-6. Validate the restore: row counts on a few large tables, schema
-   discovery via `SELECT name FROM system.tables WHERE database = 'default'`.
+6. Validate the restore of both databases: row counts on a few large tables,
+   schema discovery via
+   `SELECT database, name FROM system.tables WHERE database IN ('default', 'prices')`.
 7. Re-issue any mTLS service certs whose private keys were lost with
    the box (developer laptop certs are unaffected — those keys live
    on the laptops).

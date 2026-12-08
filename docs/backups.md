@@ -207,17 +207,17 @@ still the operator's **first live exercise** — rehearse on a throwaway box bef
 you need it.
 
 **A backup older than a schema swap restores the old shape.** `_schema.sql` is the
-schema on the day of the backup. A table rebuilt and swapped since, or added since,
-comes back as it was — for example `soroban_events` before its rekey, without
-`contract_activity`. The deployed code then fails on it: the indexer's inserts
-are refused and the readers query columns that are not there. Redo the change on
+schema on the day of the backup. A table rebuilt and swapped since comes back as it
+was — for example `soroban_events` before its rekey. The deployed code then fails
+on it: the indexer's inserts are refused and the readers query columns that are not there. Redo the change on
 the restored database before resuming ingest — the rekey is filled inside
 ClickHouse from the restored tables, no archive read
 ([`docs/backfills.md` § Canonical event location fill](backfills.md#canonical-event-location-fill-task-0541--in-db-per-5k-ledger-slice))
 — then re-ingest the gap below. A dropped column comes back the same way: a
 backup taken before task 0538 dropped `transactions.id` restores it without a
 `DEFAULT`, and the indexer refuses every insert until
-`ALTER TABLE transactions DROP COLUMN id` is run on the restored database.
+`ALTER TABLE transactions DROP COLUMN id` is run on the restored database. A table
+added since the backup is left alone: on a new box it is empty.
 
 ---
 

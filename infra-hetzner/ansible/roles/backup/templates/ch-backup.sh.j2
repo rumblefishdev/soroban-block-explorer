@@ -144,8 +144,9 @@ list_tables_meta() {
 #   $1 database   $2 marker table   $3 archive prefix   $4 regex of tables to skip
 # Each database needs its OWN archive prefix: prune keeps one archive a week
 # per prefix, so a shared one would delete the other database's archive.
-# Never call this as `backup_database … || …` or under `if`: bash then turns
-# `set -e` off inside it, and a failed FREEZE would ship an incomplete archive.
+# Never call this as `backup_database … || …` or as an `if` condition: bash
+# then turns `set -e` off inside it, and a failed FREEZE would ship an
+# incomplete archive.
 backup_database() {
     local DB="$1" MARKER_TABLE="$2" PREFIX="$3" SKIP="$4"
     local stamp
@@ -331,7 +332,14 @@ main() {
     # Last, so that no failure here can cost the explorer its backup. The skip
     # list is the copies that repairs and migrations left behind, larger than
     # the live tables; a new table is saved unless its name matches.
-    backup_database prices ingest_cursor prices "${TEMP_TABLES}|bak|0139"
+    # A new box has no `prices` until stellar-prices-api creates it.
+    local has_prices
+    has_prices="$(ch --query="EXISTS DATABASE prices")"
+    if [[ "${has_prices}" == 1 ]]; then
+        backup_database prices ingest_cursor prices "${TEMP_TABLES}|bak|0139"
+    else
+        log "WARNING: no prices database on this server — not backed up"
+    fi
 
     log "Done"
 }
