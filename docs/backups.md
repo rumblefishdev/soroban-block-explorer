@@ -31,7 +31,12 @@ the immutable MergeTree parts into the data dir's `shadow/` (**~0 extra disk —
 full local copy**), Borg pushes that frozen tree to the Hetzner BX21 Storage Box
 (client-side encrypted + deduplicated), then `UNFREEZE` releases the hardlinks.
 
-It freezes the `default` database only. Testnet's `testnet` database is left
+It backs up two databases, one after the other: the explorer's `default`, then
+`prices` (task 0686), which belongs to
+[stellar-prices-api](https://github.com/rumblefishdev/stellar-prices-api).
+`prices` goes last, so a failure there cannot cost the explorer its backup; a
+failure in `default` does skip `prices`, until the next run. The copies that old
+repairs left in `prices` (names matching `bak` or `0139`) are skipped. Testnet's `testnet` database is left
 out on purpose (task 0553): it is rebuilt from the public data lake by a
 backfill from genesis, the same path a testnet reset takes.
 
@@ -43,7 +48,7 @@ and why a routine local backup is not an option.
 **Consistency — without pausing the indexer.** Tables are frozen with the
 **marker table first**. The indexer writes that marker row **last**, as a commit
 marker (a marker row implies all its children are already in the DB). Freezing it
-first makes the backup's marker a **conservative high-water mark** — every marker
+first (in `prices` the marker is `ingest_cursor`) makes the backup's marker a **conservative high-water mark** — every marker
 row in the archive has its child rows present, no orphans — with **no indexer
 pause**. The script fails loudly rather than ship an orphan-prone backup if the
 marker is missing, renamed, or not frozen first.
@@ -59,12 +64,16 @@ marker is missing, renamed, or not frozen first.
   failed run never pins disk. Orphaned shadow dirs >24 h old are swept.
 
 **Retention:** `borg prune --keep-daily 0 --keep-weekly 4 --keep-monthly 0
---glob-archives 'ch-*'`, then `borg compact` on **every** run so pruned segments
-are actually reclaimed. Archives are named `ch-<stamp>`.
+--glob-archives '<prefix>-*'`, then `borg compact`, after **each** database so pruned
+segments are actually reclaimed. Archives are named `ch-<stamp>` (`default`) and
+`prices-<stamp>`. The prefixes must differ: prune keeps one archive a week per
+prefix, so with a shared one each database would delete the other's.
 
 **The archive is self-describing.** It carries:
 
 - `_schema.sql` — the **live** `CREATE` of every frozen table + dictionaries.
+- `_views.sql` — the `CREATE` of every view. The restore applies it last, after
+  the data is attached. Archives from before task 0686 do not have it.
 - `_table_uuids.tsv` — the uuid↔name map (Atomic DBs store parts under opaque
   UUIDs, which differ on a fresh box).
 
@@ -96,12 +105,12 @@ Before something destructive (a backfill, a redrain, an engine swap) you want a
 snapshot that **sits there until you say otherwise**, independent of the weekly
 cron. Two ways, with very different costs:
 
-|            | **A. `BACKUP … TO Disk`**                                  | **B. Pinned Borg archive**                     |
-| ---------- | ---------------------------------------------------------- | ---------------------------------------------- |
-| Where      | **local**, `/srv/backups` on the box                       | **off-box**, the Storage Box                   |
-| Cost       | **full local copy** (~760 GiB) — needs free disk ≥ dataset | deduplicated ≈ free; **0 local disk**          |
-| Cron-proof | the cron doesn't know it exists                            | name outside `ch-*` → `prune` never matches it |
-| Status     | **what we actually use**                                   | **not yet used in prod**                       |
+|            | **A. `BACKUP … TO Disk`**                                  | **B. Pinned Borg archive**                                    |
+| ---------- | ---------------------------------------------------------- | ------------------------------------------------------------- |
+| Where      | **local**, `/srv/backups` on the box                       | **off-box**, the Storage Box                                  |
+| Cost       | **full local copy** (~760 GiB) — needs free disk ≥ dataset | deduplicated ≈ free; **0 local disk**                         |
+| Cron-proof | the cron doesn't know it exists                            | name outside `ch-*` and `prices-*` → `prune` never matches it |
+| Status     | **what we actually use**                                   | **not yet used in prod**                                      |
 
 ### A. `BACKUP … TO Disk` — the one we actually use
 
@@ -134,8 +143,8 @@ docker exec app-clickhouse-1 clickhouse-client -q \
 
 ### B. Pinned Borg archive — off-box, cheap — **not yet used in prod**
 
-The weekly prune only considers archives matching `--glob-archives 'ch-*'`. An
-archive named **outside** that glob is therefore **never pruned** — it just sits
+The weekly prune only considers archives named `ch-*` or `prices-*`. An
+archive named **outside** those globs is therefore **never pruned** — it just sits
 in the repo, deduplicated against the weeklies, costing almost nothing and **zero
 local disk**:
 
@@ -184,7 +193,7 @@ multi-machine backfill moved data; see
 ➡️ **[`infra-hetzner/README.md` § Disaster recovery](../infra-hetzner/README.md#disaster-recovery)**
 — the full procedure: `borg list` / `borg extract`, recreate the exact schema from
 `_schema.sql`, `ATTACH PART` per table via `_table_uuids.tsv`, `chown 101:101`,
-`SYSTEM RELOAD DICTIONARIES`, completeness check, resume point.
+`SYSTEM RELOAD DICTIONARIES`, `_views.sql`, completeness check, resume point.
 
 Two things to carry in your head:
 
@@ -213,6 +222,14 @@ backup taken before task 0538 dropped `transactions.id` restores it without a
 ---
 
 ## After a restore — re-ingest the gap
+
+The steps below are for `default`. In `prices`, the ledger processor catches up by
+itself from `ingest_cursor`, once it is started again (stop it before the restore:
+[`infra-hetzner/README.md`](../infra-hetzner/README.md#total-loss), step 5). Two
+things do not come back: the `usd_rate` and
+`oracle_prices` readings since the backup, and coarse candles older than the 7 days
+the rollup views look back (roll those by hand, `preroll-live-gap.sql` in
+stellar-prices-api).
 
 **This is the step that gets missed.** Restoring rolls the database back. It does
 **not** roll back the ingestion pipeline: the Lambdas already consumed the S3/SQS

@@ -423,7 +423,8 @@ facilitator with its OpenBao and Postgres.
    scheduled backups: x402's pgBackRest backup (daily 02:30 UTC,
    `x402-backup-testnet@production.timer`), the OpenBao snapshot (daily
    03:15 UTC, `x402-openbao-snapshot.timer`) and Borg (Sunday 03:30 UTC,
-   `BORG_CRON_*`). In practice: not between 02:30 and 04:00 UTC.
+   `BORG_CRON_*`). In practice: not between 02:30 and 04:00 UTC, and on
+   Sunday not before `/var/log/ch-backup.log` ends with `Done`.
 4. **Pause every consumer that writes to this ClickHouse:** the explorer's
    indexer and enrichment worker in both environments, and
    stellar-prices-api's ledger processor. Disabling an event-source mapping
@@ -574,8 +575,20 @@ in stellar-x402, never an edit on the server.
 
 5. Restore from the most recent Borg snapshot (FREEZE-based — task 0236).
 
+   Each database has its own archives: the explorer's `default` in
+   `ch-<stamp>`, `prices` in `prices-<stamp>`. Run the block below once for
+   each, starting with `default`.
+
+   > **If the prices Lambdas can reach this ClickHouse** (a restore in place, not
+   > a new box), stop the prices ledger processor before the `prices` pass and
+   > start it cold after step e2. It keeps its list of pools in memory: running
+   > through the restore it would skip their trades, and never write back the
+   > pools it learned since the backup.
+
    The archive contains: immutable MergeTree **parts**, the **live schema**
-   (`_schema.sql` — `SHOW CREATE` of every table+dictionary), and a
+   (`_schema.sql` — `SHOW CREATE` of every table+dictionary), the **views**
+   (`_views.sql`; an archive from before task 0686 has none, so there re-run
+   the `db-clickhouse-init` sidecar in place of step e2), and a
    **uuid↔name map** (`_table_uuids.tsv`). You re-create the EXACT schema
    from `_schema.sql` (NOT `init.sql` — which can drift from prod via online
    ALTERs), then re-attach the parts. There is no SQL `RESTORE`.
@@ -587,6 +600,8 @@ in stellar-x402, never an edit on the server.
 
    ```bash
    ssh deploy@<new-box-ip>
+   sudo -i   # the extracted parts are not readable by `deploy`
+   DB=default   # second time: DB=prices
    SB="ssh://<sb-user>@<sb-host>:23/./backups/clickhouse"   # from `borg list`
    export BORG_PASSCOMMAND="cat /etc/soroban-backup/borg.passphrase"
    export BORG_RSH="ssh -i /root/.ssh/borg_ed25519"          # cron key; root has no default identity
@@ -597,10 +612,10 @@ in stellar-x402, never an edit on the server.
 
    # b) extract. The archive stores paths RELATIVE to the freeze root
    #    (`store/<uuid>/…`, `_schema.sql`, `_table_uuids.tsv`), so they land
-   #    directly under the --target dir.
-   sudo mkdir -p /tmp/borg-restore
-   sudo -E borg extract --target /tmp/borg-restore "$SB::ch-<stamp>"
-   SHADOW=/tmp/borg-restore
+   #    directly in the directory you extract from (Borg has no --target).
+   SHADOW=/tmp/borg-restore-$DB
+   mkdir -p "$SHADOW"
+   ( cd "$SHADOW" && borg extract "$SB::<archive>" )   # ch-<stamp> or prices-<stamp>
 
    CB="sudo docker compose -f /srv/app/docker-compose.yml -f /srv/app/docker-compose.prod.yml exec -T clickhouse"
    chq() { $CB clickhouse-client --config-file=/etc/clickhouse-backup/client.xml "$@" </dev/null; }
@@ -608,11 +623,12 @@ in stellar-x402, never an edit on the server.
    # c) recreate the EXACT snapshot schema (replaces the init.sql schema the
    #    stack just created — so the recreated tables match the frozen parts
    #    even if prod had online ALTERs not in init.sql).
-   for t in $(chq --query="SELECT name FROM system.tables WHERE database='default' AND engine!='Dictionary'"); do
-     chq --query="DROP TABLE IF EXISTS default.\`$t\` SYNC"
+   chq --query="CREATE DATABASE IF NOT EXISTS $DB"
+   for t in $(chq --query="SELECT name FROM system.tables WHERE database='$DB' AND engine!='Dictionary'"); do
+     chq --query="DROP TABLE IF EXISTS $DB.\`$t\` SYNC"
    done
-   for d in $(chq --query="SELECT name FROM system.dictionaries WHERE database='default'"); do
-     chq --query="DROP DICTIONARY IF EXISTS default.\`$d\`"
+   for d in $(chq --query="SELECT name FROM system.dictionaries WHERE database='$DB'"); do
+     chq --query="DROP DICTIONARY IF EXISTS $DB.\`$d\`"
    done
    # apply captured DDL (file on stdin — NOT chq, which redirects </dev/null)
    $CB clickhouse-client --config-file=/etc/clickhouse-backup/client.xml --multiquery < "$SHADOW/_schema.sql"
@@ -624,10 +640,14 @@ in stellar-x402, never an edit on the server.
    #    PART per part; `chq </dev/null` avoids the docker-exec stdin-steal.
    #    A "NO PARTS" / "ATTACH FAILED" / "PARTIAL" line is a RED FLAG (table
    #    restores EMPTY or with missing rows) — investigate; do not ignore.
+   #    The exception is a table that a view rewrites whole every minute or
+   #    two, which gets a new UUID each time: `current_prices` in prices;
+   #    `accounts_recent`, `balance_aggregates`, `pool_activity` in default.
+   #    Step e2 fills those again.
    miss=""
    while IFS=$'\t' read -r olduuid table; do
      [ -z "$table" ] && continue
-     newuuid=$(chq --query="SELECT toString(uuid) FROM system.tables WHERE database='default' AND name='$table'" | tr -d '\r\n')
+     newuuid=$(chq --query="SELECT toString(uuid) FROM system.tables WHERE database='$DB' AND name='$table'" | tr -d '\r\n')
      [ -z "$newuuid" ] && { echo "!! MISSING TABLE $table (schema apply failed?)"; miss="$miss $table"; continue; }
      src="$SHADOW/store/${olduuid:0:3}/$olduuid"
      dst="/srv/clickhouse-data/store/${newuuid:0:3}/$newuuid/detached"
@@ -640,7 +660,7 @@ in stellar-x402, never an edit on the server.
      # failed ATTACH (corrupt/version-skew part) can't masquerade as success.
      want=$(ls "$dst" | wc -l); got=0
      for part in $(ls "$dst"); do
-       if chq --query="ALTER TABLE default.\`$table\` ATTACH PART '$part'"; then got=$((got+1))
+       if chq --query="ALTER TABLE $DB.\`$table\` ATTACH PART '$part'"; then got=$((got+1))
        else echo "!! ATTACH FAILED: $table part $part"; fi
      done
      if [ "$got" -ne "$want" ]; then echo "!! PARTIAL: $table attached $got/$want parts"; miss="$miss $table"
@@ -652,14 +672,22 @@ in stellar-x402, never an edit on the server.
    #    they only see the freshly-ATTACHed source rows after a reload).
    chq --query="SYSTEM RELOAD DICTIONARIES"
 
+   # e2) create the views. Only now: a refreshable view starts writing at once.
+   $CB clickhouse-client --config-file=/etc/clickhouse-backup/client.xml --multiquery < "$SHADOW/_views.sql"
+
    # f) completeness + sanity. Every table from _table_uuids.tsv must appear
    #    with rows; RMT counts settle after a background merge (force if needed:
-   #    OPTIMIZE TABLE default.<t> FINAL).
-   chq --query="SELECT name, total_rows FROM system.tables WHERE database='default' ORDER BY name FORMAT TSV"
+   #    OPTIMIZE TABLE <db>.<t> FINAL).
+   chq --query="SELECT name, total_rows FROM system.tables WHERE database='$DB' ORDER BY name FORMAT TSV"
 
-   # g) resume point. The marker (ledgers) was frozen FIRST → its max is the
+   # g) resume point, `default` only (the prices processor resumes by itself
+   #    from `prices.ingest_cursor`). The marker (ledgers) was frozen FIRST → its max is the
    #    last FULLY-committed ledger; restart the indexer from max+1.
    chq --query="SELECT max(sequence)+1 AS resume_from FROM default.ledgers"
+
+   # h) once f) looks right, free the disk before the second pass: the parts
+   #    were copied, so each database is on it twice.
+   rm -rf "${SHADOW:?}"
    ```
 
 6. Validate the restore: row counts on a few large tables, schema

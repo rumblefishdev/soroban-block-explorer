@@ -13,11 +13,16 @@
 # (dataset ~= disk size → ENOSPC → prod incident).
 #
 # CONSISTENCY: tables are frozen with the marker table
-# (`{{ borg_marker_table }}`) FIRST. The indexer writes that row LAST as
-# a commit marker (a marker row implies all its children are already in
-# the DB). Freezing it first makes the backup's marker a conservative
-# high-water mark — every marker row in the backup has its child rows
-# present (no orphans) — WITHOUT pausing the indexer.
+# (`{{ borg_marker_table }}`; in `prices`, `ingest_cursor`) FIRST. The
+# writer of the database writes that row LAST as a commit marker (a
+# marker row implies all its children are already in the DB). Freezing
+# it first makes the backup's marker a conservative high-water mark —
+# every marker row in the backup has its child rows present (no
+# orphans) — WITHOUT pausing the writer.
+#
+# Two databases, one after the other, each with its own archives: the
+# explorer's `default` (`ch-<stamp>`), then `prices` (`prices-<stamp>`,
+# task 0686).
 #
 # Cron installs this at /usr/local/bin/ch-backup; runs as root from
 # /etc/cron.d/ch-backup weekly (cron weekday {{ borg_cron_weekday }};
@@ -38,11 +43,12 @@ export BORG_PASSCOMMAND="cat /etc/soroban-backup/borg.passphrase"
 export BORG_RSH="ssh -i /root/.ssh/borg_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=60 -o ServerAliveCountMax=3"
 
 readonly APP_DIR="{{ app_repo_dest }}"
-readonly DB="default"
-readonly MARKER_TABLE="{{ borg_marker_table }}"
 # ClickHouse data dir on the host (bind-mounted to /var/lib/clickhouse
 # in the container). FREEZE writes hardlinks under <data>/shadow/<name>.
 readonly SHADOW_BASE="{{ ch_data_dir }}/shadow"
+# Scratch tables of a refreshable view: gone seconds later, so freezing one
+# by the captured name would fail the run.
+readonly TEMP_TABLES='^[.]tmp[.]'
 readonly KEEP_DAILY={{ borg_keep_daily }}
 readonly KEEP_WEEKLY={{ borg_keep_weekly }}
 readonly KEEP_MONTHLY={{ borg_keep_monthly }}
@@ -126,38 +132,22 @@ ensure_repo() {
     fi
 }
 
-# List MergeTree tables in <DB> as "<uuid>\t<name>", MARKER_TABLE first.
+# List MergeTree tables in <DB> as "<uuid>\t<name>", MARKER_TABLE first,
+# without those whose name matches SKIP.
 # ONE query captures both the freeze order (names) and the restore map
 # (uuid<->name) so they cannot diverge under concurrent DDL.
 list_tables_meta() {
-    ch --query="SELECT toString(uuid), name FROM system.tables WHERE database='${DB}' AND engine LIKE '%MergeTree%' ORDER BY (name='${MARKER_TABLE}') DESC, name FORMAT TSV"
+    ch --query="SELECT toString(uuid), name FROM system.tables WHERE database='${DB}' AND engine LIKE '%MergeTree%' AND NOT match(name, '${SKIP}') ORDER BY (name='${MARKER_TABLE}') DESC, name FORMAT TSV"
 }
 
-main() {
-    # Serialize runs: a cron fire and the Ansible first-run validation (or
-    # two stacked crons) would otherwise collide on the same-second
-    # FREEZE_NAME and the Borg repo lock, and one's cleanup trap could rm the
-    # other's in-progress shadow dir. flock -n → skip (exit 0) if another run
-    # already holds the lock.
-    exec 9>/run/lock/ch-backup.lock
-    if ! flock -n 9; then
-        log "another ch-backup run is in progress — skipping this invocation"
-        exit 0
-    fi
-
-    # Randomised 0–30 min jitter (skip with CH_BACKUP_NO_JITTER=1 for a
-    # manual / Ansible-driven validation run). The cron never sets it.
-    if [[ "${CH_BACKUP_NO_JITTER:-0}" != "1" ]]; then
-        sleep $(( RANDOM % 1800 )) &
-        SLEEP_PID=$!
-        wait "${SLEEP_PID}" 2>/dev/null || true
-        SLEEP_PID=""
-    fi
-
-    log "Starting"
-    cleanup_stale_freezes
-    ensure_repo
-
+# Back up one database: freeze, push, unfreeze, prune.
+#   $1 database   $2 marker table   $3 archive prefix   $4 regex of tables to skip
+# Each database needs its OWN archive prefix: prune keeps one archive a week
+# per prefix, so a shared one would delete the other database's archive.
+# Never call this as `backup_database … || …` or under `if`: bash then turns
+# `set -e` off inside it, and a failed FREEZE would ship an incomplete archive.
+backup_database() {
+    local DB="$1" MARKER_TABLE="$2" PREFIX="$3" SKIP="$4"
     local stamp
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
     # FREEZE_NAME is the ClickHouse freeze label AND the on-disk shadow dir
@@ -165,10 +155,10 @@ main() {
     # dir (a '-' becomes '%2D'), so a hyphenated label would make shadow_dir
     # below not match what FREEZE actually created. The stamp is already
     # all-alphanumeric, so 'ch'+stamp is escape-free → the dir is verbatim.
-    # The borg ARCHIVE keeps the 'ch-' prefix that the prune glob matches.
+    # The borg ARCHIVE gets the '<prefix>-' that the prune glob matches.
     FREEZE_NAME="ch${stamp}"
     : "${FREEZE_NAME:?}"
-    local archive="ch-${stamp}"
+    local archive="${PREFIX}-${stamp}"
 
     # Capture the freeze set ONCE: "<uuid>\t<name>" lines, marker first. The
     # freeze/unfreeze loops use the names; the restore map (_table_uuids.tsv)
@@ -198,7 +188,7 @@ main() {
     [[ -n "${MARKER_TABLE// /}" ]] \
         || fatal "BORG_MARKER_TABLE is empty/whitespace — refusing to back up without a marker"
     grep -qxF -- "${MARKER_TABLE}" <<< "${tables}" \
-        || fatal "marker table '${MARKER_TABLE}' not among MergeTree tables in ${DB} (renamed / no longer MergeTree?) — fix the schema or BORG_MARKER_TABLE"
+        || fatal "marker table '${MARKER_TABLE}' not among MergeTree tables in ${DB} (renamed / no longer MergeTree?) — fix the schema or this database's marker"
     [[ "$(head -n1 <<< "${tables}")" == "${MARKER_TABLE}" ]] \
         || fatal "marker table '${MARKER_TABLE}' is not frozen first — consistency guarantee broken"
 
@@ -233,6 +223,12 @@ main() {
     ch --query="SELECT concat(create_table_query, ';') FROM system.tables WHERE database='${DB}' AND create_table_query != '' AND (name IN (${name_csv}) OR engine = 'Dictionary') ORDER BY (engine LIKE '%MergeTree%') DESC, name FORMAT TSVRaw" \
         > "${shadow_dir}/_schema.sql"
 
+    # The views, in their own file because the restore applies it AFTER the
+    # parts are attached: a refreshable view starts writing once it exists.
+    # Plain views first: a materialized view's SELECT is checked on CREATE.
+    ch --query="SELECT concat(create_table_query, ';') FROM system.tables WHERE database='${DB}' AND engine IN ('View', 'MaterializedView') ORDER BY engine DESC, name FORMAT TSVRaw" \
+        > "${shadow_dir}/_views.sql"
+
     # ----- 2. Borg push the frozen tree (encrypted, deduplicated) ------
     # Reads hardlinks only — ~0 extra disk; no full local copy.
     log "Pushing frozen snapshot ${archive} to ${BORG_REPO}"
@@ -250,7 +246,7 @@ main() {
     # re-chunk the whole ~700 GB tree weekly. Stable path + mtime/size/inode
     # key lets Borg fast-path unchanged parts. (Dedup is content-based
     # regardless, so the repo stays delta-sized either way — this only saves
-    # local read/CPU. The DR runbook extracts with `--target <dir>` and reads
+    # local read/CPU. The DR runbook extracts inside `<dir>` and reads
     # `<dir>/store/…`, matching this relative layout.)
     ( cd "${shadow_dir}" && borg create --stats --compression zstd,6 \
         --files-cache=mtime,size,inode \
@@ -280,13 +276,13 @@ main() {
     # abort the script BEFORE compact runs, so pruned segments are never
     # reclaimed and the repo bloats — the exact failure the weekly-cadence
     # reopen set out to fix.
-    log "Pruning old snapshots (keep ${KEEP_DAILY}d ${KEEP_WEEKLY}w ${KEEP_MONTHLY}m)"
+    log "Pruning old ${PREFIX}-* snapshots (keep ${KEEP_DAILY}d ${KEEP_WEEKLY}w ${KEEP_MONTHLY}m)"
     local prune_rc=0
     borg prune --stats \
         --keep-daily="${KEEP_DAILY}" \
         --keep-weekly="${KEEP_WEEKLY}" \
         --keep-monthly="${KEEP_MONTHLY}" \
-        --glob-archives 'ch-*' \
+        --glob-archives "${PREFIX}-*" \
         "${BORG_REPO}" || prune_rc=$?
     if (( prune_rc >= 2 )); then
         fatal "borg prune failed (exit ${prune_rc})"
@@ -304,6 +300,38 @@ main() {
     elif (( compact_rc == 1 )); then
         log "borg compact completed with warnings (exit 1)"
     fi
+}
+
+main() {
+    # Serialize runs: a cron fire and the Ansible first-run validation (or
+    # two stacked crons) would otherwise collide on the same-second
+    # FREEZE_NAME and the Borg repo lock, and one's cleanup trap could rm the
+    # other's in-progress shadow dir. flock -n → skip (exit 0) if another run
+    # already holds the lock.
+    exec 9>/run/lock/ch-backup.lock
+    if ! flock -n 9; then
+        log "another ch-backup run is in progress — skipping this invocation"
+        exit 0
+    fi
+
+    # Randomised 0–30 min jitter (skip with CH_BACKUP_NO_JITTER=1 for a
+    # manual / Ansible-driven validation run). The cron never sets it.
+    if [[ "${CH_BACKUP_NO_JITTER:-0}" != "1" ]]; then
+        sleep $(( RANDOM % 1800 )) &
+        SLEEP_PID=$!
+        wait "${SLEEP_PID}" 2>/dev/null || true
+        SLEEP_PID=""
+    fi
+
+    log "Starting"
+    cleanup_stale_freezes
+    ensure_repo
+
+    backup_database default "{{ borg_marker_table }}" ch "${TEMP_TABLES}"
+    # Last, so that no failure here can cost the explorer its backup. The skip
+    # list is the copies that repairs and migrations left behind, larger than
+    # the live tables; a new table is saved unless its name matches.
+    backup_database prices ingest_cursor prices "${TEMP_TABLES}|bak|0139"
 
     log "Done"
 }
