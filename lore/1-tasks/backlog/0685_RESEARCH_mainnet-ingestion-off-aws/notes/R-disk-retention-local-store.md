@@ -62,8 +62,8 @@ The 30 days in decision 2 cover a restore from the **oldest** of four weekly
 backups. A restore from the newest backup (≤7 days old) plus detection time
 needs ~14 days; `backfill-runner` from the public lake stays the documented
 re-ingest path either way. On the box the difference is ~50 GB (≈1.5 months of
-headroom). `prices` has no backup at all (see below), so retention does not
-shorten any restore there.
+headroom). Since 2026-12-09 `prices` is in the same weekly backup (sbe #788,
+prices 0359), so the same arithmetic covers a restore of both databases.
 
 ## Local S3 store for stage 2
 
@@ -122,7 +122,9 @@ readers could read files straight from disk.
   `restart: unless-stopped` (it exits on the first upload error), a 120 s stop
   grace, a persistent `/data`, and a no-new-files alarm (it also catches expired
   Roles Anywhere credentials).
-- **`prices` database has no backup:** `/usr/local/bin/ch-backup` freezes only
-  `DB="default"` (656 GiB); `prices` (250 GiB) and `testnet` are not covered,
-  while stellar-prices-api `docs/database-schema/database-schema-overview.md`
-  states a daily Borg backup. Backups are weekly (Sunday 03:30 UTC, 4 kept).
+- **`prices` database had no backup** (fixed 2026-12-09: sbe #788, prices 0359;
+  first archive `prices-20261209T141116Z`, 115 GB): `/usr/local/bin/ch-backup`
+  froze only `DB="default"` (656 GiB); `prices` (250 GiB) and `testnet` were not
+  covered, while stellar-prices-api
+  `docs/database-schema/database-schema-overview.md` states a daily Borg backup.
+  Backups are weekly (Sunday 03:30 UTC, 4 kept).
