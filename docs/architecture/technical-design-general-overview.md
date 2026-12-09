@@ -651,8 +651,9 @@ Hetzner counterpart; every deploy is run manually from an operator laptop. See
 lying around the repo.
 
 Production durability and security baselines: **weekly** Borg backup (Sunday 03:30 UTC,
-`/etc/cron.d/ch-backup`) pushing a FREEZE-consistent tree to a Hetzner BX21 Storage Box,
-retention `--keep-weekly 4`; mdadm RAID 1 on the box itself; mTLS on every AWS →
+`/etc/cron.d/ch-backup`) pushing a FREEZE-consistent tree of the `default` and `prices`
+databases to a Hetzner BX21 Storage Box, retention `--keep-weekly 4`; mdadm RAID 1 on
+the box itself; mTLS on every AWS →
 ClickHouse connection, terminated by Caddy and gated on client-certificate CN; SSE-S3
 (AES256) encryption for the public-XDR `stellar-ledger-data` bucket (KMS avoided there
 to drop per-object request cost — task 0278); and TLS on public ingress.
