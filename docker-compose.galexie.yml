@@ -33,8 +33,9 @@
 #
 # ## Required environment variables (in this project's .env)
 #
-#   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to. For the trial a
-#                             scratch bucket, NOT a prefix in
+#   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to. For the trial
+#                             production-galexie-box-ledgers (infra, stack
+#                             GalexieBox), NOT a prefix in
 #                             production-stellar-ledger-data: that bucket's
 #                             notification fires for every `.xdr.zst` key
 #                             whatever its prefix, and stellar-prices-api

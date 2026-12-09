@@ -30,6 +30,11 @@
   "ecsExecEnabled": false,
   "galexieImageTag": "sha256:4c75a89b240782738312cbf47fbef10f1b99e5fc948ca5f9640e8caaa9305d84",
   "galexieBackfillEnabled": false,
+  "galexieBox": {
+    "certificateCn": "galexie-box-production",
+    "boxIpParameter": "/soroban/production/ch-ip",
+    "expireDays": 14
+  },
   "apiGatewayThrottleRate": 50,
   "apiGatewayThrottleBurst": 100,
   "loadTesting": false,

@@ -39,9 +39,11 @@ needs and runs it. The cutover, and stage 2, are later tasks.
 
 ## Stan teraz
 
-- Done: the Compose project (`docker-compose.galexie.yml`), not deployed.
+- Done: the Compose project (step 1) and the CDK stack
+  `Explorer-production-GalexieBox` (step 2); neither deployed.
 - Next: decide with Karol that this goes ahead of x402's mainnet (0685's
-  "build after the x402 facilitator milestones"), then steps 2–5.
+  "build after the x402 facilitator milestones"), then steps 3–5. Plan: start
+  the trial on 2026-12-11, so its 7 days end before the holidays.
 - Nothing deployed or changed in production.
 
 ## Context
@@ -72,12 +74,18 @@ as ECS without the mTLS bundle.
 
 ### Step 2: The scratch bucket and S3 access (CDK, `infra/`)
 
-- A scratch bucket for the trial: no notification, a short expiry, deleted
-  after the trial.
-- IAM Roles Anywhere: trust anchor, profile, and a role that may only
-  `PutObject`, `GetObject` and `ListBucket` on that bucket. Open: which CA signs
-  the box's certificate (x402 has its own; ours in `infra-hetzner/ca/` issues
-  mTLS client certificates).
+Done, not deployed: `infra/src/lib/stacks/galexie-box-stack.ts`, created when
+`galexieBox` is set (production only), test `galexie-box.test.ts`.
+
+- Bucket `production-galexie-box-ledgers`: no notification, files expire after
+  14 days, deleted with the stack.
+- Trust anchor on `infra-hetzner/ca/ca.crt`, the CA stellar-x402 anchors its
+  CloudWatch agent on too. It signs every service's client certificate, so the
+  role trusts only CN `galexie-box-production`, through this anchor.
+- The role may `PutObject`, `GetObject` and `ListBucket` on that bucket only,
+  and only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
+- To deploy: `cdk deploy Explorer-production-GalexieBox`; its outputs are the
+  helper's arguments in step 3.
 
 ### Step 3: Credentials on the host (Ansible)
 
@@ -91,12 +99,15 @@ the box).
 Sync `docker-compose.galexie.yml`, render its `.env`, `docker compose up` under
 its own tag, so neither stack's deploy recreates the other.
 
-### Step 5: Lower ClickHouse's memory limit (shared restart window)
+### Step 5: Lower ClickHouse's memory ceiling (no restart, to verify)
 
 `mem_limit: 108g` + Galexie 16 + x402 3.6 today, plus ~2.5–3 GiB more with x402's
-mainnet (ADR 0016), exceeds 125.7 GiB with no swap. Pick one value that also
-holds x402's mainnet, so its launch needs no second window; the container
-recreate needs a window agreed with x402 (0237).
+mainnet (ADR 0016), exceeds 125.7 GiB with no swap. But ClickHouse's own ceiling,
+`max_server_memory_usage` (100 GiB in `config.d/memory.xml`), binds first, and
+it is used far below that (measured 2026-12-09: resident 2.0 GiB now, p99 5.6,
+max 9.4 over 29 days; one query at most 2.6 GiB in 7 days). For the trial, lower
+that ceiling to ~85 GiB with a config reload, no container recreate (to verify on
+ClickHouse 26.3 first). `mem_limit` follows in the cutover's restart window.
 
 ### Step 6: The trial
 
