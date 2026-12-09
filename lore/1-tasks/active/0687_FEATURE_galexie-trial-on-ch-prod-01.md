@@ -99,15 +99,31 @@ the box).
 Sync `docker-compose.galexie.yml`, render its `.env`, `docker compose up` under
 its own tag, so neither stack's deploy recreates the other.
 
-### Step 5: Lower ClickHouse's memory ceiling (no restart, to verify)
+### Step 5: Lower ClickHouse's memory ceiling (no restart)
 
 `mem_limit: 108g` + Galexie 16 + x402 3.6 today, plus ~2.5–3 GiB more with x402's
 mainnet (ADR 0016), exceeds 125.7 GiB with no swap. But ClickHouse's own ceiling,
 `max_server_memory_usage` (100 GiB in `config.d/memory.xml`), binds first, and
 it is used far below that (measured 2026-12-09: resident 2.0 GiB now, p99 5.6,
 max 9.4 over 29 days; one query at most 2.6 GiB in 7 days). For the trial, lower
-that ceiling to ~85 GiB with a config reload, no container recreate (to verify on
-ClickHouse 26.3 first). `mem_limit` follows in the cutover's restart window.
+that ceiling to ~85 GiB with a config reload, no container recreate. `mem_limit`
+follows in the cutover's restart window.
+
+Verified 2026-12-09:
+
+- Production reports `max_server_memory_usage` as `changeable_without_restart =
+Yes` (`system.server_settings`, 26.3.10). The ratio next to it is `No`, and
+  stays 1.
+- `memory.xml` is bind-mounted as a single file, and the deploy's rsync writes it
+  `--inplace`: host and container show the same inode, so an edit reaches the
+  container.
+- Locally on 26.3.12, same file and mount: 6 GiB → 4 GiB edited in place was
+  picked up by `ConfigReloader` within ~2 s, and a query needing ~5 GiB then
+  failed with `MEMORY_LIMIT_EXCEEDED`, maximum 4.00 GiB.
+
+So: change the value in `crates/db-clickhouse/config.d/memory.xml`, deploy the
+config sync (`roles/app`), check `system.server_settings`. The `config.d` sync
+task's comment ("a restart is enough") holds for most settings, not this one.
 
 ### Step 6: The trial
 
