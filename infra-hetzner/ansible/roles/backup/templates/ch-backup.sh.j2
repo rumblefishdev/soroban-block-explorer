@@ -170,6 +170,11 @@ backup_database() {
     [[ -n "${tables_meta}" ]] || fatal "no MergeTree tables found in ${DB}"
     tables="$(cut -f2 <<< "${tables_meta}")"
 
+    # Name what SKIP leaves out, so a table skipped by mistake shows up in the log.
+    local skipped
+    skipped="$(ch --query="SELECT arrayStringConcat(groupArray(name), ' ') FROM system.tables WHERE database='${DB}' AND engine LIKE '%MergeTree%' AND match(name, '${SKIP}')")"
+    if [[ -n "${skipped}" ]]; then log "Skipping in ${DB}: ${skipped}"; fi
+
     # SQL value-list of the frozen table names ('a','b',...) — used to scope
     # the schema dump (below) to EXACTLY the frozen set, so a table CREATEd by
     # a concurrent DDL after this capture cannot leak into _schema.sql and be

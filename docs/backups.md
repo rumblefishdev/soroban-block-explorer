@@ -36,9 +36,10 @@ It backs up two databases, one after the other: the explorer's `default`, then
 [stellar-prices-api](https://github.com/rumblefishdev/stellar-prices-api).
 `prices` goes last, so a failure there cannot cost the explorer its backup; a
 failure in `default` does skip `prices`, until the next run. The copies that old
-repairs left in `prices` (names matching `bak` or `0139`) are skipped. Testnet's `testnet` database is left
-out on purpose (task 0553): it is rebuilt from the public data lake by a
-backfill from genesis, the same path a testnet reset takes.
+repairs left in `prices` (names matching `bak` or `0139`) are skipped, and each run
+logs their names. Testnet's `testnet` database is left out on purpose (task 0553):
+it is rebuilt from the public data lake by a backfill from genesis, the same path a
+testnet reset takes.
 
 This **replaced** the original `BACKUP DATABASE … TO Disk` mechanism, which wrote
 a full local copy (~737 GiB) that could not fit on this box — dataset ≈ disk size
