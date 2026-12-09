@@ -2,7 +2,7 @@
 id: '0686'
 title: 'OPS: back up the prices database together with ours'
 type: OPS
-status: active
+status: done
 assignee: stkrolikiewicz
 related_adr: []
 related_tasks: ['0236']
@@ -14,6 +14,13 @@ history:
     status: active
     who: stkrolikiewicz
     note: 'Created for step 3 of prices task 0359, which holds the measurements and the scope decision.'
+  - date: '2026-12-09'
+    status: done
+    who: stkrolikiewicz
+    note: >
+      #788 merged after Oskar's review and deployed (`--tags backup`); a manual
+      run of the deployed job made `ch-20261209…` and `prices-20261209T141116Z`
+      (115 GB, 88.9 GB stored) in 77 min. Prices 0359 step 3 closed with it.
 ---
 
 # Back up the prices database together with ours
@@ -26,9 +33,17 @@ risk. Why and how much: prices task 0359.
 
 ## Stan teraz
 
-- Done: the script and the docs, tested locally on ClickHouse 26.3.10 with the
-  production `prices` schema (backup, restore, failure cases).
-- Next: review, deploy (`--tags backup`), check Sunday's run.
+- Done 2026-12-09: merged (#788), deployed, a manual run of the deployed job
+  verified. The first scheduled run is Sunday 2026-12-13 03:30 UTC (+0–30 min).
+
+## Implementation Notes
+
+- `ch-backup.sh.j2`: a second pass, `backup_database prices ingest_cursor prices
+"${TEMP_TABLES}|bak|0139"`, after `default`, only when `prices` exists. Each
+  pass logs the tables its filter skips (`Skipping in prices:` listed 47).
+- Manual run 2026-12-09 14:36–15:53 CET: `default` pushed in ~34 min, `prices`
+  in 41m58s (54,673 files, 115.37 GB, 88.88 GB stored). The repo holds 4 `ch-*`
+  archives and 713.89 GB in all.
 
 ## Design Decisions
 
@@ -56,8 +71,10 @@ risk. Why and how much: prices task 0359.
 
 ## Acceptance Criteria
 
-- [ ] A scheduled run leaves one new `ch-*` and one new `prices-*` archive
-- [ ] The run's total time is recorded here
+- [x] A scheduled run leaves one new `ch-*` and one new `prices-*` archive —
+      shown by a manual run of the deployed job on 2026-12-09, as agreed in
+      #788; the first scheduled run (2026-12-13) is not checked here
+- [x] The run's total time is recorded here: 77 min (Implementation Notes)
 - [x] **Docs updated**: `docs/backups.md`, `infra-hetzner/README.md`,
       `docs/architecture/technical-design-general-overview.md`
 - [x] **API types regenerated**: N/A, no API change
