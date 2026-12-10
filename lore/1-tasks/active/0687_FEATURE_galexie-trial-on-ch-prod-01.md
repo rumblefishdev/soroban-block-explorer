@@ -29,7 +29,9 @@ history:
   - date: '2026-12-10'
     status: active
     who: stkrolikiewicz
-    note: 'Karol agreed at the daily; recorded in 0685. Steps 3–5 start.'
+    note: >
+      Decided at the 2026-12-10 daily without Karol, recorded in 0685.
+      Steps 3–5 start; Karol reviews the order and the subnet on return.
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -45,7 +47,7 @@ needs and runs it. The cutover, and stage 2, are later tasks.
 
 - Done: the Compose project (step 1) and the CDK stack
   `Explorer-production-GalexieBox` (step 2); neither deployed.
-- Agreed with Karol 2026-12-10 (0685 updated). Next: steps 3–5, trial start
+- Decided at the 2026-12-10 daily without Karol; his review pending. Next: steps 3–5, trial start
   2026-12-11, so its 7 days end before the holidays.
 - Nothing deployed or changed in production.
 
@@ -136,7 +138,7 @@ in 0685 `notes/`.
 
 ## Acceptance Criteria
 
-- [x] Karol agreed that this goes ahead of x402's mainnet, recorded in 0685
+- [ ] Karol agreed to the order (decided at the 2026-12-10 daily without him)
 - [ ] The trial wrote to a scratch bucket only; the production bucket untouched
 - [ ] Galexie on the box has no route to ClickHouse's trusted range
 - [ ] ClickHouse's memory limit lowered so all limits fit with x402's mainnet
