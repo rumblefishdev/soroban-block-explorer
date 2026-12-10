@@ -50,3 +50,9 @@ task, replacing the 7-day scratch trial. `.config.json` of both is identical
 (pubnet, zstd, 1 ledger a file, 64,000 a partition). `append` PUTs with
 `If-None-Match: *`: whichever writer is second gets 412, no object and no S3
 event, so the indexer and prices see each ledger once.
+
+First hour: the box caught up at 15:34 UTC (~20 min after the switch, a second
+restart with the volume). Its first 230 ledgers were `Skipped … (already
+exists)`, ECS's; at the tip it then wrote 47 of 49 ledgers in 4 minutes, so it
+uploads before the ECS task. `production-ingestion-stall` stayed OK; no alarm
+changed state.
