@@ -5,7 +5,8 @@
 # and, when starting it, galexie_start_ledger (where Galexie begins when the
 # bucket is empty: a recent ledger, or it replays history).
 galexie_box_cn: galexie-box-production
-# Issued by infra-hetzner/ca/issue-client-cert.sh on the operator's machine.
+# The CA checkout's out/<CN>: the CSR lands here, the signed <CN>.<date>.crt
+# is read from here (the issuance record, git-ignored).
 galexie_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ galexie_box_cn }}'
 galexie_box_etc: /etc/galexie-box
 # systemd StateDirectory of the credentials unit; mounted into the container.

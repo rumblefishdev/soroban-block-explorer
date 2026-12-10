@@ -38,23 +38,57 @@
     group: root
     mode: '0700'
 
+# The key is made on the box and never leaves it; the CA holder signs its
+# CSR (docs/runbooks/internal-ca-and-certificates.md, "Sign a CSR"), as for
+# x402's CloudWatch agent. issue-client-cert.sh would make the key on a
+# laptop, and does not run on macOS.
+- name: Client private key, made on the box
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out {{ galexie_box_etc }}/{{ galexie_box_cn }}.key
+    creates: '{{ galexie_box_etc }}/{{ galexie_box_cn }}.key'
+
+- name: CSR for the CA holder
+  ansible.builtin.command:
+    cmd: openssl req -new -key {{ galexie_box_etc }}/{{ galexie_box_cn }}.key -subj /CN={{ galexie_box_cn }} -out {{ galexie_box_etc }}/{{ galexie_box_cn }}.csr
+    creates: '{{ galexie_box_etc }}/{{ galexie_box_cn }}.csr'
+
+- name: Hash of the CSR's public key, computed on the box
+  ansible.builtin.shell:
+    cmd: openssl req -in {{ galexie_box_etc }}/{{ galexie_box_cn }}.csr -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r
+  register: galexie_csr_hash
+  changed_when: false
+  check_mode: false
+
+- name: Fetch the CSR into the CA checkout's out/ directory
+  ansible.builtin.fetch:
+    src: '{{ galexie_box_etc }}/{{ galexie_box_cn }}.csr'
+    dest: '{{ galexie_box_cert_src }}/{{ galexie_box_cn }}.{{ ansible_date_time.date }}.csr'
+    flat: true
+
+- name: Find the signed certificate
+  ansible.builtin.set_fact:
+    galexie_box_crt: "{{ lookup('ansible.builtin.fileglob', galexie_box_cert_src ~ '/' ~ galexie_box_cn ~ '.*.crt', wantlist=True) | sort | last | default('') }}"
+
+- name: Stop here until the CSR is signed
+  ansible.builtin.debug:
+    msg: >-
+      No signed certificate in {{ galexie_box_cert_src }}. Sign
+      {{ galexie_box_cn }}.{{ ansible_date_time.date }}.csr (key hash on the box:
+      {{ galexie_csr_hash.stdout }}) as in the CA runbook's "Sign a CSR", then
+      run --tags galexie again.
+  when: galexie_box_crt == ''
+
+- name: End this host's run until the CSR is signed
+  ansible.builtin.meta: end_host
+  when: galexie_box_crt == ''
+
 - name: Client certificate (public)
   ansible.builtin.copy:
-    src: '{{ galexie_box_cert_src }}/{{ galexie_box_cn }}.crt'
+    src: '{{ galexie_box_crt }}'
     dest: '{{ galexie_box_etc }}/{{ galexie_box_cn }}.crt'
     owner: root
     group: root
     mode: '0644'
-  notify: Restart galexie-box-credentials
-
-- name: Client private key
-  ansible.builtin.copy:
-    src: '{{ galexie_box_cert_src }}/{{ galexie_box_cn }}.key'
-    dest: '{{ galexie_box_etc }}/{{ galexie_box_cn }}.key'
-    owner: root
-    group: root
-    mode: '0600'
-  no_log: true
   notify: Restart galexie-box-credentials
 
 - name: Credentials unit
