@@ -62,6 +62,8 @@ it("the role trusts only the box's CN through its own anchor", () => {
   expect(policies).toContain('aws:SourceIp');
   expect(policies).not.toContain('s3:DeleteObject');
   expect(policies).not.toContain('"Resource":"*"');
+  // Overlap (writesLedgerBucket in production.json): the ECS bucket too.
+  expect(policies).toContain('production-stellar-ledger-data');
 });
 
 it('testnet has no box stack', () => {

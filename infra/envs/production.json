@@ -33,7 +33,8 @@
   "galexieBox": {
     "certificateCn": "galexie-box-production",
     "boxIpParameter": "/soroban/production/ch-ip",
-    "expireDays": 14
+    "expireDays": 14,
+    "writesLedgerBucket": true
   },
   "apiGatewayThrottleRate": 50,
   "apiGatewayThrottleBurst": 100,

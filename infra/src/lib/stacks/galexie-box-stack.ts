@@ -68,6 +68,16 @@ export class GalexieBoxStack extends cdk.Stack {
       IpAddress: { 'aws:SourceIp': cdk.Fn.join('', [boxIp, '/32']) },
     };
 
+    // The overlap (task 0687): the production ledger bucket too. Its
+    // notification wakes the indexer and prices on each new key; a key the ECS
+    // Galexie wrote first gets 412 and no event.
+    const ledgerBucket = s3.Bucket.fromBucketName(
+      this,
+      'LedgerBucket',
+      `${config.envName}-stellar-ledger-data`
+    );
+    const buckets = box.writesLedgerBucket ? [bucket, ledgerBucket] : [bucket];
+
     const role = new iam.CfnRole(this, 'Role', {
       roleName: `${config.envName}-galexie-box`,
       description:
@@ -104,12 +114,12 @@ export class GalexieBoxStack extends cdk.Stack {
             statements: [
               new iam.PolicyStatement({
                 actions: ['s3:PutObject', 's3:GetObject'],
-                resources: [bucket.arnForObjects('*')],
+                resources: buckets.map((b) => b.arnForObjects('*')),
                 conditions: fromBox,
               }),
               new iam.PolicyStatement({
                 actions: ['s3:ListBucket'],
-                resources: [bucket.bucketArn],
+                resources: buckets.map((b) => b.bucketArn),
                 conditions: fromBox,
               }),
             ],

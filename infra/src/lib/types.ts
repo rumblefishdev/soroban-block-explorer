@@ -118,6 +118,11 @@ export interface EnvironmentConfig {
     readonly boxIpParameter: string;
     /** Days a file stays in the scratch bucket. */
     readonly expireDays: number;
+    /**
+     * Also write `<env>-stellar-ledger-data`, next to the ECS Galexie (task
+     * 0687 overlap). Safe with two writers: `append` never overwrites.
+     */
+    readonly writesLedgerBucket?: boolean;
   };
 
   // API Gateway (consumed by ApiGatewayStack)
