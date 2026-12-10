@@ -20,7 +20,7 @@ history:
 
 One paragraph describing what this task accomplishes and why it matters.
 
-## Stan teraz
+## Current state
 
 Current state in 3–6 bullets, rewritten in place (never appended); history
 goes to `notes/`.
