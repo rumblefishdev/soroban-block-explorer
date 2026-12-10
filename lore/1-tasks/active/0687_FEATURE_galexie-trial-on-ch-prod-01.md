@@ -39,6 +39,13 @@ history:
       Deployed steps 2–5: the CDK stack, the box's cert (key made on the box,
       CSR signed), the credentials unit, compose + env, and ClickHouse's
       ceiling at 85 GiB without a restart. Galexie itself not started.
+  - date: '2026-12-10'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      Started 14:25 UTC on the scratch bucket, caught up in 27 min; restart with
+      the volume 20 m 51 s. From 15:14 UTC writes the production bucket next to
+      ECS (overlap) instead of the 7-day scratch trial. Karol reviews.
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -52,10 +59,11 @@ needs and runs it. The cutover, and stage 2, are later tasks.
 
 ## Stan teraz
 
-- Deployed 2026-12-10: steps 2–5. The Galexie container is not started.
-- Decided at the 2026-12-10 daily without Karol; his review pending.
-- Next: start 2026-12-11 (`-e galexie_box_running=true
--e galexie_start_ledger=<recent>`), so the 7 days end before the holidays.
+- Since 2026-12-10 15:14 UTC Galexie on the box writes the production bucket
+  next to ECS (overlap). Measured: 0685 `notes/R-box-galexie-start-restart.md`.
+- Next: ECS live service to `desiredCount 0` after a night and a weekend
+  without lag; move `galexie-protocol-watch` to the box's image first.
+- Decided without Karol: the order, the overlap, the restart criterion.
 
 ## Context
 
@@ -75,26 +83,21 @@ needs and runs it. The cutover, and stage 2, are later tasks.
 
 ## Implementation Plan
 
-### Step 1: The Compose project (done, not deployed)
+### Step 1: The Compose project (running)
 
-`docker-compose.galexie.yml`: its own project and network (172.31.201.0/28,
-next to x402's 172.31.200.0/24), the image ECS runs pinned by digest from Docker
-Hub, `restart: unless-stopped`, 120 s stop grace, volumes for `/data` and `/tmp`,
-16 GiB memory cap, CPU weight 256, json-file log rotation, the same `config.toml`
-as ECS without the mTLS bundle.
+`docker-compose.galexie.yml`: own project and network 172.31.201.0/28, ECS's
+image by digest, `unless-stopped`, 120 s stop grace, 16 GiB cap, CPU weight 256.
 
 ### Step 2: The scratch bucket and S3 access (CDK, `infra/`)
 
-Deployed 2026-12-10 (`infra/src/lib/stacks/galexie-box-stack.ts`, created when
-`galexieBox` is set (production only), test `galexie-box.test.ts`.
+Deployed 2026-12-10: `galexie-box-stack.ts` (production only), its test.
 
-- Bucket `production-galexie-box-ledgers`: no notification, files expire after
-  14 days, deleted with the stack.
+- Scratch bucket `production-galexie-box-ledgers`: no notification, 14-day expiry.
 - Trust anchor on `infra-hetzner/ca/ca.crt`, the CA stellar-x402 anchors its
   CloudWatch agent on too. It signs every service's client certificate, so the
   role trusts only CN `galexie-box-production`, through this anchor.
-- The role may `PutObject`, `GetObject` and `ListBucket` on that bucket only,
-  and only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
+- The role may Put/Get/List that bucket and, for the overlap, the production
+  one; only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
 - Outputs (ARNs) are in the gitignored `inventory.ini` as `galexie_box_*`.
 
 ### Step 3: Credentials on the host (Ansible)
@@ -129,17 +132,18 @@ sync, and a local 6 → 4 GiB edit was enforced within ~2 s.
 
 ### Step 6: The trial
 
-Start, then 7 days. Fail if uploads lag the ECS task, ClickHouse inserts or the
-x402 facilitator slow down, or a restart takes 10 minutes or more (0685). Result
-in 0685 `notes/`.
+Replaced by an overlap: the box writes `production-stellar-ledger-data` with ECS
+(`galexie_box_bucket` in the role; IAM `writesLedgerBucket`). Fail if the box's
+uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
+~21 min (criterion "<10 min" not met; proposed: shorter than ECS, no gap).
 
 ## Acceptance Criteria
 
 - [ ] Karol agreed to the order (decided at the 2026-12-10 daily without him)
-- [ ] The trial wrote to a scratch bucket only; the production bucket untouched
-- [ ] Galexie on the box has no route to ClickHouse's trusted range
+- [x] Overlap on the production bucket; `.config.json` equal, no overwrite (412)
+- [x] Galexie on the box has no route to ClickHouse (8123/9000/9363 time out)
 - [x] ClickHouse's memory limit lowered so all limits fit with x402's mainnet
-- [ ] The 7-day trial ran; result and the restart time in 0685 `notes/`
+- [ ] The overlap held (night + weekend); restart time in 0685 `notes/` (done)
 - [ ] Scratch bucket, role and box service removed or kept on purpose, stated here
 - [ ] **Docs updated** — `docs/architecture/**` and ADR 0047/0062 change with the
       cutover task, not with the trial; N/A here

@@ -98,8 +98,8 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
    lake. 30 days covers the oldest ClickHouse backup (weekly, 4 kept) by ~2 days.
    Needs stellar-prices-api's agreement (their ADR 0007 leans on indefinite
    retention). Recommended: 30 days, applicable now, before any move.
-3. **When does the 7-day trial run?** _Decided: 2026-12-11 to 12-18, task 0687
-   (scratch bucket, ClickHouse ceiling lowered by a live reload)._ One mainnet
+3. **When does the 7-day trial run?** _Replaced 2026-12-10 (0687): overlap with
+   ECS on the production bucket; restart ~21 min (`notes/R-box-galexie-start-restart.md`)._ One mainnet
    Galexie on the box, memory cap ≤16 GiB, low CPU weight, persistent volume.
    Fail if uploads lag the Fargate task, ClickHouse inserts or the facilitator
    slow down, or a restart takes ≥10 min.
@@ -142,7 +142,7 @@ Then:
 
 - `notes/R-capacity-ch-prod-01.md` — RAM, CPU, disk space and IO, measured.
 - `notes/R-cost-shares.md` — each part as a share of the AWS bill.
-- `notes/R-galexie-storage-restart-resume.md` — backends, restart, resume, protocol votes.
+- `notes/R-galexie-storage-restart-resume.md` — backends, restart, resume, protocol votes; `notes/R-box-galexie-start-restart.md` — start, restart and overlap on the box, measured.
 - `notes/R-raw-files-readers-retention.md` — readers, lake equality, retention.
 - `notes/R-premise-attack-and-from-scratch.md` — independent review, from-scratch design.
 - `notes/G-diagrams.md` — today, stage 1, stage 2.
