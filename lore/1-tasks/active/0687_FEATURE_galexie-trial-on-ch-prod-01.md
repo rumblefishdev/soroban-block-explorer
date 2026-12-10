@@ -46,6 +46,7 @@ history:
       Started 14:25 UTC on the scratch bucket, caught up in 27 min; restart with
       the volume 20 m 51 s. From 15:14 UTC writes the production bucket next to
       ECS (overlap) instead of the 7-day scratch trial. Karol reviews.
+      15:52 UTC: ECS live service at desiredCount 0; the box writes every file.
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -59,10 +60,9 @@ needs and runs it. The cutover, and stage 2, are later tasks.
 
 ## Stan teraz
 
-- Since 2026-12-10 15:14 UTC Galexie on the box writes the production bucket
-  next to ECS (overlap). Measured: 0685 `notes/R-box-galexie-start-restart.md`.
-- Next: ECS live service to `desiredCount 0` after a night and a weekend
-  without lag; move `galexie-protocol-watch` to the box's image first.
+- Since 2026-12-10 15:52 UTC the box's Galexie alone writes the production
+  bucket; ECS `production-galexie-live` at `desiredCount 0` (rollback: 1 in
+  `galexieDesiredCount`, 25–62 min). Measured: 0685 `notes/R-box-galexie-start-restart.md`; next: the first night.
 - Decided without Karol: the order, the overlap, the restart criterion.
 
 ## Context
@@ -143,7 +143,7 @@ uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
 - [x] Overlap on the production bucket; `.config.json` equal, no overwrite (412)
 - [x] Galexie on the box has no route to ClickHouse (8123/9000/9363 time out)
 - [x] ClickHouse's memory limit lowered so all limits fit with x402's mainnet
-- [ ] The overlap held (night + weekend); restart time in 0685 `notes/` (done)
+- [ ] The box alone held a night and a weekend; restart time in 0685 `notes/`
 - [ ] Scratch bucket, role and box service removed or kept on purpose, stated here
 - [ ] **Docs updated** — `docs/architecture/**` and ADR 0047/0062 change with the
       cutover task, not with the trial; N/A here

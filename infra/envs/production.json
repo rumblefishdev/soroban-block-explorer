@@ -16,7 +16,7 @@
   "galexieCpu": 2048,
   "galexieMemory": 13312,
   "galexieEphemeralStorage": 100,
-  "galexieDesiredCount": 1,
+  "galexieDesiredCount": 0,
   "stellarNetworkPassphrase": "Public Global Stellar Network ; September 2015",
   "ledgerSource": "galexie",
   "sorobanRpcUrls": [

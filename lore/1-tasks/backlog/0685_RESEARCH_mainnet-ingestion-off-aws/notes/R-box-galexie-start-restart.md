@@ -56,3 +56,8 @@ restart with the volume). Its first 230 ledgers were `Skipped … (already
 exists)`, ECS's; at the tip it then wrote 47 of 49 ledgers in 4 minutes, so it
 uploads before the ECS task. `production-ingestion-stall` stayed OK; no alarm
 changed state.
+
+ECS `production-galexie-live` to `desiredCount 0` at 15:52 UTC (CDK diff: that
+field only). From 15:52:30 to 15:56:49 the box uploaded 52 ledgers,
+65,925,338–65,925,389, no gap, none skipped, last one equal to Horizon's;
+`production-ingestion-stall` OK.
