@@ -111,6 +111,9 @@
   ansible.posix.synchronize:
     src: '{{ playbook_dir }}/../../docker-compose.galexie.yml'
     dest: '{{ app_repo_dest }}/docker-compose.galexie.yml'
+    # Not the laptop's uid: root runs this file, so its owner must be root.
+    owner: false
+    group: false
     rsync_opts:
       - '--chmod=F644'
 
