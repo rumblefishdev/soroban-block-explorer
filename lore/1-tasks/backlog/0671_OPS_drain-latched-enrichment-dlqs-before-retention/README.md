@@ -19,7 +19,7 @@ history:
   - date: '2026-12-01'
     status: backlog
     who: stkrolikiewicz
-    note: 'Both DLQs purged, alarms re-armed; NFT drain run (see Stan teraz)'
+    note: 'Both DLQs purged, alarms re-armed; NFT drain run (see Current state)'
   - date: '2026-12-03'
     status: backlog
     who: stkrolikiewicz
@@ -40,7 +40,7 @@ task 0520 will lose its test material. This task drains them per
 
 **Due by about 2026-11-19.**
 
-## Stan teraz
+## Current state
 
 - Done: state verified in read-only CloudWatch and SQS, 2026-11-13.
 - Done 2026-11-19: step 1, every message read; testnet redriven at 13:27, 44

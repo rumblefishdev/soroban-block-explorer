@@ -44,7 +44,7 @@ query kept: `301` for the SPA hosts, `308` for the API hosts (a `301` lets a
 client turn a POST into a GET, and `/auth/session` is a POST). Then the old API
 custom domains go, and Search Console gets the change of address.
 
-## Stan teraz
+## Current state
 
 - Done (2026-11-06): every old explorer host redirects, path and query kept.
   The SPA hosts answer `301` from CloudFront (a host check in every

@@ -31,7 +31,7 @@ The weekly job on ch-prod-01 saves only `default`. Make it save `prices` too
 (about 115 GB; the Storage Box has 3.1 TB free), without putting our own backup at
 risk. Why and how much: prices task 0359.
 
-## Stan teraz
+## Current state
 
 - Done 2026-12-09: merged (#788), deployed, a manual run of the deployed job
   verified. The first scheduled run is Sunday 2026-12-13 03:30 UTC (+0–30 min).

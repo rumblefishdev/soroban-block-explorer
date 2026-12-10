@@ -37,7 +37,7 @@ Three cleanups that keep the same protection:
 This saves 6 alarm metrics (about $0.60 a month). Nothing loses a page it
 gets today.
 
-## Stan teraz
+## Current state
 
 - Done: findings verified in code and in read-only CloudWatch, 2026-11-13.
 - Done: A, B and C with 0674 (#770), deployed 2026-12-02 (release #775).

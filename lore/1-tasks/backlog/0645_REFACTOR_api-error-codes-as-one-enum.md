@@ -29,7 +29,7 @@ sites (measured 2026-10-15, `grep 'errors::[A-Z_]'` outside tests), and
 compiles, the OpenAPI spec says only `code: string`, and the frontend cannot
 know which codes exist. One `enum ErrorCode` fixes all three.
 
-## Stan teraz
+## Current state
 
 - Done: nothing; decided in the 0639 walkthrough (2026-10-15, W61 A).
 - Next: the implementation below, one `[refactor]` PR after 0639 merges.

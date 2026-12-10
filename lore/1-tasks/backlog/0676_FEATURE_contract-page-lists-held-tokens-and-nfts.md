@@ -23,7 +23,7 @@ them in its Assets card (task 0675). The contract page shows only its summary
 and the Interface, Code, Invocations and Events tabs, so a contract's holdings
 are visible nowhere.
 
-## Stan teraz
+## Current state
 
 - Done: nothing; backlog.
 - Next: grilling on the view and the scope (NFTs first or both), with a peer

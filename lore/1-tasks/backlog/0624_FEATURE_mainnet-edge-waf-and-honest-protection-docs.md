@@ -26,7 +26,7 @@ the Free Managed Ruleset on 2026-10-05; mainnet joins once testnet shows no
 false positives. Separately, our docs claim the WAF and a Managed Challenge
 that are not active.
 
-## Stan teraz
+## Current state
 
 - Done: Free Managed Ruleset live on both API hosts since 2026-10-07 (zone
   Terraform, company `dns-cloudformation` repo, its PR #4). Testnet's Security

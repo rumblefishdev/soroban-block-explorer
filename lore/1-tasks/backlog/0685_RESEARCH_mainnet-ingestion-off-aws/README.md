@@ -37,7 +37,7 @@ plans the move of mainnet ingestion off AWS: Galexie first, then possibly the
 raw ledger files, the indexers and the enrichment worker. Planning only; it ends
 with the open decisions below taken and a build plan split into PRs.
 
-## Stan teraz
+## Current state
 
 - Done: inventory of what the move touches in three projects; capacity, cost,
   disk IO and file-reader research (`notes/`).

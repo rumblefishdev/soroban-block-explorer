@@ -29,7 +29,7 @@ downloaded and applied the bucket list. This task starts the new task beside
 the old one and stops the old one only when the new one has exported (or
 skipped) its first ledger.
 
-## Stan teraz
+## Current state
 
 - Done: decision (owner, 2026-10-21) — rolling deploy gated on Galexie's
   `uploader_latest_ledger` metric.

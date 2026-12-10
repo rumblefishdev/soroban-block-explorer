@@ -40,7 +40,7 @@ go-stellar-sdk. This task mirrors that image into ECR and pins it in
 ledgers (mainnet validators already run v30.0.0 on protocol 29, 0649 notes), so
 deploying before the vote is safe.
 
-## Stan teraz
+## Current state
 
 - Steps 1–2 done 2026-10-21: `30.0.0` (core `30.0.0-3642.0e49751aa`, contains
   `47e46de`) in ECR as `sha256:4c75a89b…9305d84` — single-arch amd64, so the

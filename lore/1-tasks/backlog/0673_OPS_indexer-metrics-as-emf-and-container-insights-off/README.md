@@ -51,7 +51,7 @@ whose filling now pages as a stall. The cost drops by about $14 a month.
 - C. Turn Container Insights off on `production-ingestion` and remove the
   one alarm that reads it, Galexie's disk alarm (about $11.50 a month).
 
-## Stan teraz
+## Current state
 
 - Done: A, B and C in production since 2026-12-07 (notes/R-deploy-2026-12-07.md).
 - Next: on 2027-01-07, the account's PutMetricData count for the month.

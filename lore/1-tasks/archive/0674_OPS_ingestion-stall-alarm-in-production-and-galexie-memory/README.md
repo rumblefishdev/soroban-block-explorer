@@ -40,7 +40,7 @@ makes the stall alarm the one ingestion alarm in both environments, deletes
 `production-galexie-ingestion-lag`, `production-ingestion-backlog-age` and
 `testnet-ingestion-backlog-age`, and puts Galexie's memory on the dashboard.
 
-## Stan teraz
+## Current state
 
 - Done: findings verified 2026-11-13; memory gets a panel, not an alarm
   (2026-12-01); Steps 1–3 with 0672 in #770, deployed to both networks and
