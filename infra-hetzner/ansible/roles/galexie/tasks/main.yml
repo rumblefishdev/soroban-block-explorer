@@ -1,0 +1,100 @@
+---
+# Mainnet Galexie on ch-prod-01 for the 7-day trial (task 0687).
+# Its own Compose project and env file, so this role never touches the
+# ClickHouse stack. Run: ansible-playbook ... --tags galexie
+# Start it: -e galexie_box_running=true -e galexie_start_ledger=<ledger>
+
+- name: Check the Roles Anywhere ARNs from Explorer-production-GalexieBox
+  ansible.builtin.assert:
+    that:
+      - galexie_box_trust_anchor_arn is match('^arn:aws:rolesanywhere:' ~ galexie_box_region ~ ':[0-9]{12}:trust-anchor/[0-9a-f-]{36}$')
+      - galexie_box_profile_arn is match('^arn:aws:rolesanywhere:' ~ galexie_box_region ~ ':[0-9]{12}:profile/[0-9a-f-]{36}$')
+      - galexie_box_role_arn is match('^arn:aws:iam::[0-9]{12}:role/production-galexie-box$')
+    fail_msg: Copy TrustAnchorArn, ProfileArn and RoleArn from the stack's outputs into inventory.ini.
+
+- name: Check the start ledger before starting
+  ansible.builtin.assert:
+    that:
+      - galexie_start_ledger is defined
+      - (galexie_start_ledger | string) is match('^[0-9]+$')
+    fail_msg: Pass -e galexie_start_ledger=<a recent ledger>; an old one replays history.
+  when: galexie_box_running | bool
+
+- name: Check the signing helper is installed (stellar-x402's playbook)
+  ansible.builtin.stat:
+    path: /usr/local/bin/aws_signing_helper
+  register: signing_helper
+
+- name: Fail if the signing helper is missing
+  ansible.builtin.assert:
+    that: signing_helper.stat.executable | default(false)
+    fail_msg: /usr/local/bin/aws_signing_helper is missing; stellar-x402's playbook installs it.
+
+- name: Directory for the box's client certificate
+  ansible.builtin.file:
+    path: '{{ galexie_box_etc }}'
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Client certificate (public)
+  ansible.builtin.copy:
+    src: '{{ galexie_box_cert_src }}/{{ galexie_box_cn }}.crt'
+    dest: '{{ galexie_box_etc }}/{{ galexie_box_cn }}.crt'
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart galexie-box-credentials
+
+- name: Client private key
+  ansible.builtin.copy:
+    src: '{{ galexie_box_cert_src }}/{{ galexie_box_cn }}.key'
+    dest: '{{ galexie_box_etc }}/{{ galexie_box_cn }}.key'
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  notify: Restart galexie-box-credentials
+
+- name: Credentials unit
+  ansible.builtin.template:
+    src: galexie-box-credentials.service.j2
+    dest: /etc/systemd/system/galexie-box-credentials.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart galexie-box-credentials
+
+- name: Enable and start the credentials unit
+  ansible.builtin.systemd:
+    name: galexie-box-credentials.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Sync the Galexie compose file
+  ansible.posix.synchronize:
+    src: '{{ playbook_dir }}/../../docker-compose.galexie.yml'
+    dest: '{{ app_repo_dest }}/docker-compose.galexie.yml'
+    rsync_opts:
+      - '--chmod=F644'
+
+- name: Galexie env file
+  ansible.builtin.template:
+    src: galexie.env.j2
+    dest: '{{ app_repo_dest }}/galexie.env'
+    owner: '{{ deploy_user }}'
+    group: '{{ deploy_user }}'
+    mode: '0644'
+
+- name: Bring up Galexie
+  community.docker.docker_compose_v2:
+    project_src: '{{ app_repo_dest }}'
+    files:
+      - docker-compose.galexie.yml
+    env_files:
+      - galexie.env
+    state: present
+    pull: missing
+  when: galexie_box_running | bool

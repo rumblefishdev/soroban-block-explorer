@@ -14,7 +14,7 @@
   Reserved for proxy: ~4 GiB   (Caddy + sidecar)
   Available for CH: ~108 GiB
 
-  `max_server_memory_usage` is set to 100 GiB (≈ 78% of total RAM)
+  `max_server_memory_usage` is set to 85 GiB (was 100 GiB until task 0687)
   as a hard ceiling — comfortably below the available envelope, so
   the OOM killer is not reachable from steady-state CH activity.
 
@@ -66,7 +66,10 @@
          Ratio pinned to 1.0 so the absolute cap is binding and
          not silently reduced by the default 0.9 ratio × cgroup
          limit. See the docstring above for the derivation. -->
-    <max_server_memory_usage>107374182400</max_server_memory_usage> <!-- 100 GiB -->
+    <!-- 85 GiB since task 0687: Galexie (16 GiB cap) and x402 share the box.
+         Measured use is far below (resident max 9.4 GiB over 29 days,
+         2026-12-09). Reloaded live, no restart (0687, step 5). -->
+    <max_server_memory_usage>91268055040</max_server_memory_usage> <!-- 85 GiB -->
     <max_server_memory_usage_to_ram_ratio>1</max_server_memory_usage_to_ram_ratio>
 
     <!-- Read-side caches sized for OLAP reuse. -->

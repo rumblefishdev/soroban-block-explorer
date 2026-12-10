@@ -1,7 +1,7 @@
 # Mainnet Galexie on ch-prod-01 (task 0687, stage 1 of 0685).
 #
 # Its own Compose project, apart from the ClickHouse stack:
-#   docker compose -f docker-compose.galexie.yml up -d
+#   docker compose -f docker-compose.galexie.yml --env-file galexie.env up -d
 # so a Galexie deploy or restart never recreates ClickHouse or Caddy, and
 # the other way round.
 #
@@ -31,7 +31,7 @@
 #   come down before this starts, or the limits add up past the box's
 #   125.7 GiB (0687, step 5).
 #
-# ## Required environment variables (in this project's .env)
+# ## Required environment variables (galexie.env, rendered by Ansible role `galexie`)
 #
 #   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to. For the trial
 #                             production-galexie-box-ledgers (infra, stack
@@ -41,7 +41,10 @@
 #                             whatever its prefix, and stellar-prices-api
 #                             reads the key from it (task 0687, Context).
 #   GALEXIE_START             ledger to start from when the destination is empty
-#   GALEXIE_AWS_CREDENTIALS   host path of the credentials file Roles Anywhere writes
+#   GALEXIE_AWS_DIR           host directory holding `credentials`, which Roles
+#                             Anywhere's helper rewrites (a directory, not the
+#                             file: a rewrite by rename would leave a file
+#                             mount on the old inode)
 #   AWS_REGION                region of the bucket
 
 name: galexie
@@ -85,7 +88,7 @@ services:
     volumes:
       - galexie-data:/data
       - galexie-tmp:/tmp
-      - ${GALEXIE_AWS_CREDENTIALS:?set GALEXIE_AWS_CREDENTIALS in .env}:/run/aws/credentials:ro
+      - ${GALEXIE_AWS_DIR:?set GALEXIE_AWS_DIR in .env}:/run/aws:ro
     read_only: true
     restart: unless-stopped
     stop_grace_period: 120s

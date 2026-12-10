@@ -1,0 +1,6 @@
+---
+- name: Restart galexie-box-credentials
+  ansible.builtin.systemd:
+    name: galexie-box-credentials.service
+    state: restarted
+    daemon_reload: true

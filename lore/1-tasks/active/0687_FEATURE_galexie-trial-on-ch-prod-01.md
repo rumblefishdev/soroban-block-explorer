@@ -26,6 +26,10 @@ history:
       (0171 still waits on 0038, 0121, 0100 and 0010). Starting it before the
       x402 milestones end changes 0685's "build after" decision: proposed to
       Karol for the 2026-12-10 daily. Nothing deployed.
+  - date: '2026-12-10'
+    status: active
+    who: stkrolikiewicz
+    note: 'Karol agreed at the daily; recorded in 0685. Steps 3–5 start.'
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -41,9 +45,8 @@ needs and runs it. The cutover, and stage 2, are later tasks.
 
 - Done: the Compose project (step 1) and the CDK stack
   `Explorer-production-GalexieBox` (step 2); neither deployed.
-- Next: decide with Karol that this goes ahead of x402's mainnet (0685's
-  "build after the x402 facilitator milestones"), then steps 3–5. Plan: start
-  the trial on 2026-12-11, so its 7 days end before the holidays.
+- Agreed with Karol 2026-12-10 (0685 updated). Next: steps 3–5, trial start
+  2026-12-11, so its 7 days end before the holidays.
 - Nothing deployed or changed in production.
 
 ## Context
@@ -133,7 +136,7 @@ in 0685 `notes/`.
 
 ## Acceptance Criteria
 
-- [ ] Karol agreed that this goes ahead of x402's mainnet, recorded in 0685
+- [x] Karol agreed that this goes ahead of x402's mainnet, recorded in 0685
 - [ ] The trial wrote to a scratch bucket only; the production bucket untouched
 - [ ] Galexie on the box has no route to ClickHouse's trusted range
 - [ ] ClickHouse's memory limit lowered so all limits fit with x402's mainnet

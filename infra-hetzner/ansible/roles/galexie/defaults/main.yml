@@ -1,0 +1,16 @@
+---
+# Mainnet Galexie on ch-prod-01 (task 0687). Set in inventory.ini, from
+# the outputs of the CDK stack Explorer-production-GalexieBox:
+#   galexie_box_trust_anchor_arn, galexie_box_profile_arn, galexie_box_role_arn
+# and, when starting it, galexie_start_ledger (where Galexie begins when the
+# bucket is empty: a recent ledger, or it replays history).
+galexie_box_cn: galexie-box-production
+# Issued by infra-hetzner/ca/issue-client-cert.sh on the operator's machine.
+galexie_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ galexie_box_cn }}'
+galexie_box_etc: /etc/galexie-box
+# systemd StateDirectory of the credentials unit; mounted into the container.
+galexie_box_aws_dir: /var/lib/galexie-box
+galexie_box_bucket: production-galexie-box-ledgers
+galexie_box_region: eu-central-1
+# false: install everything but leave the container down.
+galexie_box_running: false

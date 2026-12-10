@@ -24,6 +24,13 @@ history:
       Created as a handoff. Holds the research and the decisions taken so far
       while planning the move; building waits until the x402 facilitator
       milestones on the shared host are done.
+  - date: '2026-12-10'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      Karol agreed at the daily: Galexie moves before x402's mainnet facilitator,
+      stage 1 first. Decision 1 (stage 1 part) and 3 taken; the trial is task
+      0687, from 2026-12-11.
 ---
 
 # RESEARCH: move mainnet ingestion from AWS to ch-prod-01
@@ -42,7 +49,7 @@ with the open decisions below taken and a build plan split into PRs.
 - Done: inventory of what the move touches in three projects; capacity, cost,
   disk IO and file-reader research (`notes/`).
 - In force: the decisions in the table below.
-- Next: decision 1 ("everything, in two stages?").
+- Stage 1 in build: task 0687 (trial from 2026-12-11). Next: decision 2.
 - Nothing built, deployed or changed in production.
 
 ## Goal and scope
@@ -58,17 +65,19 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
 
 ## Decisions so far
 
-| Decision                                                             | Why                                                                                                           |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Galexie runs on ch-prod-01, not on ECS and not on a separate server. | Largest cost item; the box has the room (`notes/R-capacity-ch-prod-01.md`).                                   |
-| No data-lake fallback for mainnet ingestion.                         | Galexie caught up by itself after both long stalls; `ledgers` 50,457,424–65,802,787 has 0 gaps.               |
-| Mainnet first; testnet decided after the mainnet plan.               | Cost sits on mainnet; testnet reads the public lake and works.                                                |
-| Planning now, build after the x402 facilitator milestones.           | The box is shared with the facilitator.                                                                       |
-| Rejected: indexers on the box with files left in S3.                 | Egress for every file read (prices re-reads ~6–7×) costs more than the move saves (`notes/R-cost-shares.md`). |
+| Decision                                                              | Why                                                                                                                                                                   |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Galexie runs on ch-prod-01, not on ECS and not on a separate server.  | Largest cost item; the box has the room (`notes/R-capacity-ch-prod-01.md`).                                                                                           |
+| No data-lake fallback for mainnet ingestion.                          | Galexie caught up by itself after both long stalls; `ledgers` 50,457,424–65,802,787 has 0 gaps.                                                                       |
+| Mainnet first; testnet decided after the mainnet plan.                | Cost sits on mainnet; testnet reads the public lake and works.                                                                                                        |
+| Build now, before x402's mainnet facilitator (Karol, 2026-12-10).     | 0171 still waits on 0038, 0121, 0100, 0010; a trial without mainnet's unit on the box measures Galexie alone. Replaces "build after the x402 facilitator milestones". |
+| Stage 1 first: Galexie only, files stay in S3, indexers stay Lambdas. | Readers stay in AWS; Galexie's compute is ~90% of what the move saves. Stage 2 decided after the trial.                                                               |
+| Rejected: indexers on the box with files left in S3.                  | Egress for every file read (prices re-reads ~6–7×) costs more than the move saves (`notes/R-cost-shares.md`).                                                         |
 
 ## Open decisions, in order (recommendations are the researcher's)
 
-1. **Move everything, in two stages?** Stage 1: Galexie only; files stay in S3,
+1. **Move everything, in two stages?** _Stage 1 decided (table above); stage 2
+   open until after the trial._ Stage 1: Galexie only; files stay in S3,
    indexers stay Lambdas. Stage 2: files, explorer indexer, prices ledger
    processor and enrichment on the box. Saved a month (net): Galexie alone
    ~152 USD (~55%), with 30-day retention ~162, **everything ~193 (~70%)** (itemised in
@@ -89,24 +98,15 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
    lake. 30 days covers the oldest ClickHouse backup (weekly, 4 kept) by ~2 days.
    Needs stellar-prices-api's agreement (their ADR 0007 leans on indefinite
    retention). Recommended: 30 days, applicable now, before any move.
-3. **When does the 7-day trial run?** One mainnet Galexie on the box writing to a
-   scratch S3 prefix, memory cap ≤16 GiB, low CPU weight, persistent volume.
+3. **When does the 7-day trial run?** _Decided: 2026-12-11 to 12-18, task 0687
+   (scratch bucket, ClickHouse ceiling lowered by a live reload)._ One mainnet
+   Galexie on the box, memory cap ≤16 GiB, low CPU weight, persistent volume.
    Fail if uploads lag the Fargate task, ClickHouse inserts or the facilitator
-   slow down, or a restart takes ≥10 min. It needs first: the network below, S3
-   access below, and a lower ClickHouse limit (a container recreate, best done in
-   an agreed reboot window; no shared slot is agreed yet, see 0237).
+   slow down, or a restart takes ≥10 min.
 4. **Testnet:** lake, own Galexie, or one only to rehearse upgrades; after mainnet.
 
-Needed before the trial:
-
-- **Network:** ClickHouse service users trust 172.30.0.0/16 (`users.d/services.xml`),
-  which is also the Docker daemon's default address pool and the Compose
-  network's range. Galexie needs an explicitly pinned subnet outside it (ADR 0062
-  records the same trap).
-- **Memory limits:** ClickHouse `mem_limit: 108g` + Galexie 16 + x402 3.6 =
-  127.6 GiB > 125.7 physical, no swap; at 13 GiB only ~1 GiB is left.
-- **S3 access without a static key** (IAM Roles Anywhere already runs on the box
-  for x402). Today's Galexie role can read and write the bucket.
+Needed before the trial (network outside 172.30.0.0/16, memory limits, S3
+access without a static key): built in task 0687.
 
 Then:
 
