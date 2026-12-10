@@ -11,7 +11,10 @@ galexie_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ galexie_box_cn }}'
 galexie_box_etc: /etc/galexie-box
 # systemd StateDirectory of the credentials unit; mounted into the container.
 galexie_box_aws_dir: /var/lib/galexie-box
-galexie_box_bucket: production-galexie-box-ledgers
+# Overlap with the ECS Galexie (task 0687): both write the production bucket;
+# append's conditional PUT never overwrites. The scratch bucket,
+# production-galexie-box-ledgers, held the first catch-up and expires on its own.
+galexie_box_bucket: production-stellar-ledger-data
 galexie_box_region: eu-central-1
 # false: install everything but leave the container down.
 galexie_box_running: false
