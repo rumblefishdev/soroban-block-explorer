@@ -1,0 +1,10 @@
+# Managed by Ansible (role galexie, task 0687). Galexie's AWS config,
+# mounted read-only into the container as AWS_CONFIG_FILE.
+#
+# credential_process, not a credentials file a host unit rewrites: the
+# SDK reads a credentials file once and never learns when it expires, so
+# the first Galexie outlived its 12 h session and exited on ExpiredToken
+# (2026-12-11 02:20 UTC, ~16 min without ledgers). The helper's JSON
+# carries Expiration, and the SDK asks again when it passes.
+[default]
+credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate {{ galexie_box_etc }}/{{ galexie_box_cn }}.crt --private-key {{ galexie_box_etc }}/{{ galexie_box_cn }}.key --trust-anchor-arn {{ galexie_box_trust_anchor_arn }} --profile-arn {{ galexie_box_profile_arn }} --role-arn {{ galexie_box_role_arn }} --session-duration 43200 --endpoint https://rolesanywhere.{{ galexie_box_region }}.amazonaws.com

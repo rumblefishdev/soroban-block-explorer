@@ -14,10 +14,14 @@
 #   stellar-x402's (its networks are /28s in it); this takes the next /24.
 # - **No mTLS bundle.** The ECS task writes one for ClickHouse, but
 #   Galexie never connects to it (0685, R-disk-retention-local-store.md).
-# - **S3 credentials from a file, never from env and never absent.**
-#   Without credentials Galexie's S3 client does not fail, it uploads
-#   anonymously (0685, R-galexie-storage-restart-resume.md). The host
-#   refreshes the file with IAM Roles Anywhere (task 0687, step 3);
+# - **S3 credentials from credential_process, never from env and never
+#   absent.** Without credentials Galexie's S3 client does not fail, it
+#   uploads anonymously (0685, R-galexie-storage-restart-resume.md).
+#   aws-config runs IAM Roles Anywhere's helper (host binary, mounted
+#   read-only) with the box's key; its answer carries Expiration, so the
+#   SDK takes a new 12 h session when one runs out. A credentials file
+#   rewritten by a host unit did not work: the SDK read it once, and
+#   Galexie exited on ExpiredToken 11 h in (task 0687, 2026-12-11).
 #   `:?` below makes a missing path fail the `up`.
 # - **Restart policy and 120 s stop grace.** Galexie exits on the first
 #   upload error and does not retry; ECS used the same 120 s.
@@ -41,10 +45,8 @@
 #                             whatever its prefix, and stellar-prices-api
 #                             reads the key from it (task 0687, Context).
 #   GALEXIE_START             ledger to start from when the destination is empty
-#   GALEXIE_AWS_DIR           host directory holding `credentials`, which Roles
-#                             Anywhere's helper rewrites (a directory, not the
-#                             file: a rewrite by rename would leave a file
-#                             mount on the old inode)
+#   GALEXIE_BOX_ETC           host directory holding aws-config and the box's
+#                             client certificate and key (role `galexie`)
 #   AWS_REGION                region of the bucket
 
 name: galexie
@@ -82,13 +84,14 @@ services:
       GALEXIE_DESTINATION: ${GALEXIE_DESTINATION:?set GALEXIE_DESTINATION in .env}
       START: ${GALEXIE_START:?set GALEXIE_START in .env}
       AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
-      AWS_SHARED_CREDENTIALS_FILE: /run/aws/credentials
-      # The credentials file is the only source: no IMDS on Hetzner.
+      AWS_CONFIG_FILE: /etc/galexie-box/aws-config
+      # credential_process is the only source: no IMDS on Hetzner.
       AWS_EC2_METADATA_DISABLED: 'true'
     volumes:
       - galexie-data:/data
       - galexie-tmp:/tmp
-      - ${GALEXIE_AWS_DIR:?set GALEXIE_AWS_DIR in .env}:/run/aws:ro
+      - ${GALEXIE_BOX_ETC:?set GALEXIE_BOX_ETC in .env}:/etc/galexie-box:ro
+      - /usr/local/bin/aws_signing_helper:/usr/local/bin/aws_signing_helper:ro
     read_only: true
     restart: unless-stopped
     stop_grace_period: 120s

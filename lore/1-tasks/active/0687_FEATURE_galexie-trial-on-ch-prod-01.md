@@ -62,7 +62,7 @@ needs and runs it. The cutover, and stage 2, are later tasks.
 
 - Since 2026-12-10 15:52 UTC the box's Galexie alone writes the production
   bucket; ECS `production-galexie-live` at `desiredCount 0` (rollback: 1 in
-  `galexieDesiredCount`, 25–62 min). Measured: 0685 `notes/R-box-galexie-start-restart.md`; next: the first night.
+  `galexieDesiredCount`, 25–62 min). Measured: 0685 `notes/R-box-galexie-start-restart.md`; first night: one 16-min stall, fixed (step 3).
 - Decided without Karol: the order, the overlap, the restart criterion.
 
 ## Context
@@ -105,10 +105,10 @@ Deployed 2026-12-10: `galexie-box-stack.ts` (production only), its test.
 Role `galexie` (`--tags galexie`), deployed 2026-12-10. The key is made on
 the box and never leaves it; the role fetches its CSR to `infra-hetzner/ca/out/`
 and waits for the signed cert (CA runbook in 0666, "Sign a CSR"; serial
-`2E94…C89A`, until 2027-12-10). Unit `galexie-box-credentials` runs
-`aws_signing_helper update` as root into `/var/lib/galexie-box/credentials`
-(600), refreshed before the 12 h expire. Needs `HOME`: systemd sets it only with
-`User=`. Probe from the box: list 200, delete 403, production bucket 403.
+`2E94…C89A`, until 2027-12-10). Galexie's `aws-config` runs the helper as
+`credential_process` (answer carries `Expiration`); the first deploy's file from a
+host unit was read once and expired (0685 `notes/R-box-galexie-credentials-expiry.md`).
+Probe from the box: list 200, delete 403, production bucket 403.
 
 ### Step 4: Deploy wiring (Ansible, `roles/app`)
 

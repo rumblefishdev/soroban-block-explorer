@@ -8,9 +8,9 @@ galexie_box_cn: galexie-box-production
 # The CA checkout's out/<CN>: the CSR lands here, the signed <CN>.<date>.crt
 # is read from here (the issuance record, git-ignored).
 galexie_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ galexie_box_cn }}'
+# Mounted read-only into the container: the client certificate and key,
+# and aws-config, whose credential_process signs with them.
 galexie_box_etc: /etc/galexie-box
-# systemd StateDirectory of the credentials unit; mounted into the container.
-galexie_box_aws_dir: /var/lib/galexie-box
 # Overlap with the ECS Galexie (task 0687): both write the production bucket;
 # append's conditional PUT never overwrites. The scratch bucket,
 # production-galexie-box-ledgers, held the first catch-up and expires on its own.
