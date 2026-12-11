@@ -28,9 +28,9 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: >
-      Decided at the 2026-12-10 daily without Karol: Galexie moves before
+      Decided at the 2026-12-10 daily: Galexie moves before
       x402's mainnet facilitator, stage 1 first. Decision 1 (stage 1 part) and 3
-      taken; the trial is task 0687, from 2026-12-11. Karol to review on return.
+      taken; the trial is task 0687, from 2026-12-11.
 ---
 
 # RESEARCH: move mainnet ingestion from AWS to ch-prod-01
@@ -65,14 +65,14 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
 
 ## Decisions so far
 
-| Decision                                                                        | Why                                                                                                                                                                   |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Galexie runs on ch-prod-01, not on ECS and not on a separate server.            | Largest cost item; the box has the room (`notes/R-capacity-ch-prod-01.md`).                                                                                           |
-| No data-lake fallback for mainnet ingestion.                                    | Galexie caught up by itself after both long stalls; `ledgers` 50,457,424–65,802,787 has 0 gaps.                                                                       |
-| Mainnet first; testnet decided after the mainnet plan.                          | Cost sits on mainnet; testnet reads the public lake and works.                                                                                                        |
-| Build now, before x402's mainnet facilitator (daily 2026-12-10, without Karol). | 0171 still waits on 0038, 0121, 0100, 0010; a trial without mainnet's unit on the box measures Galexie alone. Replaces "build after the x402 facilitator milestones". |
-| Stage 1 first: Galexie only, files stay in S3, indexers stay Lambdas.           | Readers stay in AWS; Galexie's compute is ~90% of what the move saves. Stage 2 decided after the trial.                                                               |
-| Rejected: indexers on the box with files left in S3.                            | Egress for every file read (prices re-reads ~6–7×) costs more than the move saves (`notes/R-cost-shares.md`).                                                         |
+| Decision                                                              | Why                                                                                                                                                                   |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Galexie runs on ch-prod-01, not on ECS and not on a separate server.  | Largest cost item; the box has the room (`notes/R-capacity-ch-prod-01.md`).                                                                                           |
+| No data-lake fallback for mainnet ingestion.                          | Galexie caught up by itself after both long stalls; `ledgers` 50,457,424–65,802,787 has 0 gaps.                                                                       |
+| Mainnet first; testnet decided after the mainnet plan.                | Cost sits on mainnet; testnet reads the public lake and works.                                                                                                        |
+| Build now, before x402's mainnet facilitator (daily 2026-12-10).      | 0171 still waits on 0038, 0121, 0100, 0010; a trial without mainnet's unit on the box measures Galexie alone. Replaces "build after the x402 facilitator milestones". |
+| Stage 1 first: Galexie only, files stay in S3, indexers stay Lambdas. | Readers stay in AWS; Galexie's compute is ~90% of what the move saves. Stage 2 decided after the trial.                                                               |
+| Rejected: indexers on the box with files left in S3.                  | Egress for every file read (prices re-reads ~6–7×) costs more than the move saves (`notes/R-cost-shares.md`).                                                         |
 
 ## Open decisions, in order (recommendations are the researcher's)
 

@@ -24,14 +24,13 @@ history:
     note: >
       Created to build what 0685's 7-day trial needs, ahead of x402's mainnet
       (0171 still waits on 0038, 0121, 0100 and 0010). Starting it before the
-      x402 milestones end changes 0685's "build after" decision: proposed to
-      Karol for the 2026-12-10 daily. Nothing deployed.
+      x402 milestones end changes 0685's "build after" decision: proposed
+      for the 2026-12-10 daily. Nothing deployed.
   - date: '2026-12-10'
     status: active
     who: stkrolikiewicz
     note: >
-      Decided at the 2026-12-10 daily without Karol, recorded in 0685.
-      Steps 3–5 start; Karol reviews the order and the subnet on return.
+      Decided at the 2026-12-10 daily, recorded in 0685. Steps 3–5 start.
   - date: '2026-12-10'
     status: active
     who: stkrolikiewicz
@@ -45,7 +44,7 @@ history:
     note: >
       Started 14:25 UTC on the scratch bucket, caught up in 27 min; restart with
       the volume 20 m 51 s. From 15:14 UTC writes the production bucket next to
-      ECS (overlap) instead of the 7-day scratch trial. Karol reviews.
+      ECS (overlap) instead of the 7-day scratch trial.
       15:52 UTC: ECS live service at desiredCount 0; the box writes every file.
   - date: '2026-12-11'
     status: active

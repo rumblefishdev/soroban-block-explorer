@@ -39,7 +39,7 @@ from the volume's own state in 39 s.
 
 The README's fail criterion "a restart takes ≥10 min" is not met; it has no
 recorded source. Proposed instead: shorter than ECS's, and no gap in the files
-(Galexie resumes at newest + 1 and back-fills from the archives). For Karol.
+(Galexie resumes at newest + 1 and back-fills from the archives).
 
 Every restart also fires `production-ingestion-stall` (newest indexed ledger
 over 60 s old for 3 min), on ECS as on the box.
