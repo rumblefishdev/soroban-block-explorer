@@ -29,7 +29,7 @@ soroban-infrastructure (`cloudflare/zone.tf`). The product portals gather under
 `/api/`. Old hosts keep answering with redirects, so no shared link breaks.
 This task holds the names and the order; each step is its own task.
 
-## Stan teraz
+## Current state
 
 - Done: names and order agreed (2026-11-03); 0631 and 0660 shipped
   (2026-11-04; Prices Compute for 0660 rides with stellar-prices-api 0242).

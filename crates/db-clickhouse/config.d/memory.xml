@@ -9,14 +9,19 @@
 
   ## Sizing rationale
 
-  Total RAM:        128 GiB
+  Usable RAM:       125.7 GiB
   Reserved for OS:   ~16 GiB  (kernel, fs cache, Borg, fail2ban)
-  Reserved for proxy: ~4 GiB   (Caddy + sidecar)
-  Available for CH: ~108 GiB
+  Caddy:             0.25 GiB (its mem_limit)
+  Galexie:             16 GiB  (docker-compose.galexie.yml)
+  stellar-x402:      ~3.2 GiB  (its 8 containers' limits, 2026-12-11;
+                               ~2.5–3 GiB more with its mainnet, ADR 0016)
+  Left for CH:        ~90 GiB  (~87 GiB with x402's mainnet)
 
-  `max_server_memory_usage` is set to 100 GiB (≈ 78% of total RAM)
-  as a hard ceiling — comfortably below the available envelope, so
-  the OOM killer is not reachable from steady-state CH activity.
+  `max_server_memory_usage` is set to 85 GiB (was 100 GiB until task 0687)
+  as a hard ceiling — below what is left, so the OOM killer is not
+  reachable from steady-state CH activity. The container's
+  `mem_limit: 108g` predates Galexie on the box and is larger than what
+  is left; it comes down at a planned restart (task 0687, step 5).
 
   ## Why `max_server_memory_usage_to_ram_ratio` is pinned to 1.0
 
@@ -66,7 +71,10 @@
          Ratio pinned to 1.0 so the absolute cap is binding and
          not silently reduced by the default 0.9 ratio × cgroup
          limit. See the docstring above for the derivation. -->
-    <max_server_memory_usage>107374182400</max_server_memory_usage> <!-- 100 GiB -->
+    <!-- 85 GiB since task 0687: Galexie (16 GiB cap) and x402 share the box.
+         Measured use is far below (resident max 9.4 GiB over 29 days,
+         2026-12-09). Reloaded live, no restart (0687, step 5). -->
+    <max_server_memory_usage>91268055040</max_server_memory_usage> <!-- 85 GiB -->
     <max_server_memory_usage_to_ram_ratio>1</max_server_memory_usage_to_ram_ratio>
 
     <!-- Read-side caches sized for OLAP reuse. -->

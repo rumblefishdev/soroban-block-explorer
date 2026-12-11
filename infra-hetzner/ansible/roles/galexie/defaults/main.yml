@@ -1,0 +1,19 @@
+---
+# Mainnet Galexie on ch-prod-01 (task 0687). Set in inventory.ini, from
+# the outputs of the CDK stack Explorer-production-GalexieBox:
+#   galexie_box_trust_anchor_arn, galexie_box_profile_arn, galexie_box_role_arn
+# and, when starting it, galexie_start_ledger (where Galexie begins when the
+# bucket is empty: a recent ledger, or it replays history).
+galexie_box_cn: galexie-box-production
+# The CA checkout's out/<CN>: the CSR lands here, the signed <CN>.<date>.crt
+# is read from here (the issuance record, git-ignored).
+galexie_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ galexie_box_cn }}'
+# Mounted read-only into the container: the client certificate and key,
+# and aws-config, whose credential_process signs with them.
+galexie_box_etc: /etc/galexie-box
+# The production bucket. With the ECS Galexie back on (the rollback), both
+# write it; append's conditional PUT never overwrites (task 0687).
+galexie_box_bucket: production-stellar-ledger-data
+galexie_box_region: eu-central-1
+# false: install everything but leave the container down.
+galexie_box_running: false

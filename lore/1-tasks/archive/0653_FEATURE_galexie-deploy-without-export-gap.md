@@ -2,7 +2,7 @@
 id: '0653'
 title: 'Galexie deploy without an export gap: start the new task beside the old, stop the old once the new one exports'
 type: FEATURE
-status: active
+status: superseded
 related_adr: []
 related_tasks: ['0650', '0605', '0034']
 tags: [ingestion, galexie, ecs, deploy, effort-small, priority-medium]
@@ -16,6 +16,15 @@ history:
       Created after the 0650 deploy (Galexie 29 → 30): the export stopped for
       ~30 min while the new task caught up. Owner chose the rolling deploy
       gated on Galexie's own progress metric over documenting the gap.
+  - date: '2026-12-11'
+    status: superseded
+    who: stkrolikiewicz
+    by: ['0687']
+    note: >
+      Never built. Since 2026-12-10 Galexie runs on ch-prod-01 and ECS sits at
+      zero tasks as the rollback, so no ECS deploy replaces a live task. On the
+      box a deploy recreates the container: first file 39 s after it on
+      2026-12-11 (0685 `notes/R-box-galexie-start-restart.md`).
 ---
 
 # Galexie deploy without an export gap
@@ -29,11 +38,11 @@ downloaded and applied the bucket list. This task starts the new task beside
 the old one and stops the old one only when the new one has exported (or
 skipped) its first ledger.
 
-## Stan teraz
+## Current state
 
-- Done: decision (owner, 2026-10-21) — rolling deploy gated on Galexie's
+- Superseded by 0687 (Galexie on ch-prod-01), never built. Done before that:
+  decision (owner, 2026-10-21) — rolling deploy gated on Galexie's
   `uploader_latest_ledger` metric.
-- Next: the infra PR; first proof is the next Galexie deploy.
 
 ## Context
 

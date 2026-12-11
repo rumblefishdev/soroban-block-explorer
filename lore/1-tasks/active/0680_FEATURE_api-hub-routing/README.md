@@ -27,7 +27,7 @@ changes. Turning the pages' switch off is the way back.
 Spec (in the `sorobanscan-api-portal` repo): `docs/superpowers/specs/2026-11-20-public-launch-design.md`,
 section "The explorer's distribution".
 
-## Stan teraz
+## Current state
 
 - Done: the function, the behaviours, the `apiHub` setting (the backend's host from SSM), their
   tests and the notes below.

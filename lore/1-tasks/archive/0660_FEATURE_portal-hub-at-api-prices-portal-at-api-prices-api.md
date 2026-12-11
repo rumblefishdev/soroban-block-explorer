@@ -45,7 +45,7 @@ a hub that lists them. Every old portal URL (`/prices-api…`, `/pricing-api…`
 and the pre-0608 `/api/<route>`) answers `301` to the same path under
 `/api/prices-api`, query string kept. Done on the current domain, before 0663.
 
-## Stan teraz
+## Current state
 
 - Done: live on production since 2026-11-04 (Delivery and SPA), testnet too.
 - Left, in stellar-prices-api 0339: Prices Compute with the new `PORTAL_HOME`

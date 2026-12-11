@@ -52,7 +52,7 @@ gets a **Verified Code** tab showing that source, and the current **Code** tab
 never mix: decompilation is always available and imperfect; verified source
 is exact and present only when a verifier confirmed it.
 
-## Stan teraz
+## Current state
 
 Live on testnet since 2026-10-16; mainnet off until a production host.
 

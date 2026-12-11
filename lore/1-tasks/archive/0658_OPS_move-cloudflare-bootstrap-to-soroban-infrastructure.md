@@ -39,7 +39,7 @@ there as a plain CloudFormation template (soroban-infrastructure#3). This task
 stops the explorer's CDK app from defining it, so two repos never deploy the
 same stack.
 
-## Stan teraz
+## Current state
 
 - Done: #695 and soroban-infrastructure#3 merged (2026-11-04); the live stack
   now runs soroban-infrastructure's `cloudflare/state-bucket.yaml`.

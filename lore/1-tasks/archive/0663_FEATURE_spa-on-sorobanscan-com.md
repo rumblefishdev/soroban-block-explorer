@@ -40,7 +40,7 @@ Serve the explorer SPA at `sorobanscan.com` and `testnet.sorobanscan.com`.
 Their DNS is Cloudflare, not Route 53, so the delivery stack must stop creating
 Route 53 records for the SPA: a JSON-only change fails at synth.
 
-## Stan teraz
+## Current state
 
 - Done (2026-11-05): Steps 1-3 on both networks. `legacyDomainName` keeps
   the old host as a second alias with its Route 53 records; `domainName`

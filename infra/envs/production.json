@@ -16,7 +16,7 @@
   "galexieCpu": 2048,
   "galexieMemory": 13312,
   "galexieEphemeralStorage": 100,
-  "galexieDesiredCount": 1,
+  "galexieDesiredCount": 0,
   "stellarNetworkPassphrase": "Public Global Stellar Network ; September 2015",
   "ledgerSource": "galexie",
   "sorobanRpcUrls": [
@@ -30,6 +30,10 @@
   "ecsExecEnabled": false,
   "galexieImageTag": "sha256:4c75a89b240782738312cbf47fbef10f1b99e5fc948ca5f9640e8caaa9305d84",
   "galexieBackfillEnabled": false,
+  "galexieBox": {
+    "certificateCn": "galexie-box-production",
+    "boxIpParameter": "/soroban/production/ch-ip"
+  },
   "apiGatewayThrottleRate": 50,
   "apiGatewayThrottleBurst": 100,
   "loadTesting": false,

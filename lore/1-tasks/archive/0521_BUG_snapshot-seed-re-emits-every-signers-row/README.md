@@ -48,7 +48,7 @@ are byte-identical at the same ReplacingMergeTree version, so the DATA is
 unaffected — but the number the operator reads in `summary.txt` is a constant,
 not a measurement.
 
-## Stan teraz
+## Current state
 
 - Done: #568 merged 2026-09-30 — the gate rebuilt as
   `snapshot/entry_state.rs` on 0210's module layout (thread 377 A), using

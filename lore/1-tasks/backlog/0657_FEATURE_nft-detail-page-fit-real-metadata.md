@@ -30,7 +30,7 @@ empty boxes for what they lack and drops what they have. Rebuild it around
 the metadata shapes the data actually holds, on the pattern the asset page
 already uses: only sections and rows with data are shown.
 
-## Stan teraz
+## Current state
 
 - Done: audit with measurements (below); no code.
 - Next: choose the shape (see Not yet decided), then a clickable prototype on

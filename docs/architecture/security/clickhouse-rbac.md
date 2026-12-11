@@ -22,7 +22,7 @@ with different credential models.
 
 ### External clients (Caddy proxy-trust)
 
-Lambdas, Galexie, dev laptops connect over the public internet
+Lambdas and dev laptops connect over the public internet
 through Caddy at `:443`. Caddy:
 
 1. Terminates TLS with a Let's Encrypt server certificate.
@@ -43,6 +43,11 @@ ClickHouse-side, every proxy-trust user is `<no_password/>` with
 - `127.0.0.1` / `::1` (loopback for `docker exec` from the host)
 - `172.30.0.0/16` (the compose bridge subnet, pinned in
   `docker-compose.prod.yml` and `docker-compose.yml`)
+
+Production Galexie runs on the same host but stays outside that range:
+its own Compose project (`docker-compose.galexie.yml`) pins its network to
+`172.31.201.0/28`, which has no route to ClickHouse, so it is never
+trusted as a `<no_password/>` user.
 
 The cert is the credential — Caddy verifies it, CH trusts the
 forwarded user name on a `<no_password/>` user. No password lives
@@ -69,7 +74,7 @@ Caddy does not know the password to forge Basic Auth.
 | ------------------ | ------------------ | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `default`          | `default`          | `default`       | Everything (admin, password from `CLICKHOUSE_PASSWORD` env)                                                                                                                                                                                                                  | `db-clickhouse-init` sidecar + backup script + SSH ops                                                   |
 | `dev_shared`       | `admin`            | `unlimited`     | Everything (admin, `<no_password/>` + loopback/bridge networks)                                                                                                                                                                                                              | Dev laptops (one shared cert-gated user)                                                                 |
-| `galexie`          | `write_no_ddl`     | `high_write`    | Nothing (empty `<grants/>`, task 0591): Galexie writes to S3 only and never queries ClickHouse                                                                                                                                                                               | Galexie ECS task                                                                                         |
+| `galexie`          | `write_no_ddl`     | `high_write`    | Nothing (empty `<grants/>`, task 0591): Galexie writes to S3 only and never queries ClickHouse                                                                                                                                                                               | ECS Galexie task definition only (service at 0 tasks); Galexie on `ch-prod-01` holds no CH cert          |
 | `api_reader`       | `read_only`        | `unlimited`     | SELECT on `default.*` and `prices.*` (inline `<grants>`, task 0591)                                                                                                                                                                                                          | Lambda API (read-heavy)                                                                                  |
 | `ingestion_writer` | `write_no_ddl`     | `high_write`    | SELECT, INSERT on `default.*` (inline `<grants>`, task 0591)                                                                                                                                                                                                                 | Lambda Ingestion and the enrichment worker Lambda                                                        |
 | `dev_read`         | `read_only`        | `dev_read`      | SELECT on `default.*`, `prices.*`, `testnet.*`, `system.*` (inline `<grants>`, tasks 0591, 0553)                                                                                                                                                                             | Teammate read-only mTLS cert                                                                             |
@@ -167,6 +172,11 @@ the full list. Convention:
 `<environment>` in the `api_reader` / `ingestion_writer` / `galexie` rows is
 `production`. A testnet Lambda's cert must map to a `testnet_*` user — mapped
 by the production convention, it would read and write mainnet data.
+
+The same CA also signs `galexie-box-production`, the certificate production
+Galexie on `ch-prod-01` presents to IAM Roles Anywhere for its S3 credentials
+(its key is generated on the box and never leaves it). It is an AWS identity,
+not a ClickHouse one, and needs no entry in the map.
 
 > `lambda-partition-<env>` and `lambda-migration-<env>` were retired in task
 > 0241: the partition + migration Lambdas were removed, and their CH users

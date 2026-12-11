@@ -69,7 +69,6 @@ The current design favors managed AWS services over self-operated long-running p
 
 That shows up as:
 
-- ECS Fargate for the continuously running Galexie process
 - AWS Lambda for event-driven processing (Ledger Processor) and API handlers
 - Hetzner-hosted ClickHouse for the production data plane (cross-cloud,
   reached over mTLS from AWS — see §5.6)
@@ -80,6 +79,11 @@ That shows up as:
   backfill per [ADR 0010](../../../lore/2-adrs/0010_local-backfill-over-fargate.md) —
   **not** a Fargate task; streams from Stellar public archives into the same
   `process_ledger` pipeline, writes directly to the database
+
+Exception: live Galexie is self-operated, a Docker Compose container on the
+Hetzner ClickHouse box `ch-prod-01`, deployed by Ansible and writing to S3 with
+IAM Roles Anywhere credentials (§5.1). The ECS Fargate service defined for it
+stays at zero tasks as the rollback path.
 
 This keeps the runtime model operationally narrow and aligned with the serverless/event-
 driven shape of the product.
@@ -142,7 +146,7 @@ Logical flow:
 
 ```text
 Stellar peers / history archives
-  -> Galexie on ECS Fargate
+  -> Galexie on Hetzner ch-prod-01 (Docker; IAM Roles Anywhere to S3)
   -> S3 ledger object storage
   -> S3 PutObject -> SQS doorbell
   -> Ledger Processor Lambda (outside the VPC)
@@ -197,10 +201,14 @@ incremental migration.
 
 Resources by location:
 
-- **Minimum VPC, public subnet only** — hosts ECS Fargate Galexie. No
+- **Minimum VPC, public subnet only** — hosts the ECS Fargate Galexie
+  service, which production keeps at zero tasks (§5.1). No
   NAT Gateway, no private subnets, no S3 Gateway endpoint. Galexie
   tasks get a per-task public IPv4 (`assignPublicIp: ENABLED`),
   which is the only egress path.
+- **Hetzner `ch-prod-01`, outside AWS** — ClickHouse behind Caddy
+  (§5.6) and production Galexie (§5.1), which reaches S3 over the
+  box's public IPv4.
 - **Lambdas out-of-VPC** — API, Ledger Processor, type-1 enrichment
   worker. Egress goes via the AWS-managed Lambda pool (no NAT GW cost,
   no IP pinning). (The PG-era migration + partition Lambdas were removed
@@ -217,15 +225,19 @@ multi-region failover plan.
 ### 4.3 Trust Boundaries
 
 - **Public ingress**: CloudFront (SPA), API Gateway (REST API), Route 53.
-- **Application compute**: Lambdas and the ECS Fargate Galexie task
-  reach the internet directly (no VPC isolation). Cross-cloud identity
+- **Application compute**: Lambdas reach the internet directly (no VPC
+  isolation). Cross-cloud identity
   to the Hetzner-hosted ClickHouse box is asserted by mTLS client
   certificates from AWS Secrets Manager — VPC walls are replaced with
-  cryptographic identity (see §5.6).
+  cryptographic identity (see §5.6). The other direction, Galexie on
+  `ch-prod-01` to S3, is IAM Roles Anywhere: a client certificate from
+  the same CA, exchanged for AWS sessions that work only from the box's
+  IP (§5.1).
 - **Secrets**: never baked into images or source. Per-service mTLS
   bundles (`{cert, key, ca}`) live in AWS Secrets Manager and are
   fetched by Lambdas via the AWS Parameters and Secrets Lambda
-  Extension and by Galexie via native ECS secrets injection.
+  Extension. Galexie on the box holds no Secrets Manager secret: its
+  Roles Anywhere key is generated on the box and never leaves it.
 
 ## 5. Managed Components
 
@@ -233,19 +245,75 @@ multi-region failover plan.
 
 **Galexie process**
 
-- runs on ECS Fargate as one continuous task for live ingestion
+- runs on the Hetzner box `ch-prod-01`, the ClickHouse host, as one
+  continuous container for live ingestion: its own Docker Compose project
+  (`docker-compose.galexie.yml` at the repo root), deployed to `/srv/app`
+  by the Ansible role `galexie` (`site.yml --tags galexie`), so a Galexie
+  deploy or restart never recreates ClickHouse or Caddy
+- image `stellar/stellar-galexie` from Docker Hub, pinned by digest — the
+  same digest as `galexieImageTag` in `infra/envs/production.json`, which
+  the protocol watch reads (§8.2); a bump changes both
+  ([runbook](../../runbooks/galexie-protocol-watch.md))
+- connects to Stellar network peers via Captive Core; the core's state
+  lives on a Docker volume (`/data`)
+- emits one `LedgerCloseMeta` file per ledger close to S3 in `append`
+  mode (zstd, 64 000 files per partition) into `production-stellar-ledger-data`.
+  Uploads are conditional PUTs (`If-None-Match: *`): a file is never
+  overwritten, and a second writer gets 412 and fires no S3 event
+- `restart: unless-stopped`, 120 s stop grace; a restarted Galexie resumes
+  at the bucket's newest file + 1
+- isolated from ClickHouse on the same host: its network is pinned to
+  `172.31.201.0/28`, outside the `172.30.0.0/16` bridge whose ClickHouse
+  service users are trusted without a password, and has no route to
+  ClickHouse. It holds no mTLS bundle; it never queries ClickHouse
+- resource limits: `mem_limit 16g` and `cpu_shares 256` (ClickHouse and
+  the x402 facilitator win under contention; idle CPU is still used);
+  read-only root filesystem; runs as root (`user: 0:0`) because the
+  signing key is root's `0600`
+- S3 credentials through **IAM Roles Anywhere**, from the CDK stack
+  `Explorer-production-GalexieBox` (`infra/src/lib/stacks/galexie-box-stack.ts`):
+  a trust anchor on `infra-hetzner/ca/ca.crt`, a profile with 12 h
+  sessions, and the role `production-galexie-box`, trusted only for the
+  certificate CN `galexie-box-production` through that anchor. Its policy
+  allows `s3:GetObject` / `s3:PutObject` on objects and `s3:ListBucket`
+  on the ledger bucket, only from the
+  box's IP (`aws:SourceIp`, from SSM `/soroban/production/ch-ip`, read at
+  deploy, so a changed IP needs a redeploy of the stack); no
+  delete. The private key is generated on the box and never leaves it;
+  the CA holder signs its CSR
+- in the container, `AWS_CONFIG_FILE=/etc/galexie-box/aws-config` sets
+  `credential_process` to `/etc/galexie-box/credential-process`, a script
+  that runs `aws_signing_helper credential-process` (the host's binary,
+  mounted read-only; stellar-x402's playbook installs it) and reports the
+  session's `Expiration` 5 min early, so the SDK takes a new session
+  before the old one ends. IMDS is off (`AWS_EC2_METADATA_DISABLED`).
+  The credentials must never be missing: without any, Galexie's S3 client
+  uploads anonymously instead of failing
+- no scratch bucket in the stack: task 0687 took out the first catch-up's
+  (`production-galexie-box-ledgers`). A run that must not reach the indexer
+  needs a bucket without a notification, granted to the role in this stack
+  (otherwise every call gets 403), never a prefix in the ledger bucket, whose
+  notification fires for every `.xdr.zst` key whatever its prefix
+
+**ECS Galexie service (rollback)**
+
+- the Ingestion stack still defines the ECS Fargate service
+  `production-galexie-live`, at `galexieDesiredCount: 0` in production.
+  Its task definition stays because the protocol watch reads the image
+  digest from it (§8.2). Setting `galexieDesiredCount` to 1 is the
+  rollback: the task starts from an empty disk and exports again after
+  25–62 min. Two writers are safe, because the conditional PUT keeps
+  each file once
 - placed in a public subnet with `assignPublicIp: ENABLED` — per-task
   public IPv4 is the only egress path post-task-0239 (no NAT GW).
-  Flipping this flag breaks ECR pull, S3 writes, peer overlay, and
-  Hetzner-CH mTLS simultaneously — there is a CODEOWNERS-flagged
+  Flipping this flag breaks ECR pull, S3 writes and peer overlay
+  simultaneously — there is a CODEOWNERS-flagged
   inline comment in `infra/src/lib/stacks/ingestion-stack.ts` to
   catch drive-by reverts
-- connects to Stellar network peers via Captive Core
-- emits one `LedgerCloseMeta` file per ledger close to S3
-- mTLS cert bundle (`{cert, key, ca}` for the `galexie-production` CN)
-  is mounted via ECS native Secrets Manager injection — each field
-  arrives as a separate container env var, materialised to PEM files
-  at startup by the container entrypoint
+- the task definition injects the `galexie-production` mTLS bundle
+  (`{cert, key, ca}`) via ECS native Secrets Manager injection —
+  each field a separate container env var, materialised to PEM files at
+  startup — although Galexie never queries ClickHouse
 
 **Historical backfill task**
 
@@ -522,8 +590,10 @@ redeploying `ApiGateway` as soon as the run ends.
 **Secrets Manager**
 
 - stores per-service mTLS client cert bundles (`{cert, key, ca}`) for
-  AWS workloads (Lambda, Galexie) authenticating to the Hetzner-hosted
-  ClickHouse. Secrets live under `${mtlsSecretNamePrefix}/<cn>`
+  AWS workloads (the Lambdas) authenticating to the Hetzner-hosted
+  ClickHouse; the ECS Galexie task definition still references a
+  `galexie-production` bundle it never uses. Secrets live under
+  `${mtlsSecretNamePrefix}/<cn>`
   (e.g. `soroban/production/mtls/lambda-api-production`).
 - stores any other non-browser integration secrets
 
@@ -540,12 +610,14 @@ redeploying `ApiGateway` as soon as the run ends.
 
 The local-development ClickHouse pilot described in §5.2 is graduated
 to a production deployment on a Hetzner-hosted dedicated server.
-Hetzner hosts the data plane only; the application API remains on AWS.
+Hetzner hosts the data plane and production Galexie (§5.1); the
+application API remains on AWS.
 
 As part of this migration, the AWS-side topology is restructured:
-Lambda functions are moved out of the VPC and the long-running
-ingestion task is moved to a public subnet, eliminating the NAT
-Gateway. Authentication between AWS-side workloads and the Hetzner-
+Lambda functions are moved out of the VPC and the ECS Galexie service
+sits in a public subnet, eliminating the NAT Gateway; production
+Galexie itself runs on this box (§5.1), with that service at zero
+tasks. Authentication between AWS-side workloads and the Hetzner-
 hosted database is based on cryptographic identity (mutual TLS).
 
 DNS for the Hetzner endpoint, `ch.sorobanscan.com`, is a DNS-only
@@ -591,17 +663,24 @@ and registered on the box by appending the CN to
 `CLICKHOUSE_CN_USER_MAP` in `~/.config/soroban-prod.env` and replaying
 `ansible-playbook --tags caddy_reload`. Lambdas read their bundle via
 the AWS-managed "Parameters and Secrets Lambda Extension" layer
-(in-memory cache at `http://localhost:2773`); Galexie reads it via
-native ECS Secrets Manager injection (per-field env vars
-materialised to PEM files at container startup).
+(in-memory cache at `http://localhost:2773`); the ECS Galexie task
+definition injects its bundle natively (per-field env vars
+materialised to PEM files at container startup), though Galexie never
+queries ClickHouse. Production Galexie on the box holds no bundle. Its
+own certificate, `galexie-box-production`, is signed by the same CA
+from a CSR whose key is generated on the box (the `galexie` Ansible
+role fetches the CSR and stops; once the CA holder has signed it, a
+second `--tags galexie` run installs the certificate); it serves
+IAM Roles Anywhere only (§5.1) and needs no entry in
+`CLICKHOUSE_CN_USER_MAP`.
 
-**Relationship to the AWS sections above:** the AWS topology described
-in §§3–5.5 represents the original infrastructure design and is
-preserved verbatim. Post-CH-migration, the AWS-hosted database is
-decommissioned, Lambdas exit their VPC, the ingestion task moves to a
-public subnet, and the NAT Gateway is removed. A separate, future ADR
-records this architectural realignment in which the Hetzner-hosted
-ClickHouse becomes the production data plane.
+**Relationship to the AWS sections above:** §§3–5.5 describe the
+current topology, including production Galexie on `ch-prod-01`.
+Post-CH-migration, the AWS-hosted database is decommissioned, Lambdas
+exit their VPC, the ECS Galexie service sits in a public subnet at
+zero tasks (the rollback path), and the NAT Gateway is removed. A
+separate, future ADR records this architectural realignment in which
+the Hetzner-hosted ClickHouse becomes the production data plane.
 
 **Region change.** As part of the same realignment, the AWS-side
 production deployment moves from `us-east-1` to `eu-central-1`
@@ -634,10 +713,14 @@ minimal. Network shape:
   worker)** — run OUTSIDE the VPC. Egress via AWS-managed Lambda pool.
   Identity to Hetzner CH is asserted by mTLS (no IP pinning, no VPC
   walls).
+- **Galexie (production)** — on `ch-prod-01`, outside AWS, on its own
+  Docker network (`172.31.201.0/28`) with no route to ClickHouse.
+  Reaches the Stellar peer overlay and the ledger-data S3 bucket over
+  the box's public IPv4; its IAM role accepts S3 calls only from that
+  address (§5.1).
 - **ECS Fargate Galexie** — public subnet, per-task public IPv4
-  (`assignPublicIp: ENABLED`). Reaches the Stellar peer overlay,
-  the ledger-data S3 bucket, and Hetzner CH directly via the
-  Internet Gateway.
+  (`assignPublicIp: ENABLED`), reaching the peer overlay and S3 via
+  the Internet Gateway; kept at zero tasks in production.
 
 The data plane is intentionally out of AWS — Hetzner-hosted
 ClickHouse is the production source of truth (see §5.6). VPC
@@ -653,6 +736,10 @@ Stored material:
 - per-service mTLS client cert bundles (`{cert, key, ca}`) for AWS
   workloads authenticating to the Hetzner-hosted ClickHouse (see §5.6)
 - any other non-browser integration secrets or keys
+
+Production Galexie's AWS credential is not stored there: it is an IAM
+Roles Anywhere private key generated on `ch-prod-01` (root, `0600`) that
+never leaves the box, exchanged for sessions of at most 12 h (§5.1).
 
 Browser-delivered frontend bundles do not contain API keys or other shared secrets.
 
@@ -714,7 +801,9 @@ External runtime dependencies are limited to read-only canonical Stellar data so
 No other external API is required. Horizon, Soroban RPC, and third-party
 indexers are explicitly not in the trust boundary. Docker Hub, Horizon's root
 document and the crates.io listing of `soroban-env-common` are read by the Galexie
-protocol watch (§8.2) only, for an alarm; no data path depends on them.
+protocol watch (§8.2) only, for an alarm; no data path depends on them. Docker
+Hub is also where `ch-prod-01` pulls the Galexie image from at deploy, by
+digest (§5.1).
 
 ## 7. Environments and Scalability
 
@@ -726,8 +815,10 @@ Current environments (post-task-0249):
   workflows. Postgres is gone: no `postgres` service in the compose file, and sqlx was
   removed from the codebase in task 0244.
 - **Production** — mainnet data; AWS workloads in `eu-central-1`
-  (Lambdas out-of-VPC, Galexie public-subnet ECS Fargate) reaching
-  the Hetzner-hosted ClickHouse data plane over mTLS.
+  (Lambdas out-of-VPC) reaching the Hetzner-hosted ClickHouse data
+  plane over mTLS; Galexie on the same Hetzner box, writing the ledger
+  bucket with IAM Roles Anywhere credentials (the ECS Galexie service
+  in the public subnet at zero tasks).
 - **Testnet** (task 0553, ADR 0052) — the same code against Stellar
   Testnet, `Explorer-testnet-*` stacks from `envs/testnet.json`. No Galexie,
   ledger bucket or VPC: the indexer reads SDF's public data lake and paces
@@ -761,11 +852,15 @@ High availability is staged rather than assumed at launch.
 
 Documented progression:
 
-- AWS side: single AZ in `eu-central-1a` for the Galexie public subnet.
+- AWS side: single AZ in `eu-central-1a` for the public subnet of the
+  ECS Galexie service (zero tasks in production).
   Lambdas are AZ-agnostic (out-of-VPC, AWS-managed pool).
 - Data plane: single Hetzner box on RAID 1 + Borg backups to a
   Storage Box; replication / multi-region HA deferred until SLA
   requires it.
+- Ledger export: production Galexie shares that box, so losing it
+  stops the export too. The fallback is the ECS service
+  (`galexieDesiredCount: 1`), exporting again after 25–62 min.
 
 This is important because the infrastructure doc should not imply higher availability than
 what the source design currently commits to.
@@ -808,9 +903,13 @@ CloudWatch dashboards should expose at least:
 
 ClickHouse server-side metrics (CPU, memory, query latency, merge
 backpressure) live on the Hetzner box itself via CH's native
-Prometheus endpoint (`127.0.0.1:9363`) and `system.metric_log` —
-they are NOT mirrored to CloudWatch. Pull-side scraping is deferred
-to a follow-up monitoring task per task 0216 future work.
+Prometheus endpoint (`config.d/prometheus.xml`; port 9363 on every
+interface inside the container, reachable from the Compose network, not
+published on the host) and `system.metric_log` — they are NOT mirrored
+to CloudWatch. Nothing scrapes the endpoint yet: per
+[ADR 0062](../../../lore/2-adrs/0062_two-alarm-engines-by-where-a-signal-starts.md)
+it waits for a task that needs those metrics, and that task makes the
+monitoring VM's agent on ch-prod-01 scrape it (§8.2).
 
 The server's own log tables keep 30 days (task 0563,
 `config.d/system-logs.xml`): `metric_log`, `asynchronous_metric_log`,
@@ -822,14 +921,37 @@ rotated file log under `/srv/clickhouse-logs`, a few days deep.
 
 ### 8.2 Alerting Surface
 
-**One engine, one path, five rules.** Every AWS-side signal alarms through
-CloudWatch and reaches a human through SNS -> Chatbot -> Slack; no component
-notifies anyone directly, and no second notifier is added for an AWS-side
-signal. The rules below govern every alarm in the list, including ones added
-later — see [ADR 0054](../../../lore/2-adrs/0054_one-alarm-engine-and-three-rules-for-alarms.md)
+**Two engines, chosen by where a signal starts**
+([ADR 0062](../../../lore/2-adrs/0062_two-alarm-engines-by-where-a-signal-starts.md),
+amending rule 1 of ADR 0054). Each signal has exactly one:
+
+| Where the signal starts                                                               | Engine and path                                                                                                                                                            | Examples                                                                                          |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| AWS: a metric an AWS resource emits, or one our Lambdas measure as part of their work | CloudWatch, SNS -> Chatbot -> Slack; thresholds in `CloudWatchStack`                                                                                                       | every alarm listed below                                                                          |
+| The Hetzner host, or ClickHouse's own metrics                                         | Prometheus and Alertmanager on the monitoring VM `monitoring-hel1-01` (soroban-infrastructure `monitoring/`), Slack; dashboards in Grafana at `monitoring.sorobanscan.com` | ch-prod-01's root disk and memory (`x402-disk-root`, `x402-memory`); a pending reboot (task 0237) |
+
+- **The explorer adds no agent or rule on the host.** The VM's one writer is
+  stellar-x402's Prometheus agent on ch-prod-01, which owns the host's
+  metrics; a host fact the explorer needs becomes a row in x402's host probe
+  and rules. Galexie, the explorer's one workload there (§5.1), is watched
+  from CloudWatch by the ingestion stall alarm and the protocol watch below
+  ([ADR 0062](../../../lore/2-adrs/0062_two-alarm-engines-by-where-a-signal-starts.md),
+  amendment 2026-12-11).
+- **Exception: a fact that must page when the VM can't** (a dead VM, a
+  whole-Hetzner outage) goes to CloudWatch — a fact ClickHouse serves over
+  SQL through an mTLS Lambda, a host fact through x402's CloudWatch agent on
+  ch-prod-01. Neither route is built until a fact needs it.
+- **No signal goes through both**, unless it already has an alarm on each side
+  for its own reason: ClickHouse's disk is `prices-production-ch-disk-free` in
+  stellar-prices-api's CloudWatch and `x402-disk-root` in Prometheus.
+
+**One path per engine, five rules.** No component notifies anyone directly,
+and no other notifier (a webhook, an email relay, a cron that posts) is added
+for any signal. Rules 2–5 govern both engines; the list below is CloudWatch's,
+including alarms added later — see [ADR 0054](../../../lore/2-adrs/0054_one-alarm-engine-and-three-rules-for-alarms.md)
 for why each was adopted and what it cost:
 
-1. **CloudWatch is the engine, SNS -> Chatbot -> Slack is the path.**
+1. **CloudWatch is the engine for AWS-side signals, SNS -> Chatbot -> Slack is the path.**
    Components emit metrics; they do not notify. Thresholds, suppression and
    routing are declared together so they can be reviewed as a set. Every
    alarm's description is written for the person it wakes: what is happening,
@@ -864,8 +986,10 @@ The deployed alarms (production; authoritative definitions in
   the indexer paused or failing and a ledger missing on S3. The doorbell-rate
   and backlog-age widgets say which side stalled
 - Galexie protocol watch — a scheduled Lambda (every 3 h) reads the
-  captive-core version of the image the Galexie service runs (from its ECR
-  image config) and of the newest `stellar/stellar-galexie` image on Docker
+  captive-core version of the image in the ECS Galexie service's task
+  definition (from its ECR image config; production Galexie on `ch-prod-01`
+  is pinned to the same digest in `docker-compose.galexie.yml`, and a bump
+  changes both) and of the newest `stellar/stellar-galexie` image on Docker
   Hub; it throws when Docker Hub's core major is newer than ours, or when it
   cannot read either. The same run compares the indexer's `STELLAR_XDR_MAJOR`
   (set from `Cargo.toml` by the Compute stack) with the protocol Horizon says
@@ -887,9 +1011,10 @@ The deployed alarms (production; authoritative definitions in
 - Origin-lock canary (flag-gated, off until the Cloudflare cutover) — a direct
   origin answering instead of 403
 
-These values are the production baseline. ClickHouse-side alerts
-(query backpressure, partition merge stalls, disk usage) live on
-the Hetzner box, separate from CloudWatch — see `infra-hetzner/`.
+These values are the production baseline. ClickHouse-side alerts are
+not here: the host's disk and memory alarm on the monitoring VM (table
+above), and ClickHouse's own metrics (query backpressure, merge stalls)
+have no alarm until a task needs one (§8.1).
 
 ### 8.3 Recovery Assumptions
 
@@ -970,6 +1095,9 @@ Expected secure configuration model:
 - runtime workloads (Lambda, ECS) read only the specific secrets they need through IAM
 - the mTLS client certificate and key that AWS presents to Caddy live in Secrets Manager
   and are read at Lambda cold start through the Secrets Manager extension
+- production Galexie's only secret, its IAM Roles Anywhere private key, is generated on
+  `ch-prod-01` and never leaves it (§6.2); it is in neither the repository nor Secrets
+  Manager
 
 ### 9.4 CI/CD Credentials and Deployment Access
 
@@ -995,6 +1123,13 @@ That means the infrastructure design should remain:
 - self-contained
 - AWS-account reproducible
 - free of hidden dependency on internal-only external services for core runtime behavior
+
+Live ledger export is the one part `cdk deploy` alone does not bring up in production's
+shape: with production's `galexieDesiredCount: 0` the ECS Galexie service runs nothing.
+A third party either sets `galexieDesiredCount: 1` and exports on ECS Fargate, or, as
+production does, runs Galexie on a Linux host with the Ansible role `galexie`, which
+needs the `GalexieBox` stack (IAM Roles Anywhere, anchored on `infra-hetzner/ca/ca.crt`),
+a client certificate signed by that CA, and `aws_signing_helper` on the host (§5.1).
 
 ### 9.6 Current Workspace State
 

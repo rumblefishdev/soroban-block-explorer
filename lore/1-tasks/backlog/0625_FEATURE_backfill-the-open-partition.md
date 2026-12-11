@@ -25,7 +25,7 @@ it ledger by ledger (~0.55 s each). On the 0553 launch that left ~57k ledgers,
 ~10 h of catch-up with the stall alarm up. After every testnet reset it will
 be the same.
 
-## Stan teraz
+## Current state
 
 - Done: nothing; the behaviour is documented in 0553's launch note.
 - Next: decide the shape (below).

@@ -17,6 +17,7 @@ related_tasks:
     '0672',
     '0673',
     '0674',
+    '0687',
   ]
 related_adrs: ['0054', '0032']
 tags: [observability, ops, infrastructure, policy, prometheus]
@@ -69,6 +70,12 @@ history:
       (#774). 0488 step 4 reread under rule 1: its disk alarm exists on both sides already and
       its lag alarm is a Lambda measure, so both stay in CloudWatch. ADR 0054 records that this
       ADR amends its rule 1, and the "In force" lines of 0671–0674 cite both.
+  - date: 2026-12-11
+    status: accepted
+    who: stkrolikiewicz
+    note: >
+      Amended decision 2 for Galexie, the explorer's first workload on ch-prod-01
+      (task 0687): no monitor added; its signals keep the engines decision 1 gives them.
 ---
 
 # ADR 0062: Two alarm engines by where a signal starts, with ADR 0054's rules for both
@@ -183,6 +190,7 @@ rest of 0054 stays in force.
   own reason, such as the disk above.
 
 **2. Nothing new runs for the explorer.** ADR 0011's single agent stays the only writer on the VM.
+_Amended 2026-12-11 for Galexie (below)._
 
 - **0237** becomes a `reboot_required` metric in x402's host probe, a dashboard panel and one rule
   for a missed reboot slot: a pending reboot is a fact about the shared host, which x402's probe
@@ -250,6 +258,28 @@ with what each means on the VM:
   `severity`, with `critical` only for what would page on mainnet, and `shape`); a description
   written for whoever it wakes; for a level rule, a comment with its re-arm answer; and a comment
   naming what covers its silence.
+
+## Amendment 2026-12-11 — Galexie on ch-prod-01
+
+Decision 2 said nothing new runs for the explorer. Since 2026-12-10 the live mainnet Galexie does:
+a Compose project on ch-prod-01 (task 0687; ADR 0047, amendment 2026-12-11). It is a workload,
+not a monitor, so decision 2 still holds for what it rules on: the explorer adds no agent,
+exporter, scrape job or rule on the host or the VM. Galexie's signals keep the engines decision 1
+gives them:
+
+- **It stops exporting** (a crash, out of memory at its 16 GiB cap, a full disk, expired
+  credentials, a protocol its core cannot apply): no ledger is indexed and
+  `production-ingestion-stall`, an indexer measure in CloudWatch, pages. Rule 3 gives it no
+  absence alarm of its own. A dead VM or a whole-Hetzner outage stops the export too, so this
+  alarm already pages when the VM can't, and the exception in decision 1 needs no route for it.
+  It paged on 2026-12-11, 02:29–02:41 UTC, for the 16-minute stall when the box's first S3
+  session expired.
+- **A newer core is out:** the protocol watch keeps reading the ECS task definition's image.
+  `docker-compose.galexie.yml` pins the same digest, and `infra/src/__tests__/galexie-box.test.ts`
+  fails while they differ.
+- **Its memory and disk** are the host's, already `x402-memory` and `x402-disk-root` on the VM;
+  Compose caps its memory. A per-container rule waits for a task that needs one, and then reaches
+  the VM through x402's host probe (decision 1).
 
 ---
 
@@ -345,7 +375,8 @@ Alternative 1b, stellar-x402 ADR 0011).
 - 0237 gets an engine for the cost of one probe metric, a panel and one rule, with no webhook and
   no cooldown file.
 - The next host or ClickHouse signal has a ruling and a path that already runs.
-- Nothing new to deploy, secure or drill on ch-prod-01 for the explorer.
+- Nothing new to deploy, secure or drill on ch-prod-01 for the explorer's alarms (Galexie, a
+  workload, runs there since the amendment of 2026-12-11).
 
 ### Negative
 
@@ -386,8 +417,8 @@ Alternative 1b, stellar-x402 ADR 0011).
 - [ ] `docs/architecture/frontend/frontend-overview.md`: N/A — the frontend is unchanged.
 - [ ] `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`: N/A — its alarms stay
       in CloudWatch.
-- [ ] `docs/architecture/infrastructure/infrastructure-overview.md`: pending — which engine
-      watches what, and this ADR linked at the monitoring section.
+- [x] `docs/architecture/infrastructure/infrastructure-overview.md`: updated — §8.2 says which
+      engine watches what and links this ADR; §8.1 corrects ClickHouse's metrics endpoint.
 - [ ] `docs/architecture/xdr-parsing/xdr-parsing-overview.md`: N/A — unrelated.
 
 ---

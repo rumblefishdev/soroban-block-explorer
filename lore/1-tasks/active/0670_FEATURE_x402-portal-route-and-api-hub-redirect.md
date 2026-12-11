@@ -29,7 +29,7 @@ paths stop reading as Prices ones: only the routes the Prices portal had at
 `/api/` still answer `301` to `/api/prices-api/…`, the rest go to the hub
 with a `302`.
 
-## Stan teraz
+## Current state
 
 - Done: code, tests and docs, in the PR. Nothing deployed.
 - Next: after the merge, the manual steps in "Deploy order", in that order.

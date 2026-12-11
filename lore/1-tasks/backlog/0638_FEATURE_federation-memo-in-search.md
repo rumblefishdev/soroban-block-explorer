@@ -29,7 +29,7 @@ the right customer. Our forward lookup (`name*domain` in search) reads only
 the memo the domain publishes is dropped. Show it in the federated search
 result, attributed to the domain that answered.
 
-## Stan teraz
+## Current state
 
 - Done: nothing; 0443 shipped forward and reverse lookup without the memo.
 - Next: parse and validate the two optional fields, render them in the search

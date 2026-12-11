@@ -177,7 +177,8 @@ storagebox_authorized_keys: []
 storagebox_run_backup_validation: "{{ lookup('env', 'STORAGEBOX_RUN_BACKUP_VALIDATION') | default('true', true) | bool }}"
 borg_repo_path: "{{ lookup('env', 'BORG_REPO_PATH') | default('./backups/clickhouse', true) }}"
 
-# Backup marker table — frozen FIRST by ch-backup so its high-water mark
+# Backup marker table of `default` (that of `prices` is fixed in the
+# script) — frozen FIRST by ch-backup so its high-water mark
 # is conservative (task 0236 redesign). The indexer writes `ledgers`
 # LAST as a commit marker (a `ledgers` row implies all its children are
 # already in the DB), so freezing it first guarantees every ledger in
@@ -190,7 +191,8 @@ borg_marker_table: "{{ lookup('env', 'BORG_MARKER_TABLE') | default('ledgers', t
 #
 # Policy (task 0236): WEEKLY backups, keep the last 4 (~4-week window).
 # The ClickHouse corpus is large (~700 GB+ per full snapshot, growing)
-# and re-derivable from the stellar-ledger-data S3 XDR archives, so a
+# and re-derivable from the stellar-ledger-data S3 XDR archives (all but
+# `usd_rate` and `oracle_prices` in `prices`), so a
 # tight 4-archive window is the right space/RPO trade-off. With a weekly
 # cron, `keep-weekly=4` retains 4 archives; `keep-daily`/`keep-monthly`
 # are 0 (a daily/monthly bucket makes no sense at a weekly cadence).

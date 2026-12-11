@@ -36,7 +36,7 @@ as an unsafe scheme and stores an empty row, so the site shows "Token N" and a
 placeholder. Read `data:` values locally, accept inline images, show them on
 the detail page, and make the existing empty rows re-runnable.
 
-## Stan teraz
+## Current state
 
 - Done: shipped (#687, `production-2026.10.23-1`), re-run on both networks,
   issue #684 closed.

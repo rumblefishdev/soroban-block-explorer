@@ -38,7 +38,7 @@ stellar-x402 catalog. A `SKILL.md` in this repository teaches an agent to use th
 on skills.stellar.org points to it, as the Prices API's skill does
 (stellar-prices-api task 0318, stellar/stellar-dev-skill#141).
 
-## Stan teraz
+## Current state
 
 - Done: `skills/sorobanscan-api/SKILL.md` + `LICENSE` (MIT); recipes and fresh agents passed
   on testnet (Evidence below). Merged as #772, on `master` since #778 (2026-12-03): the raw URL

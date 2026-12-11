@@ -28,7 +28,7 @@ address, and the sub-account id is dropped. A user who pastes the `M…` of
 their exchange deposit sees the exchange's whole history, not their own
 deposits. This task adds a view of one sub-account's transfers.
 
-## Stan teraz
+## Current state
 
 - Done: nothing yet.
 - Next: decide the shape (grilling) after 0649's PRs merge.

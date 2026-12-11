@@ -40,7 +40,7 @@ with, shows about 130 for Stellar because it counts operations. Our TPS will
 mean the same: operations per second, including the operations of failed
 transactions. The window stays 60 s (team, 2026-11-12); Chainspect's is ~1 h.
 
-## Stan teraz
+## Current state
 
 - Done: live on production and testnet since 2026-11-12. Nothing open.
 - In force: label "TPS"; value = operations/s incl. failed transactions;

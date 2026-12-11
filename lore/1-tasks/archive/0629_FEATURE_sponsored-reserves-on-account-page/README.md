@@ -42,7 +42,7 @@ nothing about sponsorship today. This task adds it in two stages: the counts,
 which the ledger keeps on the account itself, then the per-entry list, which
 needs a new table.
 
-## Stan teraz
+## Current state
 
 - Done: scope measured; decided 2026-10-06 — the literal ask (counts, then
   the list), counts stored by the indexer, not read live from RPC.

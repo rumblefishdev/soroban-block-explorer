@@ -32,7 +32,7 @@ contract, `L` pool). The API should carry such an address in one field and
 the SPA should type it in one place. Today one pair of fields splits it and
 six SPA sites each re-derive the type, with different answers for `M…`/`B…`.
 
-## Stan teraz
+## Current state
 
 - Done: #563 (`addressType`), #564 (API `caller` / `owner` / `from` /
   `to`), #565 (internal names, thread 368 A); deployed and verified

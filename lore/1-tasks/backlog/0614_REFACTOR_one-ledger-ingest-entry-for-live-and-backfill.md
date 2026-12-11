@@ -23,7 +23,7 @@ stage → write by hand, and the staging input is a field-for-field copy of the
 parser output. Collapse that into one entry point, behaviour unchanged, so one
 new parser output stops costing ~30 edits.
 
-## Stan teraz
+## Current state
 
 - Done: shape decided (below); nothing built.
 - Next: one `[structure only]` PR.

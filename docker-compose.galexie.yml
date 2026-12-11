@@ -1,0 +1,149 @@
+# Mainnet Galexie on ch-prod-01 (task 0687, stage 1 of 0685).
+#
+# Its own Compose project, apart from the ClickHouse stack:
+#   docker compose -f docker-compose.galexie.yml --env-file galexie.env up -d
+# so a Galexie deploy or restart never recreates ClickHouse or Caddy, and
+# the other way round.
+#
+# ## Why it is shaped like this
+#
+# - **Own network, pinned outside 172.30.0.0/16.** ClickHouse's service
+#   users (`users.d/services.xml`) trust that range without a password.
+#   Galexie peers with the open Stellar network and needs no ClickHouse
+#   at all, so it must never get an address there. 172.31.200.0/24 is
+#   stellar-x402's (its networks are /28s in it); this takes a /28 in
+#   the next /24.
+# - **No mTLS bundle.** The ECS task writes one for ClickHouse, but
+#   Galexie never connects to it (0685, R-disk-retention-local-store.md).
+# - **S3 credentials from credential_process, never from env and never
+#   absent.** Without credentials Galexie's S3 client does not fail, it
+#   uploads anonymously (0685, R-galexie-storage-restart-resume.md).
+#   aws-config runs IAM Roles Anywhere's helper (host binary, mounted
+#   read-only) with the box's key, through a script that reports the
+#   session's Expiration 5 min early, so the SDK takes a new 12 h session
+#   before one runs out. A credentials file
+#   rewritten by a host unit did not work: the SDK read it once, and
+#   Galexie exited on ExpiredToken 11 h in (task 0687, 2026-12-11).
+#   `:?` below makes an unset path fail the `up`, and
+#   `create_host_path: false` a missing one: Compose would otherwise make
+#   an empty directory there, in place of x402's helper binary too.
+#   The key is root's 0600, readable only because `user` stays root.
+# - **Restart policy and 120 s stop grace.** Galexie exits on the first
+#   upload error and does not retry; ECS used the same 120 s.
+# - **Persistent /data.** ECS starts from an empty disk and needs 25–62
+#   min to export again after a task replacement (0560); a volume that
+#   survives the container may shorten that (not proven, the trial
+#   measures it). Working set 28–33 GB.
+# - **Memory cap 16 GiB, low CPU weight.** Measured on ECS: p50 9.2 GB,
+#   60-day max 11.2 GB; mean 0.23 vCPU, ~1.3 vCPU for hours after a
+#   restart (0685, R-capacity-ch-prod-01.md). ClickHouse's own limit must
+#   come down before this starts, or the limits add up past the box's
+#   125.7 GiB (0687, step 5).
+#
+# ## Required environment variables (galexie.env, rendered by Ansible role `galexie`)
+#
+#   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to: the live
+#                             production-stellar-ledger-data, whose
+#                             notification feeds the indexer and
+#                             stellar-prices-api. A run that must not
+#                             reach them needs a bucket without a
+#                             notification, granted to the role in
+#                             galexie-box-stack.ts (else 403), never a
+#                             prefix in the live one:
+#                             its notification fires for every `.xdr.zst`
+#                             key whatever the prefix (task 0687, Context).
+#   GALEXIE_START             ledger to start from when the destination is empty
+#   GALEXIE_BOX_ETC           host directory holding aws-config, its
+#                             credential-process script and the box's client
+#                             certificate and key (role `galexie`)
+#   AWS_REGION                region of the bucket
+
+name: galexie
+
+services:
+  galexie:
+    # Docker Hub's stellar/stellar-galexie at the digest ECS runs today
+    # (infra/envs/production.json `galexieImageTag`). Pinned by digest:
+    # a bump is a deliberate change, made before a protocol vote (0685).
+    image: stellar/stellar-galexie@sha256:4c75a89b240782738312cbf47fbef10f1b99e5fc948ca5f9640e8caaa9305d84
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        umask 077
+        cat > /tmp/config.toml <<TOMLEOF
+        [datastore_config]
+        type = "S3"
+
+        [datastore_config.params]
+        destination_bucket_path = "$${GALEXIE_DESTINATION}/"
+        region = "$${AWS_REGION}"
+
+        [datastore_config.schema]
+        ledgers_per_file = 1
+        files_per_partition = 64000
+
+        [stellar_core_config]
+        network = "pubnet"
+        TOMLEOF
+        exec stellar-galexie append --config-file /tmp/config.toml
+    working_dir: /data
+    environment:
+      GALEXIE_DESTINATION: ${GALEXIE_DESTINATION:?set GALEXIE_DESTINATION in .env}
+      START: ${GALEXIE_START:?set GALEXIE_START in .env}
+      AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+      AWS_CONFIG_FILE: /etc/galexie-box/aws-config
+      # credential_process is the only source: no IMDS on Hetzner.
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes:
+      - galexie-data:/data
+      - galexie-tmp:/tmp
+      - type: bind
+        source: ${GALEXIE_BOX_ETC:?set GALEXIE_BOX_ETC in .env}
+        target: /etc/galexie-box
+        read_only: true
+        bind:
+          create_host_path: false
+      # One file, so an x402 upgrade of the helper (by rename) reaches
+      # Galexie only when the container is recreated.
+      - type: bind
+        source: /usr/local/bin/aws_signing_helper
+        target: /usr/local/bin/aws_signing_helper
+        read_only: true
+        bind:
+          create_host_path: false
+    # Pinned, not left to the image: credential_process reads root's 0600
+    # key, and an image bump that sets a USER would lose S3 access.
+    user: '0:0'
+    read_only: true
+    restart: unless-stopped
+    stop_grace_period: 120s
+    mem_limit: 16g
+    # Relative weight under contention (default 1024): ClickHouse and the
+    # x402 facilitator win when the host is busy; idle CPU is still used.
+    cpu_shares: 256
+    healthcheck:
+      test: ['CMD-SHELL', 'pgrep -x stellar-core || exit 1']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    logging:
+      driver: json-file
+      options:
+        max-size: '100m'
+        max-file: '5'
+    networks:
+      - galexie
+
+volumes:
+  galexie-data:
+  galexie-tmp:
+
+networks:
+  galexie:
+    name: galexie
+    ipam:
+      config:
+        - subnet: 172.31.201.0/28
