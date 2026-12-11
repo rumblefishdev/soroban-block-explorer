@@ -34,7 +34,8 @@ Captive core keeps no ledger state across runs: every start catches up from the
 next checkpoint (every 64 ledgers, ~6 min, plus the archives' publish delay) and
 applies the whole bucket list again. The kept volume only shortens the download.
 A restart therefore costs ~10–20 min depending on where in the checkpoint cycle
-it falls. ECS: 25–62 min (empty disk).
+it falls. ECS: 25–62 min (empty disk). Not always: the recreate below resumed
+from the volume's own state in 39 s.
 
 The README's fail criterion "a restart takes ≥10 min" is not met; it has no
 recorded source. Proposed instead: shorter than ECS's, and no gap in the files
@@ -61,3 +62,28 @@ ECS `production-galexie-live` to `desiredCount 0` at 15:52 UTC (CDK diff: that
 field only). From 15:52:30 to 15:56:49 the box uploaded 52 ledgers,
 65,925,338–65,925,389, no gap, none skipped, last one equal to Horizon's;
 `production-ingestion-stall` OK.
+
+## Recreate after a clean stop (2026-12-11)
+
+The credentials deploy (`ansible-playbook site.yml --tags galexie`) recreated the
+container: Docker stopped the old one and started the new one at 10:32:22 UTC,
+volume kept, same image.
+
+| Step                                                          | UTC      | Took     |
+| ------------------------------------------------------------- | -------- | -------- |
+| Start; bucket's newest file 65,938,772, resumes at 65,938,773 | 10:32:22 |          |
+| Core: "Assumed bucket-state for LCL 65,938,772" from disk     | 10:32:27 | 5 s      |
+| Soroban state into memory                                     | 10:32:57 | 29.5 s   |
+| Peers; consensus on 65,938,770–772 skipped, 773 applied       | 10:33:01 | 4 s      |
+| **First file (65,938,773)**                                   | 10:33:01 | **39 s** |
+
+No catchup from a checkpoint and no bucket download: the core's last closed
+ledger on the volume was exactly the ledger before Galexie's resume point, so it
+joined the network from there. The ingestion lag peaked at 45 s (10:33), under
+the stall alarm's 60 s; the alarm did not change state. Files 65,920,000 to
+65,938,788 complete, none skipped.
+
+Why the 12-10 restart caught up from a checkpoint instead is not established.
+A guess, untested: there the core's ledger and the bucket's newest file did not
+line up (`docker restart` after the core had closed ledgers not yet uploaded).
+One sample: it shows that a restart can take under a minute, not that it will.

@@ -47,6 +47,12 @@ history:
       the volume 20 m 51 s. From 15:14 UTC writes the production bucket next to
       ECS (overlap) instead of the 7-day scratch trial. Karol reviews.
       15:52 UTC: ECS live service at desiredCount 0; the box writes every file.
+  - date: '2026-12-11'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      02:20 UTC: 16-min stall, the session expired (step 3). 10:32 UTC: redeployed
+      with credential_process; first file 39 s after the recreate, no gap.
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -62,7 +68,7 @@ needs and runs it. The cutover, and stage 2, are later tasks.
 
 - Since 2026-12-10 15:52 UTC the box's Galexie alone writes the production
   bucket; ECS `production-galexie-live` at `desiredCount 0` (rollback: 1 in
-  `galexieDesiredCount`, 25–62 min). Measured: 0685 `notes/R-box-galexie-start-restart.md`; first night: one 16-min stall, fixed (step 3).
+  `galexieDesiredCount`, 25–62 min). Measured: 0685 `notes/R-box-galexie-start-restart.md`; first night: one 16-min stall, fixed 2026-12-11 (step 3).
 - Decided without Karol: the order, the overlap, the restart criterion.
 
 ## Context
@@ -117,25 +123,17 @@ In the same role: `docker-compose.galexie.yml` (root-owned) and `galexie.env` in
 
 ### Step 5: Lower ClickHouse's memory ceiling (no restart)
 
-`mem_limit: 108g` + Galexie 16 + x402 3.6 today, plus ~2.5–3 GiB more with x402's
-mainnet (ADR 0016), exceeds 125.7 GiB with no swap. But ClickHouse's own ceiling,
-`max_server_memory_usage` (100 GiB in `config.d/memory.xml`), binds first, and
-it is used far below that (measured 2026-12-09: resident 2.0 GiB now, p99 5.6,
-max 9.4 over 29 days; one query at most 2.6 GiB in 7 days). For the trial, lower
-that ceiling to ~85 GiB with a config reload, no container recreate. `mem_limit`
-follows in the cutover's restart window.
-
-Deployed 2026-12-10 with `--tags ch_config`: `system.server_settings` shows
-85 GiB, ClickHouse uptime unbroken. Checked first (2026-12-09): the setting is
-`changeable_without_restart`, `memory.xml` keeps its inode under the `--inplace`
-sync, and a local 6 → 4 GiB edit was enforced within ~2 s.
+Lowered `max_server_memory_usage` 100 → 85 GiB on 2026-12-10 with a config
+reload, no restart (`--tags ch_config`); the limits and the measurements behind it
+are in 0685 `notes/R-box-clickhouse-memory-ceiling.md`. `mem_limit` follows in
+the cutover's restart window.
 
 ### Step 6: The trial
 
 Replaced by an overlap: the box writes `production-stellar-ledger-data` with ECS
 (`galexie_box_bucket` in the role; IAM `writesLedgerBucket`). Fail if the box's
 uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
-~21 min (criterion "<10 min" not met; proposed: shorter than ECS, no gap).
+~21 min, a clean recreate 39 s ("<10 min"; proposed: shorter than ECS, no gap).
 
 ## Acceptance Criteria
 

@@ -69,6 +69,11 @@ Tested on the box, in the Galexie image with the production mounts:
 - without the key directory the helper fails and the script exits 1, printing
   nothing, so the SDK reports the error instead of a session.
 
+Deployed 2026-12-11 10:32 UTC (commit `f1057da3`): Galexie read the bucket's
+manifest through the script at 10:32:23 and uploaded 65,938,773 at 10:33:01;
+the old unit and `/var/lib/galexie-box` are gone. The first refresh is due at
+~22:27 UTC (12 h minus 5 min).
+
 The SDK reads `aws-config` only at start, the script at every refresh: a change
 to the script reaches the running container, a change to `aws-config` needs a
 recreate.
