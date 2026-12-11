@@ -18,8 +18,9 @@
 #   absent.** Without credentials Galexie's S3 client does not fail, it
 #   uploads anonymously (0685, R-galexie-storage-restart-resume.md).
 #   aws-config runs IAM Roles Anywhere's helper (host binary, mounted
-#   read-only) with the box's key; its answer carries Expiration, so the
-#   SDK takes a new 12 h session when one runs out. A credentials file
+#   read-only) with the box's key, through a script that reports the
+#   session's Expiration 5 min early, so the SDK takes a new 12 h session
+#   before one runs out. A credentials file
 #   rewritten by a host unit did not work: the SDK read it once, and
 #   Galexie exited on ExpiredToken 11 h in (task 0687, 2026-12-11).
 #   `:?` below makes an unset path fail the `up`, and
@@ -48,8 +49,9 @@
 #                             whatever its prefix, and stellar-prices-api
 #                             reads the key from it (task 0687, Context).
 #   GALEXIE_START             ledger to start from when the destination is empty
-#   GALEXIE_BOX_ETC           host directory holding aws-config and the box's
-#                             client certificate and key (role `galexie`)
+#   GALEXIE_BOX_ETC           host directory holding aws-config, its
+#                             credential-process script and the box's client
+#                             certificate and key (role `galexie`)
 #   AWS_REGION                region of the bucket
 
 name: galexie

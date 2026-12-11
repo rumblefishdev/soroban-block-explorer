@@ -50,10 +50,25 @@ Tested on the box before the deploy, without touching the running container:
   over 62,528,000–65,930,000 called it 5 times, every 5.0 s, each right at
   the reported expiry, with no error.
 
-## Ceiling
+## Expiration reported 5 min early
 
-The SDK refreshes at expiry, not before it (the wrapper test above). An upload signed in the last
-moment of a session and received after it can still get `ExpiredToken`; the
-window is one request's latency every 12 h, against a certain stall before.
-If it ever fires, the stall alarm shows it; the upgrade path is a wrapper
-around the helper that reports `Expiration` a few minutes early.
+The SDK refreshes at expiry, not before it (the wrapper test above). An upload
+signed in the last moment of a session and received after it would still get
+`ExpiredToken`, and Galexie exits on it. So `credential_process` is a script
+(`templates/galexie-credential-process.j2`, `/etc/galexie-box/credential-process`)
+that runs the helper and moves `Expiration` back 300 s, taken from the session
+itself, so a profile that caps the session shorter stays covered. Added before
+the second deploy after Oskar's review of PR #789 (2026-12-11).
+
+Tested on the box, in the Galexie image with the production mounts:
+
+- the script's `Expiration` 2026-12-11T22:13:10Z, the helper's, called a second
+  later, 22:18:11Z: 301 s apart;
+- `detect-gaps` with the script as the only source read 30,001 of 30,001
+  ledgers (65,900,000–65,930,000);
+- without the key directory the helper fails and the script exits 1, printing
+  nothing, so the SDK reports the error instead of a session.
+
+The SDK reads `aws-config` only at start, the script at every refresh: a change
+to the script reaches the running container, a change to `aws-config` needs a
+recreate.

@@ -92,6 +92,14 @@
 
 # The container runs as root and reads the key through a read-only mount;
 # the helper signs each new session with it (templates/galexie-aws-config.j2).
+- name: Galexie's credential_process, Expiration reported 5 min early
+  ansible.builtin.template:
+    src: galexie-credential-process.j2
+    dest: '{{ galexie_box_etc }}/credential-process'
+    owner: root
+    group: root
+    mode: '0755'
+
 - name: Galexie's AWS config (credential_process)
   ansible.builtin.template:
     src: galexie-aws-config.j2

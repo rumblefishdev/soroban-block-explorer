@@ -4,7 +4,9 @@
 # credential_process, not a credentials file a host unit rewrites: the
 # SDK reads a credentials file once and never learns when it expires, so
 # the first Galexie outlived its 12 h session and exited on ExpiredToken
-# (2026-12-11 02:20 UTC, ~16 min without ledgers). The helper's JSON
-# carries Expiration, and the SDK asks again when it passes.
+# (2026-12-11 02:20 UTC, ~16 min without ledgers). The SDK runs the
+# command again when the Expiration it reported passes; the command
+# (templates/galexie-credential-process.j2) reports it 5 min early. The
+# SDK reads this file only at start, the command at every refresh.
 [default]
-credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate {{ galexie_box_etc }}/{{ galexie_box_cn }}.crt --private-key {{ galexie_box_etc }}/{{ galexie_box_cn }}.key --trust-anchor-arn {{ galexie_box_trust_anchor_arn }} --profile-arn {{ galexie_box_profile_arn }} --role-arn {{ galexie_box_role_arn }} --session-duration 43200 --endpoint https://rolesanywhere.{{ galexie_box_region }}.amazonaws.com
+credential_process = {{ galexie_box_etc }}/credential-process

@@ -106,7 +106,7 @@ Role `galexie` (`--tags galexie`), deployed 2026-12-10. The key is made on
 the box and never leaves it; the role fetches its CSR to `infra-hetzner/ca/out/`
 and waits for the signed cert (CA runbook in 0666, "Sign a CSR"; serial
 `2E94…C89A`, until 2027-12-10). Galexie's `aws-config` runs the helper as
-`credential_process` (answer carries `Expiration`); the first deploy's file from a
+`credential_process`, `Expiration` reported 5 min early; the first deploy's file from a
 host unit was read once and expired (0685 `notes/R-box-galexie-credentials-expiry.md`).
 Probe from the box: list 200, delete 403, production bucket 403.
 
