@@ -9,6 +9,7 @@ import { ApiGatewayStack } from './stacks/api-gateway-stack.js';
 import { IngestionStack } from './stacks/ingestion-stack.js';
 import { ObservabilityStack } from './stacks/observability-stack.js';
 import { CloudWatchStack } from './stacks/cloudwatch-stack.js';
+import { GalexieBoxStack } from './stacks/galexie-box-stack.js';
 
 export interface CreateAppOptions {
   readonly config: EnvironmentConfig;
@@ -68,6 +69,11 @@ export function createApp({
       : undefined;
   // CDK auto-detects dependencies from cross-stack references
   // (vpc, ecsSecurityGroup, bucket ARN/name).
+
+  // Galexie on ch-prod-01 (task 0687): its bucket and Roles Anywhere role.
+  if (config.galexieBox) {
+    new GalexieBoxStack(app, `${prefix}-GalexieBox`, { env, config });
+  }
 
   // Edge protection is Cloudflare on the API hostname only (ADR 0048, task
   // 0302). There is no AWS WAF: the CLOUDFRONT-scoped WebACL stack that used to

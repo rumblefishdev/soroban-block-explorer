@@ -107,6 +107,23 @@ export interface EnvironmentConfig {
   readonly galexieImageTag: string;
   /** Whether to create the backfill task definition. Not every environment needs backfill. */
   readonly galexieBackfillEnabled: boolean;
+  /**
+   * Galexie on ch-prod-01 (task 0687): the IAM Roles Anywhere role the box's
+   * Galexie writes ledger files with, and a scratch bucket. Unset = no stack.
+   */
+  readonly galexieBox?: {
+    /** CN of the box's client certificate, signed by `infra-hetzner/ca`. */
+    readonly certificateCn: string;
+    /** SSM parameter holding the box's IP; every allowed call must come from it. */
+    readonly boxIpParameter: string;
+    /** Days a file stays in the scratch bucket. */
+    readonly expireDays: number;
+    /**
+     * Also write `<env>-stellar-ledger-data`, next to the ECS Galexie (task
+     * 0687 overlap). Safe with two writers: `append` never overwrites.
+     */
+    readonly writesLedgerBucket?: boolean;
+  };
 
   // API Gateway (consumed by ApiGatewayStack)
 
@@ -617,6 +634,20 @@ export function validateConfig(config: EnvironmentConfig): void {
   }
   if (config.pricesPortalOnLegacyHost && !config.legacyDomainName) {
     errors.push(`pricesPortalOnLegacyHost needs legacyDomainName.`);
+  }
+  if (config.galexieBox) {
+    const box = config.galexieBox;
+    if (!/^\/[A-Za-z0-9_.\-/]+$/.test(box.boxIpParameter)) {
+      errors.push(
+        `galexieBox.boxIpParameter must be an SSM parameter name starting with "/", not the IP.`
+      );
+    }
+    if (!box.certificateCn.trim()) {
+      errors.push(`galexieBox.certificateCn is empty.`);
+    }
+    if (!(box.expireDays >= 1)) {
+      errors.push(`galexieBox.expireDays must be at least 1.`);
+    }
   }
   if (config.apiHub) {
     const hub = config.apiHub;

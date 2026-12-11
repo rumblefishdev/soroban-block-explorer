@@ -190,6 +190,11 @@
       tags: [app]
     - role: backup
       tags: [backup]
+    # Mainnet Galexie for the 7-day trial (task 0687). Never part of a
+    # plain run's start: the container stays down unless
+    # -e galexie_box_running=true.
+    - role: galexie
+      tags: [galexie]
 
 - name: Hetzner Storage Box — authorise Borg key + first-run validation
   # Controller-side, but every task delegates to the box: the box

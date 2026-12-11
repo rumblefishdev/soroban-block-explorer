@@ -63,6 +63,14 @@ deploying early is safe.
 3. Deploy with the Galexie recipe in
    [`docs/deployment.md`](../deployment.md#galexie-live-ingestion--ingestion-stack)
    — mirror to ECR, pin the **ECR** digest, deploy the Ingestion stack.
+   **Since 2026-12-10 the live Galexie runs on ch-prod-01** (task 0687); the
+   ECS service is at `desiredCount 0` and only keeps the task definition the
+   watch reads. Bump both: the ECS digest as above (so the watch sees it), and
+   the same digest in `docker-compose.galexie.yml` (`galexie-box.test.ts`
+   fails while they differ), then `ansible-playbook site.yml --tags galexie`
+   with the inventory's Galexie block from `inventory.ini.example`:
+   `galexie_box_running=true` is what recreates the container. The first file
+   follows in under a minute to ~20 min.
 4. Invoke the function (above): it logs `OK:`. The alarm clears when its
    6-hour period ends, within 6 h.
 
