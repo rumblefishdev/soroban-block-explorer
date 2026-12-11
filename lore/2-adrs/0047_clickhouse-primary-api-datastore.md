@@ -3,7 +3,7 @@ id: '0047'
 title: 'ClickHouse on Hetzner as primary API datastore (PG retirement scheduled)'
 status: accepted
 deciders: [stkrolikiewicz, fmazur]
-related_tasks: ['0228', '0239', '0241', '0243']
+related_tasks: ['0228', '0239', '0241', '0243', '0685', '0687']
 related_adrs: ['0044', '0045']
 tags:
   [
@@ -29,6 +29,13 @@ history:
       ADR 0045 (FREEZE+rsync+ATTACH transport for historical backfill) and the
       operational reality that RDS pg_restore staging cutover (the original
       backfill-execution-plan) is now a dead path.
+  - date: '2026-12-11'
+    status: accepted
+    who: stkrolikiewicz
+    note: >
+      Amended point 3: since 2026-12-10 the live mainnet Galexie runs on
+      ch-prod-01, the ECS service at zero tasks as the rollback (task 0687,
+      stage 1 of 0685, decided at the 2026-12-10 daily).
 ---
 
 # ADR 0047: ClickHouse on Hetzner as primary API datastore
@@ -113,7 +120,8 @@ Specifically:
    After all modules flip, task 0244 removes the sqlx + PG query path.
 
 3. **Galexie** stays on AWS ECS Fargate (write-path only — produces
-   `LedgerCloseMeta` files in S3). No change.
+   `LedgerCloseMeta` files in S3). No change. _Amended 2026-12-11: Galexie
+   runs on ch-prod-01 (below)._
 
 4. **RDS PostgreSQL** is decommissioned in 0239 Phase 6 (M3). Final
    manual snapshot is retained 30 days as the only rollback path.
@@ -122,6 +130,28 @@ Specifically:
    No read replica, no HA at launch. Backup strategy: Borg → BX21 Storage
    Box (per task 0236, not yet ordered). A separate restore-runbook task
    is spawned before prod launch (M3).
+
+## Amendment 2026-12-11 — Galexie on ch-prod-01
+
+Point 3 no longer holds. Galexie was about 55% of the shared AWS account's net
+bill (November 2026) and ch-prod-01 has the room for it
+([0685](../1-tasks/backlog/0685_RESEARCH_mainnet-ingestion-off-aws/README.md),
+`notes/R-capacity-ch-prod-01.md`), so since 2026-12-10 15:52 UTC the live
+mainnet Galexie is a Docker Compose container on the box (task 0687):
+
+- **Still write-path only.** It writes the same files to the same bucket,
+  `production-stellar-ledger-data`, so the indexer Lambda, the bucket's
+  notification and stellar-prices-api are unchanged. It needs no ClickHouse
+  and has no route to it: its network sits outside 172.30.0.0/16.
+- **S3 through IAM Roles Anywhere,** a client certificate from
+  `infra-hetzner/ca`, no static key (`infrastructure-overview.md` §5.1).
+- **Rollback:** the ECS service `production-galexie-live` stays defined at
+  zero tasks; one task again is 25–62 min to the first file.
+
+Point 5 widens: a box outage now stops new ledgers as well as API reads. After
+it, Galexie resumes from the bucket's last file; 0685 decided against a
+data-lake fallback (its decision table). Testnet runs no Galexie and is
+unchanged.
 
 ---
 

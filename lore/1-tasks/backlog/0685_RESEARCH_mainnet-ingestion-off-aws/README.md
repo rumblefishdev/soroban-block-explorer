@@ -110,20 +110,19 @@ access without a static key): built in task 0687.
 
 Then:
 
-- **Alarms and `galexie-protocol-watch`** read ECS: move them first. ADR 0062
-  routes host alarms through x402's probe and says "nothing new runs for the
-  explorer" on the host; Galexie changes that, so the ADR needs an amendment.
-  The soroban-infrastructure monitoring VM is a candidate home.
+- **Alarms:** settled in 0687. The stall alarm sees the box's Galexie stop; the
+  protocol watch reads the ECS task definition, which a test keeps on the box's
+  digest. ADR 0062 amended 2026-12-11.
 - **Cutover:** both exporters on one bucket (`append` uses conditional PUT, so
   duplicates are refused), then ECS `desiredCount 0` as the rollback.
 - **stellar-prices-api** (stage 2): it takes the bucket from SSM
   `/platform/{env}/*` and is woken by SNS → SQS; it already has a local-disk fetcher.
-- ADR 0047 point 3 ("Galexie stays on AWS ECS Fargate") and ADR 0006 updated.
+- ADR 0047 point 3 amended 2026-12-11; ADR 0006 waits for decision 2.
 
 ## Related tasks
 
-- 0650, 0653, 0560, 0667, 0673, 0674: ECS-specific Galexie work; decide which
-  still matter once Galexie leaves ECS.
+- ECS-era Galexie work, sorted 2026-12-11: 0650 done; 0653, 0667 superseded by
+  0687; 0560 open, box restarts in notes/; 0673, 0674 deployed, unaffected.
 - 0237: reboot-required alert, gated on a planned-reboot procedure.
 - 0553: testnet environment (reads the lake).
 

@@ -930,10 +930,13 @@ amending rule 1 of ADR 0054). Each signal has exactly one:
 | AWS: a metric an AWS resource emits, or one our Lambdas measure as part of their work | CloudWatch, SNS -> Chatbot -> Slack; thresholds in `CloudWatchStack`                                                                                                       | every alarm listed below                                                                          |
 | The Hetzner host, or ClickHouse's own metrics                                         | Prometheus and Alertmanager on the monitoring VM `monitoring-hel1-01` (soroban-infrastructure `monitoring/`), Slack; dashboards in Grafana at `monitoring.sorobanscan.com` | ch-prod-01's root disk and memory (`x402-disk-root`, `x402-memory`); a pending reboot (task 0237) |
 
-- **Nothing runs on the host for the explorer.** The VM's one writer is
+- **The explorer adds no agent or rule on the host.** The VM's one writer is
   stellar-x402's Prometheus agent on ch-prod-01, which owns the host's
   metrics; a host fact the explorer needs becomes a row in x402's host probe
-  and rules.
+  and rules. Galexie, the explorer's one workload there (§5.1), is watched
+  from CloudWatch by the ingestion stall alarm and the protocol watch below
+  ([ADR 0062](../../../lore/2-adrs/0062_two-alarm-engines-by-where-a-signal-starts.md),
+  amendment 2026-12-11).
 - **Exception: a fact that must page when the VM can't** (a dead VM, a
   whole-Hetzner outage) goes to CloudWatch — a fact ClickHouse serves over
   SQL through an mTLS Lambda, a host fact through x402's CloudWatch agent on

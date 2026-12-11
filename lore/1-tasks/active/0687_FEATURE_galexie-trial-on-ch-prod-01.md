@@ -143,5 +143,5 @@ uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
       here (never by deleting the stack: it holds the live role)
 - [x] **Docs updated** — `docs/architecture/**`, `docs/deployment.md`,
       `docs/runbooks/galexie-protocol-watch.md`
-- [ ] ADR 0047 ("Galexie stays on AWS ECS Fargate") and 0062 amended for the box
+- [x] ADR 0047 ("Galexie stays on AWS ECS Fargate") and 0062 amended for the box
 - [ ] **API types regenerated** — N/A — nothing under `crates/api/**`

@@ -2,7 +2,7 @@
 id: '0667'
 title: 'Let Galexie reach the SDF history archives over http (egress 80)'
 type: BUG
-status: backlog
+status: superseded
 related_adr: []
 related_tasks: ['0665']
 tags: [infra, galexie, networking, priority-medium, effort-small]
@@ -14,6 +14,15 @@ history:
     note: >
       Spawned from 0665. A Galexie restart paused production ingestion for 83
       minutes; the slow catch-up traced to a blocked port 80.
+  - date: '2026-12-11'
+    status: superseded
+    who: stkrolikiewicz
+    by: ['0687']
+    note: >
+      Never built. Galexie runs on ch-prod-01 since 2026-12-10; from its
+      container `http://history.stellar.org` answers 200 in 0.39 s. The ECS
+      security group still blocks 80, which matters only if the rollback
+      (ECS back to one task) is used: its catch-up is then slower.
 ---
 
 # Let Galexie reach the SDF history archives over http (egress 80)
