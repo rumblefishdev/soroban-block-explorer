@@ -276,7 +276,7 @@ multi-region failover plan.
   sessions, and the role `production-galexie-box`, trusted only for the
   certificate CN `galexie-box-production` through that anchor. Its policy
   allows `s3:GetObject` / `s3:PutObject` on objects and `s3:ListBucket`
-  on the ledger bucket and the stack's scratch bucket, only from the
+  on the ledger bucket, only from the
   box's IP (`aws:SourceIp`, from SSM `/soroban/production/ch-ip`, read at
   deploy, so a changed IP needs a redeploy of the stack); no
   delete. The private key is generated on the box and never leaves it;
@@ -289,11 +289,11 @@ multi-region failover plan.
   before the old one ends. IMDS is off (`AWS_EC2_METADATA_DISABLED`).
   The credentials must never be missing: without any, Galexie's S3 client
   uploads anonymously instead of failing
-- the scratch bucket `production-galexie-box-ledgers` (same stack), for
-  runs that must not reach the indexer, has no event notification and
-  expires objects after 14 days, so nothing ingests from it — never a
-  prefix in the ledger bucket, whose notification fires for every
-  `.xdr.zst` key whatever its prefix
+- no scratch bucket in the stack: task 0687 took out the first catch-up's
+  (`production-galexie-box-ledgers`). A run that must not reach the indexer
+  needs a bucket without a notification, granted to the role in this stack
+  (otherwise every call gets 403), never a prefix in the ledger bucket, whose
+  notification fires for every `.xdr.zst` key whatever its prefix
 
 **ECS Galexie service (rollback)**
 

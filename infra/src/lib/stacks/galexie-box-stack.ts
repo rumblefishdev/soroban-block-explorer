@@ -23,14 +23,9 @@ export interface GalexieBoxStackProps extends cdk.StackProps {
 }
 
 /**
- * Galexie on ch-prod-01 (task 0687): the role the box's Galexie writes ledger
- * files with, through IAM Roles Anywhere, and a scratch bucket for runs that
- * must not reach the indexer.
- *
- * The scratch bucket has NO event notification, on purpose: the production
- * ledger bucket's fires for any `.xdr.zst` key whatever its prefix, and both
- * our indexer and stellar-prices-api act on it, so a test file there would be
- * ingested twice.
+ * Galexie on ch-prod-01 (task 0687): the role the box's Galexie writes the
+ * production ledger bucket with, through IAM Roles Anywhere. Never delete this
+ * stack: it holds the live role.
  */
 export class GalexieBoxStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: GalexieBoxStackProps) {
@@ -38,19 +33,6 @@ export class GalexieBoxStack extends cdk.Stack {
     const { config } = props;
     const box = config.galexieBox;
     if (!box) throw new Error('GalexieBoxStack needs config.galexieBox');
-
-    const bucket = new s3.Bucket(this, 'Bucket', {
-      bucketName: `${config.envName}-galexie-box-ledgers`,
-      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      enforceSSL: true,
-      lifecycleRules: [{ expiration: cdk.Duration.days(box.expireDays) }],
-      // Scratch only. To drop it, remove it (and the role's statements on it)
-      // from this stack and deploy: never delete the stack, which holds the
-      // live role.
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
-      autoDeleteObjects: true,
-    });
 
     const anchor = new rolesanywhere.CfnTrustAnchor(this, 'TrustAnchor', {
       name: `${config.envName}-galexie-box`,
@@ -72,15 +54,14 @@ export class GalexieBoxStack extends cdk.Stack {
       IpAddress: { 'aws:SourceIp': cdk.Fn.join('', [boxIp, '/32']) },
     };
 
-    // The overlap (task 0687): the production ledger bucket too. Its
-    // notification wakes the indexer and prices on each new key; a key the ECS
-    // Galexie wrote first gets 412 and no event.
+    // Its notification wakes the indexer and prices on each new key. With the
+    // ECS Galexie back on (the rollback), a key the other one wrote first gets
+    // 412 and no event.
     const ledgerBucket = s3.Bucket.fromBucketName(
       this,
       'LedgerBucket',
       `${config.envName}-stellar-ledger-data`
     );
-    const buckets = box.writesLedgerBucket ? [bucket, ledgerBucket] : [bucket];
 
     const role = new iam.CfnRole(this, 'Role', {
       roleName: `${config.envName}-galexie-box`,
@@ -118,12 +99,12 @@ export class GalexieBoxStack extends cdk.Stack {
             statements: [
               new iam.PolicyStatement({
                 actions: ['s3:PutObject', 's3:GetObject'],
-                resources: buckets.map((b) => b.arnForObjects('*')),
+                resources: [ledgerBucket.arnForObjects('*')],
                 conditions: fromBox,
               }),
               new iam.PolicyStatement({
                 actions: ['s3:ListBucket'],
-                resources: buckets.map((b) => b.bucketArn),
+                resources: [ledgerBucket.bucketArn],
                 conditions: fromBox,
               }),
             ],
@@ -140,7 +121,6 @@ export class GalexieBoxStack extends cdk.Stack {
     });
 
     // What `aws_signing_helper` on the box is started with (task 0687 step 3).
-    new cdk.CfnOutput(this, 'BucketName', { value: bucket.bucketName });
     new cdk.CfnOutput(this, 'TrustAnchorArn', {
       value: anchor.attrTrustAnchorArn,
     });

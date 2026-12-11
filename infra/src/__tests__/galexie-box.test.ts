@@ -8,9 +8,9 @@ import { beforeAll, expect, it } from 'vitest';
 import { createApp } from '../lib/app.js';
 import type { EnvironmentConfig } from '../lib/types.js';
 
-// Galexie on ch-prod-01 (task 0687): the scratch bucket must ring nothing, the
-// role must take only the box's certificate, never delete, and allow each
-// action only from the box; the box runs the image the protocol watch checks.
+// Galexie on ch-prod-01 (task 0687): the role must take only the box's
+// certificate, never delete, and allow each action only from the box; the box
+// runs the image the protocol watch checks.
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const production = require('../../envs/production.json') as EnvironmentConfig;
@@ -41,12 +41,6 @@ beforeAll(() => {
   resources = JSON.parse(readFileSync(file as string, 'utf8')).Resources;
   box = Object.values(resources);
   testnetFiles = synth(testnet);
-});
-
-it('the bucket has no event notification', () => {
-  const [bucket] = ofType('AWS::S3::Bucket');
-  expect(bucket?.Properties['NotificationConfiguration']).toBeUndefined();
-  expect(ofType('Custom::S3BucketNotifications')).toHaveLength(0);
 });
 
 it("the role trusts only the box's CN through its own anchor", () => {
@@ -82,8 +76,12 @@ it("the role trusts only the box's CN through its own anchor", () => {
   const policies = JSON.stringify(role?.Properties['Policies']);
   expect(policies).not.toContain('s3:DeleteObject');
   expect(policies).not.toContain('"Resource":"*"');
-  // Overlap (writesLedgerBucket in production.json): the ECS bucket too.
   expect(policies).toContain('production-stellar-ledger-data');
+});
+
+// The scratch bucket went with task 0687; the role writes the ledger bucket.
+it('the stack makes no bucket', () => {
+  expect(ofType('AWS::S3::Bucket')).toHaveLength(0);
 });
 
 // The protocol watch reads only the ECS task definition's digest: bumping ECS

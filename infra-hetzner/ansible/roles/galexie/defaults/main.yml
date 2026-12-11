@@ -11,9 +11,8 @@ galexie_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ galexie_box_cn }}'
 # Mounted read-only into the container: the client certificate and key,
 # and aws-config, whose credential_process signs with them.
 galexie_box_etc: /etc/galexie-box
-# Overlap with the ECS Galexie (task 0687): both write the production bucket;
-# append's conditional PUT never overwrites. The scratch bucket,
-# production-galexie-box-ledgers, held the first catch-up and expires on its own.
+# The production bucket. With the ECS Galexie back on (the rollback), both
+# write it; append's conditional PUT never overwrites (task 0687).
 galexie_box_bucket: production-stellar-ledger-data
 galexie_box_region: eu-central-1
 # false: install everything but leave the container down.

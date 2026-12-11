@@ -92,16 +92,16 @@ the overlap, did the cutover too (ECS at 0); stage 2 is a later task.
 `docker-compose.galexie.yml`: own project and network 172.31.201.0/28, ECS's
 image by digest, `unless-stopped`, 120 s stop grace, 16 GiB cap, CPU weight 256.
 
-### Step 2: The scratch bucket and S3 access (CDK, `infra/`)
+### Step 2: S3 access (CDK, `infra/`)
 
 Deployed 2026-12-10: `galexie-box-stack.ts` (production only), its test.
 
-- Scratch bucket `production-galexie-box-ledgers`: no notification, 14-day expiry.
+- Scratch bucket `production-galexie-box-ledgers`: out of the code 2026-12-11, gone at the next GalexieBox deploy (all 595 files in prod).
 - Trust anchor on `infra-hetzner/ca/ca.crt`, the CA stellar-x402 anchors its
   CloudWatch agent on too. It signs every service's client certificate, so the
   role trusts only CN `galexie-box-production`, through this anchor.
-- The role may Put/Get/List that bucket and, for the overlap, the production
-  one; only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
+- The role may Put/Get/List the production ledger bucket (and the scratch one
+  until that deploy); only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
 - Outputs (ARNs) are in the gitignored `inventory.ini` as `galexie_box_*`.
 
 ### Step 3: Credentials on the host (Ansible)
@@ -139,8 +139,8 @@ uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
 - [x] Galexie on the box has no route to ClickHouse (8123/9000/9363 time out)
 - [ ] ClickHouse's `mem_limit` lowered so all limits fit with x402's mainnet
 - [ ] The box alone held a night and a weekend; restart time in 0685 `notes/`
-- [ ] Scratch bucket taken out of the GalexieBox stack or kept on purpose, stated
-      here (never by deleting the stack: it holds the live role)
+- [ ] Scratch bucket taken out of the GalexieBox stack (decided 2026-12-11, in
+      code; deploy pending — never by deleting the stack: it holds the live role)
 - [x] **Docs updated** — `docs/architecture/**`, `docs/deployment.md`,
       `docs/runbooks/galexie-protocol-watch.md`
 - [x] ADR 0047 ("Galexie stays on AWS ECS Fargate") and 0062 amended for the box
