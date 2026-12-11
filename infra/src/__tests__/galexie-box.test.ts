@@ -77,7 +77,10 @@ it("the role trusts only the box's CN through its own anchor", () => {
   expect(policies).not.toContain('s3:DeleteObject');
   expect(policies).not.toContain('"Resource":"*"');
   expect(policies).toContain('production-stellar-ledger-data');
-  // The stack makes no bucket: the scratch one went with task 0687.
+});
+
+// The scratch bucket went with task 0687; the role writes the ledger bucket.
+it('the stack makes no bucket', () => {
   expect(ofType('AWS::S3::Bucket')).toHaveLength(0);
 });
 

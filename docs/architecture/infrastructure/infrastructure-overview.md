@@ -289,9 +289,10 @@ multi-region failover plan.
   before the old one ends. IMDS is off (`AWS_EC2_METADATA_DISABLED`).
   The credentials must never be missing: without any, Galexie's S3 client
   uploads anonymously instead of failing
-- no scratch bucket: the first catch-up's (`production-galexie-box-ledgers`)
-  went with task 0687. A run that must not reach the indexer needs a bucket
-  without a notification, never a prefix in the ledger bucket, whose
+- no scratch bucket in the stack: task 0687 took out the first catch-up's
+  (`production-galexie-box-ledgers`). A run that must not reach the indexer
+  needs a bucket without a notification, granted to the role in this stack
+  (otherwise every call gets 403), never a prefix in the ledger bucket, whose
   notification fires for every `.xdr.zst` key whatever its prefix
 
 **ECS Galexie service (rollback)**

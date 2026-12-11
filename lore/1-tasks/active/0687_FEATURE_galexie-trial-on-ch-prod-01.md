@@ -96,12 +96,12 @@ image by digest, `unless-stopped`, 120 s stop grace, 16 GiB cap, CPU weight 256.
 
 Deployed 2026-12-10: `galexie-box-stack.ts` (production only), its test.
 
-- Scratch bucket `production-galexie-box-ledgers` removed 2026-12-11 (all 595 files in prod).
+- Scratch bucket `production-galexie-box-ledgers`: out of the code 2026-12-11, gone at the next GalexieBox deploy (all 595 files in prod).
 - Trust anchor on `infra-hetzner/ca/ca.crt`, the CA stellar-x402 anchors its
   CloudWatch agent on too. It signs every service's client certificate, so the
   role trusts only CN `galexie-box-production`, through this anchor.
-- The role may Put/Get/List the production ledger bucket (the scratch one
-  until 2026-12-11); only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
+- The role may Put/Get/List the production ledger bucket (and the scratch one
+  until that deploy); only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
 - Outputs (ARNs) are in the gitignored `inventory.ini` as `galexie_box_*`.
 
 ### Step 3: Credentials on the host (Ansible)
