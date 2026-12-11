@@ -45,10 +45,9 @@
 #   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to: the live
 #                             production-stellar-ledger-data, whose
 #                             notification feeds the indexer and
-#                             stellar-prices-api. For a run that must not
-#                             reach them, the scratch bucket
-#                             production-galexie-box-ledgers (stack
-#                             GalexieBox), never a prefix in the live one:
+#                             stellar-prices-api. A run that must not
+#                             reach them needs a bucket without a
+#                             notification, never a prefix in the live one:
 #                             its notification fires for every `.xdr.zst`
 #                             key whatever the prefix (task 0687, Context).
 #   GALEXIE_START             ledger to start from when the destination is empty
