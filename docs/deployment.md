@@ -22,19 +22,19 @@ for _which_ command ships _what_.
 
 ## TL;DR — what do I run?
 
-| I changed…                                                                  | Run                                                                    | Plane      |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ---------- |
-| API handler (`crates/api`)                                                  | `make -C infra deploy-production-compute`                              | AWS CDK    |
-| Indexer / Ledger Processor (`crates/indexer`, `xdr-parser`)                 | `make -C infra deploy-production-compute`                              | AWS CDK    |
-| Enrichment worker (`crates/…enrichment…`)                                   | `make -C infra deploy-production-compute`                              | AWS CDK    |
-| Frontend SPA (`web/`) — **content**                                         | `make -C infra deploy-production-web`                                  | AWS CDK    |
-| Galexie version bump                                                        | edit `galexieImageTag` + mirror to ECR + `deploy-production-ingestion` | AWS CDK    |
-| API Gateway (cache / throttle / mTLS lock)                                  | `make -C infra deploy-production-apigateway`                           | AWS CDK    |
-| CloudWatch alarms / dashboards                                              | `make -C infra deploy-production-cloudwatch`                           | AWS CDK    |
-| CloudFront / SPA delivery **infra** (not content)                           | `make -C infra deploy-production-delivery`                             | AWS CDK    |
-| Anything else in `infra/src` (multiple stacks)                              | `make -C infra deploy-production` (all) — but see gotchas              | AWS CDK    |
-| ClickHouse box config / `docker-compose.prod.yml` / Caddy / users / backups | Ansible — see [§ The machine](#the-machine-hetzner-clickhouse)         | Hetzner    |
-| Cloudflare edge (DNS / WAF / mTLS)                                          | Terraform — see [§ Cloudflare edge](#cloudflare-edge)                  | Cloudflare |
+| I changed…                                                                  | Run                                                                                                                 | Plane             |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| API handler (`crates/api`)                                                  | `make -C infra deploy-production-compute`                                                                           | AWS CDK           |
+| Indexer / Ledger Processor (`crates/indexer`, `xdr-parser`)                 | `make -C infra deploy-production-compute`                                                                           | AWS CDK           |
+| Enrichment worker (`crates/…enrichment…`)                                   | `make -C infra deploy-production-compute`                                                                           | AWS CDK           |
+| Frontend SPA (`web/`) — **content**                                         | `make -C infra deploy-production-web`                                                                               | AWS CDK           |
+| Galexie version bump                                                        | mirror to ECR + `galexieImageTag` + `docker-compose.galexie.yml` + `deploy-production-ingestion` + `--tags galexie` | AWS CDK + Ansible |
+| API Gateway (cache / throttle / mTLS lock)                                  | `make -C infra deploy-production-apigateway`                                                                        | AWS CDK           |
+| CloudWatch alarms / dashboards                                              | `make -C infra deploy-production-cloudwatch`                                                                        | AWS CDK           |
+| CloudFront / SPA delivery **infra** (not content)                           | `make -C infra deploy-production-delivery`                                                                          | AWS CDK           |
+| Anything else in `infra/src` (multiple stacks)                              | `make -C infra deploy-production` (all) — but see gotchas                                                           | AWS CDK           |
+| ClickHouse box config / `docker-compose.prod.yml` / Caddy / users / backups | Ansible — see [§ The machine](#the-machine-hetzner-clickhouse)                                                      | Hetzner           |
+| Cloudflare edge (DNS / WAF / mTLS)                                          | Terraform — see [§ Cloudflare edge](#cloudflare-edge)                                                               | Cloudflare        |
 
 Always preview first: `make -C infra diff-production`.
 
@@ -743,6 +743,12 @@ is safe and fully reversible. Pick by how long the pause needs to last:
 
 ### Galexie (live ingestion) — Ingestion stack
 
+**The live Galexie runs on ch-prod-01** (`docker-compose.galexie.yml`, Ansible
+role `galexie`, task 0687); the ECS service is at `desiredCount 0` and keeps
+only the task definition the protocol watch reads
+([`galexie-protocol-watch.md`](runbooks/galexie-protocol-watch.md)). A bump
+pins the same digest in both, and `galexie-box.test.ts` fails while they differ.
+
 The Galexie version is **pinned by ECR image digest** in
 `infra/envs/production.json → galexieImageTag`. CDK resolves it through
 `ContainerImage.fromEcrRepository(repo, galexieImageTag)`, which calls
@@ -782,15 +788,31 @@ Bump procedure — **pull → tag → push → sha**:
    > ECS cannot pull. A single-architecture image pulled by digest keeps its
    > digest (28.0.1: `sha256:1d511631…` on both), so the two may also match —
    > which is why the rule is "read it back", not "expect a difference".
+   > The box pins the same digest, so mirror the single-architecture
+   > (`linux/amd64`) manifest by digest: then Hub and ECR agree.
 
-3. **Roll the ECS task:**
+3. **Pin the same digest in `docker-compose.galexie.yml`** (`image:
+stellar/stellar-galexie@sha256:…`).
+
+4. **Roll both:** the task definition (the service stays at 0) and the box,
+   from `infra-hetzner/ansible` with the inventory's Galexie block
+   (`inventory.ini.example`):
 
    ```bash
    make -C infra deploy-production-ingestion
+   ansible-playbook -i inventory.ini site.yml --tags galexie
    ```
 
-4. **Verify:** ECS service healthy + the Galexie ingestion-lag alarm quiet
-   (a stalled Galexie = an ingestion outage; the lag alarm is your signal).
+5. **Verify:** `docker logs galexie-galexie-1` on the box shows `Uploaded …`
+   again (under a minute to ~20 min after the recreate) and the ingestion-lag
+   alarm stays quiet (a stalled Galexie = an ingestion outage; the lag alarm is
+   your signal).
+
+If the box's IP changes (SSM `/soroban/production/ch-ip`), redeploy
+`Explorer-production-GalexieBox` (`pnpm exec cdk --app "node dist/bin/production.js"
+deploy Explorer-production-GalexieBox` in `infra/` after `make -C infra build`):
+the role allows S3 only from the IP read at deploy, so until then every call
+from the box gets 403.
 
 > **`GALEXIE_IMAGE_DIGEST` (GitHub `staging` Environment) is not part of this.** > **Nothing reads it any more** — its only consumer, `deploy-staging.yml`, was
 > removed by task 0390 (see [§ No staging](#no-staging)), and the release

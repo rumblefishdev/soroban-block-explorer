@@ -50,8 +50,8 @@ that source, not an independent redesign.
 ## 2. Architectural Role
 
 The indexing pipeline sits between canonical Stellar data sources and the explorer's owned
-ClickHouse schema (hosted on the Hetzner AX52 box; Lambdas reach it via the Caddy mTLS
-reverse proxy at `ch.sorobanscan.com`).
+ClickHouse schema (hosted on the Hetzner box `ch-prod-01`; Lambdas reach it via the Caddy
+mTLS reverse proxy at `ch.sorobanscan.com`).
 
 Its role is to:
 
@@ -77,13 +77,13 @@ ends at ClickHouse on Hetzner via the mTLS proxy:
 
 ```text
 Stellar Network peers / history archives
-  -> Galexie on ECS Fargate (eu-central-1)
+  -> Galexie on Hetzner ch-prod-01 (Docker Compose; S3 credentials via IAM Roles Anywhere)
   -> S3 bucket: stellar-ledger-data
   -> SNS topic: {env}-ledger-events    (S3 ObjectCreated notification; fan-out, task 0306)
   -> SQS queue: ledger-ingest          (SNS subscription, rawMessageDelivery=true)
   -> Lambda: Ledger Processor (eu-central-1, ARM64, out-of-VPC; SQS event-source-mapping)
-  -> Caddy mTLS reverse proxy (Hetzner AX52)
-  -> ClickHouse 26.x (Hetzner AX52)
+  -> Caddy mTLS reverse proxy (Hetzner ch-prod-01)
+  -> ClickHouse 26.x (Hetzner ch-prod-01)
 ```
 
 The S3 → SNS → SQS → Lambda hop (not a direct S3 → Lambda trigger) is deliberate
@@ -150,7 +150,9 @@ workstations and lands directly into the same Hetzner ClickHouse (the
 
 The pipeline depends on seven primary runtime components:
 
-- **Galexie on ECS Fargate (eu-central-1)** for canonical ledger export
+- **Galexie on the Hetzner box `ch-prod-01`** for canonical ledger export — a
+  Docker container beside ClickHouse, on its own network with no route to it,
+  writing S3 with IAM Roles Anywhere credentials (§5.1)
 - **S3** for transient `LedgerCloseMeta` object storage
 - **`{env}-ledger-events` SNS topic** as the fan-out point so S3 doorbells reach
   both the indexer's queue and a second tenant (prices-api) on its own queue
@@ -166,7 +168,7 @@ The pipeline depends on seven primary runtime components:
   cert chain, maps the cert CN → CH user via `CLICKHOUSE_CN_USER_MAP`, and
   forwards to the local CH on loopback (per
   [`security/clickhouse-rbac.md`](../security/clickhouse-rbac.md))
-- **ClickHouse 26.x on Hetzner AX52** as the explorer's owned storage target
+- **ClickHouse 26.x on Hetzner `ch-prod-01`** as the explorer's owned storage target
 
 ### 3.3 Why the Pipeline Is Structured This Way
 
@@ -223,10 +225,22 @@ The pipeline should preserve this artifact contract unless the main overview cha
 
 ### 5.1 Live Source
 
-Live ingestion uses self-hosted Galexie running continuously on ECS Fargate.
+Live ingestion uses self-hosted Galexie running continuously on the Hetzner box
+`ch-prod-01`, the ClickHouse host, as its own Docker Compose project
+(`docker-compose.galexie.yml`, deployed by the Ansible role `galexie`).
 
 Galexie connects to Stellar network peers through Captive Core and exports ledger-close
 artifacts continuously.
+
+Galexie never talks to ClickHouse. Its Docker network (`172.31.201.0/28`) has no
+route to it, and it holds no mTLS bundle. It writes the ledger bucket in `append`
+mode with conditional PUTs (`If-None-Match: *`), so an existing file is never
+overwritten, and authenticates to S3 through IAM Roles Anywhere: a certificate
+whose key never leaves the box, exchanged for 12 h sessions that work only from
+the box's IP. Everything downstream starts at the S3 object, so it does not
+depend on where Galexie runs. The ECS Fargate service of the Ingestion stack is
+kept at zero tasks as the rollback path; see
+[`infrastructure-overview.md` §5.1](../infrastructure/infrastructure-overview.md#51-ingestion-components).
 
 The design expectation is roughly one file every 5 to 6 seconds, aligned with ledger-close
 cadence.
@@ -456,7 +470,7 @@ mismatch against Horizon on 980 stratified samples.
 Live ingestion and backfill now write to the same Hetzner CH instance. The
 indexer crate's `parse_ledger` half is shared; the persist half is two-flavored:
 
-- **live (Lambda):** Galexie (ECS Fargate eu-central-1) → S3
+- **live (Lambda):** Galexie (Hetzner `ch-prod-01`) → S3
   `stellar-ledger-data` → `ledger-ingest` SQS → Ledger Processor Lambda →
   Caddy mTLS → Hetzner CH
 - **backfill (CLI):** `backfill-runner` → same parse path
@@ -595,12 +609,12 @@ Allocation rule (codified by [ADR 0043](../../../lore/2-adrs/0043_field-allocati
 The normal live path is:
 
 ```text
-Galexie (ECS Fargate eu-central-1) -> S3 (~5-6 s per ledger)
-                                    -> ledger-ingest SQS
-                                    -> Lambda Ledger Processor
-                                    -> Caddy mTLS (Hetzner)
-                                    -> ClickHouse 26.x
-                                    (total ~<10 s from ledger close to DB write)
+Galexie (Hetzner ch-prod-01) -> S3 (~5-6 s per ledger)
+                             -> ledger-ingest SQS
+                             -> Lambda Ledger Processor
+                             -> Caddy mTLS (Hetzner)
+                             -> ClickHouse 26.x
+                             (total ~<10 s from ledger close to DB write)
 ```
 
 This sets the baseline expectation for ingestion freshness. The
@@ -612,7 +626,8 @@ CH max sequence) at steady state.
 The pipeline currently assumes:
 
 - **Galexie restart recovery**: Galexie is checkpoint-aware and resumes from the last
-  exported ledger automatically
+  exported ledger automatically (`append` starts at the bucket's newest file + 1);
+  Docker restarts the container when it exits (`restart: unless-stopped`)
 - **Ledger Processor failure recovery**: the doorbell reconcile resumes from
   the durable cursor (`max(sequence)`), so recovery needs no per-event state.
   A reconcile that hits a gap or its time budget acks the doorbell; a hard
@@ -661,9 +676,11 @@ For the indexing pipeline, that means:
 
 - no hidden dependency on internal-only ingestion services
 - no hidden dependency on external explorer APIs
-- a fully reproducible Galexie -> S3 -> Lambda -> CH flow (the CH side is
-  Ansible-managed on a generic Linux box; `infra-hetzner/` is provider-neutral
-  apart from the bare-metal provisioning bit)
+- a fully reproducible Galexie -> S3 -> Lambda -> CH flow (the CH side and
+  Galexie are Ansible-managed on a generic Linux box; `infra-hetzner/` is
+  provider-neutral apart from the bare-metal provisioning bit, and the `galexie`
+  role expects IAM Roles Anywhere's `aws_signing_helper` on the host, which
+  stellar-x402's playbook installs on `ch-prod-01`)
 
 ## 9. Boundaries and Delivery Notes
 

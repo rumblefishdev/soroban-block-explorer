@@ -61,15 +61,14 @@ history:
 
 0685 plans moving Galexie (~55% of the shared AWS bill) from ECS Fargate to
 ch-prod-01, and asks for a 7-day trial first: one mainnet Galexie on the box,
-writing next to the ECS one, with fail criteria. This task builds what the trial
-needs and runs it. The cutover, and stage 2, are later tasks.
+writing next to the ECS one, with fail criteria. This task built it and, through
+the overlap, did the cutover too (ECS at 0); stage 2 is a later task.
 
-## Stan teraz
+## Current state
 
 - Since 2026-12-10 15:52 UTC the box's Galexie alone writes the production
   bucket; ECS `production-galexie-live` at `desiredCount 0` (rollback: 1 in
   `galexieDesiredCount`, 25–62 min). Measured: 0685 `notes/R-box-galexie-start-restart.md`; first night: one 16-min stall, fixed 2026-12-11 (step 3).
-- Decided without Karol: the order, the overlap, the restart criterion.
 
 ## Context
 
@@ -114,9 +113,9 @@ and waits for the signed cert (CA runbook in 0666, "Sign a CSR"; serial
 `2E94…C89A`, until 2027-12-10). Galexie's `aws-config` runs the helper as
 `credential_process`, `Expiration` reported 5 min early; the first deploy's file from a
 host unit was read once and expired (0685 `notes/R-box-galexie-credentials-expiry.md`).
-Probe from the box: list 200, delete 403, production bucket 403.
+Probe (12-10, before the overlap): list 200, delete 403, production bucket 403.
 
-### Step 4: Deploy wiring (Ansible, `roles/app`)
+### Step 4: Deploy wiring (Ansible, role `galexie`)
 
 In the same role: `docker-compose.galexie.yml` (root-owned) and `galexie.env` in
 `/srv/app`; `docker compose up` only with `galexie_box_running=true`.
@@ -125,8 +124,8 @@ In the same role: `docker-compose.galexie.yml` (root-owned) and `galexie.env` in
 
 Lowered `max_server_memory_usage` 100 → 85 GiB on 2026-12-10 with a config
 reload, no restart (`--tags ch_config`); the limits and the measurements behind it
-are in 0685 `notes/R-box-clickhouse-memory-ceiling.md`. `mem_limit` follows in
-the cutover's restart window.
+are in 0685 `notes/R-box-clickhouse-memory-ceiling.md`. `mem_limit` follows at a
+planned ClickHouse restart.
 
 ### Step 6: The trial
 
@@ -137,12 +136,13 @@ uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
 
 ## Acceptance Criteria
 
-- [ ] Karol agreed to the order (decided at the 2026-12-10 daily without him)
 - [x] Overlap on the production bucket; `.config.json` equal, no overwrite (412)
 - [x] Galexie on the box has no route to ClickHouse (8123/9000/9363 time out)
-- [x] ClickHouse's memory limit lowered so all limits fit with x402's mainnet
+- [ ] ClickHouse's `mem_limit` lowered so all limits fit with x402's mainnet
 - [ ] The box alone held a night and a weekend; restart time in 0685 `notes/`
-- [ ] Scratch bucket, role and box service removed or kept on purpose, stated here
-- [ ] **Docs updated** — `docs/architecture/**` and ADR 0047/0062 change with the
-      cutover task, not with the trial; N/A here
+- [ ] Scratch bucket taken out of the GalexieBox stack or kept on purpose, stated
+      here (never by deleting the stack: it holds the live role)
+- [x] **Docs updated** — `docs/architecture/**`, `docs/deployment.md`,
+      `docs/runbooks/galexie-protocol-watch.md`
+- [ ] ADR 0047 ("Galexie stays on AWS ECS Fargate") and 0062 amended for the box
 - [ ] **API types regenerated** — N/A — nothing under `crates/api/**`

@@ -49,8 +49,8 @@ with the open decisions below taken and a build plan split into PRs.
 - Done: inventory of what the move touches in three projects; capacity, cost,
   disk IO and file-reader research (`notes/`).
 - In force: the decisions in the table below.
-- Stage 1 in build: task 0687 (trial from 2026-12-11). Next: decision 2.
-- Nothing built, deployed or changed in production.
+- Stage 1 running (task 0687): since 2026-12-10 15:52 UTC the box's Galexie alone
+  writes `production-stellar-ledger-data`, ECS at 0. Next: decision 2.
 
 ## Goal and scope
 
@@ -99,7 +99,7 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
    Needs stellar-prices-api's agreement (their ADR 0007 leans on indefinite
    retention). Recommended: 30 days, applicable now, before any move.
 3. **When does the 7-day trial run?** _Replaced 2026-12-10 (0687): overlap with
-   ECS on the production bucket; restart ~21 min (`notes/R-box-galexie-start-restart.md`)._ One mainnet
+   ECS on the production bucket; restart ~21 min, a clean recreate 39 s (`notes/R-box-galexie-start-restart.md`)._ One mainnet
    Galexie on the box, memory cap ≤16 GiB, low CPU weight, persistent volume.
    Fail if uploads lag the Fargate task, ClickHouse inserts or the facilitator
    slow down, or a restart takes ≥10 min.

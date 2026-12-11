@@ -14,6 +14,11 @@ Moved from task 0687 (step 5), which keeps the decision and a pointer.
 no swap. ClickHouse's own ceiling, `max_server_memory_usage` (100 GiB in
 `config.d/memory.xml`), binds first, and it is used far below that.
 
+Container limits on the box, 2026-12-11 (`docker inspect`): ClickHouse 108,
+Galexie 16, x402's 8 containers 3.2 (facilitator 0.5, search model 0.75,
+Postgres 1.0, portal, metrics agent, node exporter, cloudflared, OpenBao), Caddy
+0.25: 127.4 GiB of limits on 125.7 GiB.
+
 ## Measured (2026-12-09)
 
 Resident 2.0 GiB at the time, p99 5.6 GiB, max 9.4 GiB over 29 days; one query
