@@ -1,8 +1,8 @@
 //! `NftTokenUriFetcher` — LRU-cached Soroban RPC + HTTP/IPFS client.
 //!
 //! Pipeline: `simulateTransaction(InvokeContract(token_uri, [ScVal::U32]))`
-//! → ScVal::String → (`data:` → read in place) → `validate_uri` → `ipfs://`
-//! to gateway → HTTP GET → Content-Type branch. See `super::mod` for the side-by-side with
+//! → ScVal::String → (`data:` → read in place) → `https://<host>/ipfs/…` read as
+//! `ipfs://…` → `validate_uri` → `ipfs://` to gateway → HTTP GET → Content-Type branch. See `super::mod` for the side-by-side with
 //! SEP-1, the rationale for source-naming, and the defensive-guard list.
 
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use tracing::{debug, instrument};
 
 use super::errors::{NftTokenUriError, is_endpoint_fault};
 use super::inline_metadata::metadata_from_data_uri;
-use super::validate_uri::validate_uri;
+use super::validate_uri::{cid_decodes, validate_uri};
 
 /// Body cap for NFT metadata JSON (typical files <10 KB).
 pub(super) const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -329,6 +329,10 @@ async fn fetch_uncached(
     if uri.trim_start().to_ascii_lowercase().starts_with("data:") {
         return metadata_from_data_uri(&uri);
     }
+    // A gateway URL names content by its CID, so any gateway in the pool
+    // serves it; the named host may refuse us. The CID is checked as for
+    // `ipfs://`.
+    let uri = gateway_url_to_ipfs(&uri);
     validate_uri(&uri)?;
     debug!(uri = %uri, "nft token_uri resolved; fetching metadata");
     fetch_metadata_with_failover(client, &uri, ipfs_gateways).await
@@ -399,6 +403,26 @@ fn ipfs_candidate_urls(uri: &str, gateways: &[String]) -> Vec<String> {
             .collect(),
         _ => vec![uri.to_owned()],
     }
+}
+
+/// `https://<host>/ipfs/<cid>…` → `ipfs://<cid>…`, for any host; other URIs
+/// pass unchanged. `/ipns/` is a mutable name, not content, so it stays.
+pub(crate) fn gateway_url_to_ipfs(uri: &str) -> String {
+    let Some(after_scheme) = uri.strip_prefix("https://") else {
+        return uri.to_owned();
+    };
+    let Some((host, rest)) = after_scheme.split_once("/ipfs/") else {
+        return uri.to_owned();
+    };
+    // As in the reference `is-ipfs`: only a CID in the first segment names IPFS
+    // content; `https://api.example.com/ipfs/1.json` is the host's own file.
+    // Checked are the CID forms `cid_decodes` decodes: `Qm…` and base32 `b…`.
+    let cid = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let checkable = cid.starts_with("Qm") || cid.starts_with(['b', 'B']);
+    if host.contains('/') || !checkable || !cid_decodes(cid) {
+        return uri.to_owned();
+    }
+    format!("ipfs://{rest}")
 }
 
 /// Single metadata GET: status check (3xx → `HttpStatus`, never panics),
@@ -669,14 +693,16 @@ fn decode_string_result(xdr_b64: &str, function_name: &str) -> Result<String, Nf
     })
 }
 
-/// `ipfs://...` → `https://<primary-gateway>/ipfs/...`; HTTPS passes through.
-/// Single-gateway resolution (the primary of [`DEFAULT_IPFS_GATEWAYS`]) for the
+/// `ipfs://...` and `https://<host>/ipfs/...` → `https://<primary-gateway>/ipfs/...`;
+/// other HTTPS passes through. Single-gateway resolution (the primary of [`DEFAULT_IPFS_GATEWAYS`]) for the
 /// `image`-field path in `enrich_and_persist::nft_token_uri`; the `token_uri`
 /// metadata fetch itself walks the full pool via `fetch_metadata_with_failover`.
 pub(crate) fn resolve_ipfs_to_https(uri: &str) -> String {
-    uri.strip_prefix("ipfs://")
-        .map(|rest| format!("{}{rest}", DEFAULT_IPFS_GATEWAYS[0]))
-        .unwrap_or_else(|| uri.to_owned())
+    let uri = gateway_url_to_ipfs(uri);
+    match uri.strip_prefix("ipfs://") {
+        Some(rest) => format!("{}{rest}", DEFAULT_IPFS_GATEWAYS[0]),
+        None => uri,
+    }
 }
 
 /// Extract bare host from `https://host[:port]/...` for error attribution.
