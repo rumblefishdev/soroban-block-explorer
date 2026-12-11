@@ -131,14 +131,17 @@
 
 # The first deploy ran a host unit that rewrote a credentials file every
 # 12 h; the container never re-read it (templates/galexie-aws-config.j2).
-# Retired after the compose task, so a running container has already
-# moved to credential_process.
+# Only after the compose task has run: a container still on the old
+# compose mounts /var/lib/galexie-box, and without it would restart
+# with no credentials.
 - name: Stop the retired credentials unit
   ansible.builtin.systemd:
     name: galexie-box-credentials.service
     state: stopped
     enabled: false
-  failed_when: false
+  register: retired_unit
+  failed_when: (retired_unit.failed | default(false)) and 'Could not find the requested service' not in (retired_unit.msg | default(''))
+  when: galexie_box_running | bool
 
 - name: Remove the retired credentials unit and its file
   ansible.builtin.file:
@@ -147,3 +150,10 @@
   loop:
     - /etc/systemd/system/galexie-box-credentials.service
     - /var/lib/galexie-box
+  register: retired_files
+  when: galexie_box_running | bool
+
+- name: Reload systemd after removing the unit
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: retired_files is changed

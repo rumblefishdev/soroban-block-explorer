@@ -22,7 +22,10 @@
 #   SDK takes a new 12 h session when one runs out. A credentials file
 #   rewritten by a host unit did not work: the SDK read it once, and
 #   Galexie exited on ExpiredToken 11 h in (task 0687, 2026-12-11).
-#   `:?` below makes a missing path fail the `up`.
+#   `:?` below makes an unset path fail the `up`, and
+#   `create_host_path: false` a missing one: Compose would otherwise make
+#   an empty directory there, in place of x402's helper binary too.
+#   The key is root's 0600, readable only because `user` stays root.
 # - **Restart policy and 120 s stop grace.** Galexie exits on the first
 #   upload error and does not retry; ECS used the same 120 s.
 # - **Persistent /data.** ECS starts from an empty disk and needs 25–62
@@ -90,8 +93,23 @@ services:
     volumes:
       - galexie-data:/data
       - galexie-tmp:/tmp
-      - ${GALEXIE_BOX_ETC:?set GALEXIE_BOX_ETC in .env}:/etc/galexie-box:ro
-      - /usr/local/bin/aws_signing_helper:/usr/local/bin/aws_signing_helper:ro
+      - type: bind
+        source: ${GALEXIE_BOX_ETC:?set GALEXIE_BOX_ETC in .env}
+        target: /etc/galexie-box
+        read_only: true
+        bind:
+          create_host_path: false
+      # One file, so an x402 upgrade of the helper (by rename) reaches
+      # Galexie only when the container is recreated.
+      - type: bind
+        source: /usr/local/bin/aws_signing_helper
+        target: /usr/local/bin/aws_signing_helper
+        read_only: true
+        bind:
+          create_host_path: false
+    # Pinned, not left to the image: credential_process reads root's 0600
+    # key, and an image bump that sets a USER would lose S3 access.
+    user: '0:0'
     read_only: true
     restart: unless-stopped
     stop_grace_period: 120s

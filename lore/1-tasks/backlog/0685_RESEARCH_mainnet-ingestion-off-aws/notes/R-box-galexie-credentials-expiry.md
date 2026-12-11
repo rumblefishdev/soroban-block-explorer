@@ -44,11 +44,15 @@ Tested on the box before the deploy, without touching the running container:
 - the helper runs in the Galexie image (Ubuntu 24.04, `--read-only`) and returns
   a session with `Expiration` 12 h out;
 - `stellar-galexie detect-gaps` with only `credential_process` as the source read
-  the production bucket (201 of 201).
+  the production bucket (201 of 201);
+- the refresh inside one live process: a wrapper logged each call and reported
+  `Expiration` 5 s out (the real session 900 s). One 20 s `detect-gaps` run
+  over 62,528,000–65,930,000 called it 5 times, every 5.0 s, each right at
+  the reported expiry, with no error.
 
 ## Ceiling
 
-The SDK refreshes at expiry, not before it. An upload signed in the last
+The SDK refreshes at expiry, not before it (the wrapper test above). An upload signed in the last
 moment of a session and received after it can still get `ExpiredToken`; the
 window is one request's latency every 12 h, against a certain stall before.
 If it ever fires, the stall alarm shows it; the upgrade path is a wrapper
