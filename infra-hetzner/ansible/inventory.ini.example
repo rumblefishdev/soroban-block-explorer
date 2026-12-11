@@ -18,3 +18,18 @@ ansible_python_interpreter=/usr/bin/python3
 # (someone reinstalled the box → re-add to known_hosts deliberately,
 # do not auto-trust).
 ansible_ssh_common_args=-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=~/.ssh/known_hosts
+
+# Galexie on the box (role `galexie`, task 0687), the live ledger writer.
+# The three ARNs are the outputs of the CDK stack
+# Explorer-production-GalexieBox:
+#   aws cloudformation describe-stacks --region eu-central-1 \
+#     --stack-name Explorer-production-GalexieBox --query 'Stacks[0].Outputs'
+# Without galexie_box_running=true a `--tags galexie` run installs files but
+# never brings the container up or recreates it (an image bump would not
+# reach it). galexie_start_ledger is read only when the bucket is empty;
+# otherwise Galexie resumes after its newest file.
+galexie_box_trust_anchor_arn=REPLACE_WITH_TrustAnchorArn
+galexie_box_profile_arn=REPLACE_WITH_ProfileArn
+galexie_box_role_arn=REPLACE_WITH_RoleArn
+galexie_box_running=true
+galexie_start_ledger=65924290

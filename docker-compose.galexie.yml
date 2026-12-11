@@ -11,7 +11,8 @@
 #   users (`users.d/services.xml`) trust that range without a password.
 #   Galexie peers with the open Stellar network and needs no ClickHouse
 #   at all, so it must never get an address there. 172.31.200.0/24 is
-#   stellar-x402's (its networks are /28s in it); this takes the next /24.
+#   stellar-x402's (its networks are /28s in it); this takes a /28 in
+#   the next /24.
 # - **No mTLS bundle.** The ECS task writes one for ClickHouse, but
 #   Galexie never connects to it (0685, R-disk-retention-local-store.md).
 # - **S3 credentials from credential_process, never from env and never
@@ -41,13 +42,15 @@
 #
 # ## Required environment variables (galexie.env, rendered by Ansible role `galexie`)
 #
-#   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to. For the trial
-#                             production-galexie-box-ledgers (infra, stack
-#                             GalexieBox), NOT a prefix in
-#                             production-stellar-ledger-data: that bucket's
-#                             notification fires for every `.xdr.zst` key
-#                             whatever its prefix, and stellar-prices-api
-#                             reads the key from it (task 0687, Context).
+#   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to: the live
+#                             production-stellar-ledger-data, whose
+#                             notification feeds the indexer and
+#                             stellar-prices-api. For a run that must not
+#                             reach them, the scratch bucket
+#                             production-galexie-box-ledgers (stack
+#                             GalexieBox), never a prefix in the live one:
+#                             its notification fires for every `.xdr.zst`
+#                             key whatever the prefix (task 0687, Context).
 #   GALEXIE_START             ledger to start from when the destination is empty
 #   GALEXIE_BOX_ETC           host directory holding aws-config, its
 #                             credential-process script and the box's client

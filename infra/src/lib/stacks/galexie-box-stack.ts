@@ -23,12 +23,13 @@ export interface GalexieBoxStackProps extends cdk.StackProps {
 }
 
 /**
- * Galexie on ch-prod-01 (task 0687): the bucket the box's Galexie writes to
- * and the role it writes with, through IAM Roles Anywhere.
+ * Galexie on ch-prod-01 (task 0687): the role the box's Galexie writes ledger
+ * files with, through IAM Roles Anywhere, and a scratch bucket for runs that
+ * must not reach the indexer.
  *
- * The bucket has NO event notification, on purpose: the production ledger
- * bucket's fires for any `.xdr.zst` key whatever its prefix, and both our
- * indexer and stellar-prices-api act on it. A trial file there would be
+ * The scratch bucket has NO event notification, on purpose: the production
+ * ledger bucket's fires for any `.xdr.zst` key whatever its prefix, and both
+ * our indexer and stellar-prices-api act on it, so a test file there would be
  * ingested twice.
  */
 export class GalexieBoxStack extends cdk.Stack {
@@ -44,7 +45,9 @@ export class GalexieBoxStack extends cdk.Stack {
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
       lifecycleRules: [{ expiration: cdk.Duration.days(box.expireDays) }],
-      // ponytail: a trial bucket, deleted with its stack; keep it on cutover.
+      // Scratch only. To drop it, remove it (and the role's statements on it)
+      // from this stack and deploy: never delete the stack, which holds the
+      // live role.
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     });
@@ -59,7 +62,8 @@ export class GalexieBoxStack extends cdk.Stack {
     });
 
     // A session used anywhere but the box gets nothing. The IP stays out of
-    // this public repo (SSM, read at deploy).
+    // this public repo (SSM, read at deploy): after changing the parameter,
+    // redeploy this stack, or every S3 call from the box gets 403.
     const boxIp = ssm.StringParameter.valueForStringParameter(
       this,
       box.boxIpParameter
@@ -81,7 +85,7 @@ export class GalexieBoxStack extends cdk.Stack {
     const role = new iam.CfnRole(this, 'Role', {
       roleName: `${config.envName}-galexie-box`,
       description:
-        "Galexie on ch-prod-01 through IAM Roles Anywhere: writes the box's ledger bucket, from the box's IP only (task 0687).",
+        "Galexie on ch-prod-01 through IAM Roles Anywhere: reads and writes ledger files, from the box's IP only (task 0687).",
       maxSessionDuration: SESSION_SECONDS,
       // The CA signs every service's client certificate (the Lambdas', the
       // indexers', x402's), so only the box's CN, through this anchor.

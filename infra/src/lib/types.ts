@@ -108,8 +108,8 @@ export interface EnvironmentConfig {
   /** Whether to create the backfill task definition. Not every environment needs backfill. */
   readonly galexieBackfillEnabled: boolean;
   /**
-   * Galexie on ch-prod-01 (task 0687): a scratch bucket the box writes to and
-   * the IAM Roles Anywhere role it writes with. Unset = no stack.
+   * Galexie on ch-prod-01 (task 0687): the IAM Roles Anywhere role the box's
+   * Galexie writes ledger files with, and a scratch bucket. Unset = no stack.
    */
   readonly galexieBox?: {
     /** CN of the box's client certificate, signed by `infra-hetzner/ca`. */
