@@ -2,7 +2,7 @@
 id: '0650'
 title: 'Protocol 30: bump Galexie 29.0.0 → the first image with captive core 30, before the pubnet vote'
 type: OPS
-status: active
+status: completed
 related_adr: []
 related_tasks: ['0605', '0610', '0649', '0367', '0560']
 tags: [ingestion, galexie, protocol-30, priority-high, effort-small]
@@ -25,6 +25,12 @@ history:
     note: >
       Started on the 0610 NEW CORE alarm: Galexie 30.0.0 on Docker Hub
       2026-10-20 21:59 UTC; steps 1-2 done.
+  - date: '2026-12-11'
+    status: completed
+    who: stkrolikiewicz
+    note: >
+      Closed after the fact: deployed 2026-10-21 (PR #685). Protocol 30 from
+      ledger 65,633,432; no gap since 2026-11-20; DLQs 0. Now on ch-prod-01 (0687).
 ---
 
 # Protocol 30: Galexie bump
@@ -42,10 +48,10 @@ deploying before the vote is safe.
 
 ## Current state
 
-- Steps 1–2 done 2026-10-21: `30.0.0` (core `30.0.0-3642.0e49751aa`, contains
-  `47e46de`) in ECR as `sha256:4c75a89b…9305d84` — single-arch amd64, so the
-  ECR digest equals Hub's. Running: 29.0.0 (`sha256:5269dfd9…d495a3`).
-- Pubnet vote 2026-11-23 17:00 UTC (SDF Bell guide). Next: step 3 PR, step 4.
+- Done. `30.0.0` (core `30.0.0-3642.0e49751aa`, contains `47e46de`) pinned as
+  `sha256:4c75a89b…9305d84` (PR #685) and deployed 2026-10-21, before the vote
+  of 2026-11-23 17:00 UTC. Since 2026-12-10 the same digest runs on ch-prod-01
+  (task 0687).
 
 ## Context
 
@@ -132,17 +138,13 @@ make -C infra deploy-production-ingestion
 - After the vote: `ledgers` contiguous across the vote ledger (read-only
   `chq`), both production DLQs at 0.
 
-**Rollback** before the vote: `galexieImageTag` back to `sha256:5269dfd9…` +
-step 4. After the vote there is no Galexie rollback below core 30
-(deployment.md, "previous code has a floor").
-
 ## Acceptance Criteria
 
-- [ ] Candidate image checked: final core 30, contains `47e46de`
-- [ ] Mirrored into ECR `production-galexie`; `galexieImageTag` = the digest
+- [x] Candidate image checked: final core 30, contains `47e46de`
+- [x] Mirrored into ECR `production-galexie`; `galexieImageTag` = the digest
       read back from ECR
-- [ ] Deployed before the pubnet protocol-30 vote; lag alarm OK
-- [ ] After the vote: `ledgers` contiguous across the vote ledger, DLQs 0
+- [x] Deployed before the pubnet protocol-30 vote; lag alarm OK
+- [x] After the vote: `ledgers` contiguous across the vote ledger, DLQs 0
 - [ ] **Docs updated** — N/A: the Galexie recipe in `docs/deployment.md`
       already describes this procedure; schema, endpoints and pipeline unchanged
 - [ ] **API types regenerated** — N/A: `crates/api`, `Cargo.*` untouched
