@@ -52,6 +52,12 @@ history:
     note: >
       02:20 UTC: 16-min stall, the session expired (step 3). 10:32 UTC: redeployed
       with credential_process; first file 39 s after the recreate, no gap.
+  - date: '2026-12-14'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      Scratch bucket gone with production-2026.12.14-1-GalexieBox. No restart
+      since 2026-12-11 10:32 UTC; 52,244 ledgers to 2026-12-14 11:05, none missing.
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -96,12 +102,10 @@ image by digest, `unless-stopped`, 120 s stop grace, 16 GiB cap, CPU weight 256.
 
 Deployed 2026-12-10: `galexie-box-stack.ts` (production only), its test.
 
-- Scratch bucket `production-galexie-box-ledgers`: out of the code 2026-12-11, gone at the next GalexieBox deploy (all 595 files in prod).
 - Trust anchor on `infra-hetzner/ca/ca.crt`, the CA stellar-x402 anchors its
   CloudWatch agent on too. It signs every service's client certificate, so the
   role trusts only CN `galexie-box-production`, through this anchor.
-- The role may Put/Get/List the production ledger bucket (and the scratch one
-  until that deploy); only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
+- The role may Put/Get/List the production ledger bucket; only from the box's IP (SSM `/soroban/production/ch-ip`). 12 h sessions.
 - Outputs (ARNs) are in the gitignored `inventory.ini` as `galexie_box_*`.
 
 ### Step 3: Credentials on the host (Ansible)
@@ -138,9 +142,8 @@ uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
 - [x] Overlap on the production bucket; `.config.json` equal, no overwrite (412)
 - [x] Galexie on the box has no route to ClickHouse (8123/9000/9363 time out)
 - [ ] ClickHouse's `mem_limit` lowered so all limits fit with x402's mainnet
-- [ ] The box alone held a night and a weekend; restart time in 0685 `notes/`
-- [ ] Scratch bucket taken out of the GalexieBox stack (decided 2026-12-11, in
-      code; deploy pending — never by deleting the stack: it holds the live role)
+- [x] The box alone held a night and a weekend; restart time in 0685 `notes/`
+- [x] Scratch bucket taken out of the GalexieBox stack (deployed 2026-12-14)
 - [x] **Docs updated** — `docs/architecture/**`, `docs/deployment.md`,
       `docs/runbooks/galexie-protocol-watch.md`
 - [x] ADR 0047 ("Galexie stays on AWS ECS Fargate") and 0062 amended for the box
