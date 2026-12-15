@@ -2,7 +2,7 @@
 id: '0687'
 title: 'FEATURE: run mainnet Galexie on ch-prod-01 for the 7-day trial (stage 1 of 0685)'
 type: FEATURE
-status: active
+status: completed
 assignee: stkrolikiewicz
 related_adr: ['0006', '0047', '0062']
 related_tasks: ['0685', '0240', '0560', '0237']
@@ -29,8 +29,7 @@ history:
   - date: '2026-12-10'
     status: active
     who: stkrolikiewicz
-    note: >
-      Decided at the 2026-12-10 daily, recorded in 0685. Steps 3–5 start.
+    note: 'Decided at the 2026-12-10 daily, recorded in 0685. Steps 3–5 start.'
   - date: '2026-12-10'
     status: active
     who: stkrolikiewicz
@@ -49,17 +48,15 @@ history:
   - date: '2026-12-11'
     status: active
     who: stkrolikiewicz
-    note: >
-      02:20 UTC: 16-min stall, the session expired (step 3). 10:32 UTC: redeployed
-      with credential_process; first file 39 s after the recreate, no gap.
+    note: '02:20 UTC: 16-min stall, the session expired (step 3). 10:32 UTC: redeployed with credential_process; first file 39 s after the recreate, no gap.'
   - date: '2026-12-14'
     status: active
     who: stkrolikiewicz
     note: 'Scratch bucket gone with production-2026.12.14-1-GalexieBox. No restart since 2026-12-11 10:32 UTC; 52,244 ledgers to 2026-12-14 11:05, none missing.'
   - date: '2026-12-15'
-    status: active
+    status: completed
     who: stkrolikiewicz
-    note: 'ClickHouse mem_limit 108g → 92g (#794), live by docker update at 14:36 UTC, no restart or OOM; all limits fit (step 5).'
+    note: 'ClickHouse mem_limit 108g → 92g (#794), live by docker update at 14:36 UTC, no restart or OOM. All criteria met; stage 2 stays in 0685.'
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -71,11 +68,13 @@ ch-prod-01, and asks for a 7-day trial first: one mainnet Galexie on the box,
 writing next to the ECS one, with fail criteria. This task built it and, through
 the overlap, did the cutover too (ECS at 0); stage 2 is a later task.
 
-## Current state
+## Outcome
 
 - Since 2026-12-10 15:52 UTC the box's Galexie alone writes the production
   bucket; ECS `production-galexie-live` at `desiredCount 0` (rollback: 1 in
   `galexieDesiredCount`, 25–62 min). Measured: 0685 `notes/R-box-galexie-start-restart.md`; first night: one 16-min stall, fixed 2026-12-11 (step 3).
+- Emerged: the overlap replaced the scratch trial (step 6), so the cutover happened here.
+- Next: stage 2 (raw files off S3) is 0685's decision 1; stellar-prices-api first needs its 0367.
 
 ## Context
 
