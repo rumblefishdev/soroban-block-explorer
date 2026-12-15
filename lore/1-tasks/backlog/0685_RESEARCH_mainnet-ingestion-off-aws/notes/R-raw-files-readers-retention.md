@@ -56,7 +56,22 @@ working too, with a margin of only ~2 days over a 4-week-old backup.
 - Bytes differ. 40 ledgers spread evenly over 62,528,000–65,800,000 were compared
   after decoding: 38 are equal except the order of ledger-entry changes and the
   diagnostic `core_metrics invoke_time_nsecs` value; 2 (protocol 30) could not be
-  decoded by the local CLI. A sample, not the population.
+  decoded by the local CLI. Only changes of different entries swap places; each
+  entry's own changes keep their order (checked on ledger 62,535,000).
+- **Explorer rows are equal (2026-12-15).** The explorer's own `parse_ledger`
+  and row staging (`prepare_with_sac_overrides`, inputs as `backfill-runner`
+  passes them) ran on both files of 80,000 ledgers: stellar-prices-api 0365's
+  8 windows of 10,000 between 62,530,000 and 65,989,999, protocol 30 included.
+  Every table's rows are equal, compared as sets; no ledger failed to decode.
+  - The parse output does differ, in fields no row carries: `transactions`
+    (in the ledger inspected, only `result_meta_xdr`, which is not written to
+    ClickHouse; the API reads it from the lake) and `account_states` (the order
+    of an account's balances, written one row per balance).
+  - No table stores the order of ledger-entry changes: `change_index` is
+    computed and never written; extractors pair changes by entry key.
+  - Not covered: inputs read from ClickHouse (SAC map, prior contract
+    verdicts and rows, contract metadata) were empty on both sides, and the
+    ledgers outside the 8 windows.
 
 ## What changes with a lifecycle
 

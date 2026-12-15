@@ -94,8 +94,8 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
    files already there); delete right after both readers passed (a cleaner
    reading two cursors from ClickHouse, small extra gain); keep forever (files
    stay in S3: on the box they would fill the free disk in 1–2 months). No
-   reader of old files was found; 38 of 40 sampled ledgers decode equal to the
-   lake. 30 days covers the oldest ClickHouse backup (weekly, 4 kept) by ~2 days.
+   reader of old files was found; explorer rows from the lake equal ours over
+   80,000 ledgers. 30 days covers the oldest ClickHouse backup (weekly, 4 kept) by ~2 days.
    Recommended: 30 days, applicable now, before any move. **stellar-prices-api
    (its 0359): 35 days until its 0366 ships, then none** (it then reads gaps from the lake). **On the box
    (stage 2): a few days, a buffer for a stalled reader**; older restores and a lost box read the lake, so Galexie restarts at the tip (`notes/R-stage-2-retention-restore.md`).

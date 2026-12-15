@@ -50,11 +50,9 @@ A few days covers both with margin.
 
 - **Explorer:** `backfill-runner` (public lake only), run by hand on the box,
   then the steps of `docs/backfills.md` § After any backfill.
-  - Lake equality is shown only on a sample. 38 of 40 sampled ledgers decode
-    equal, except the order of ledger-entry changes and
-    `core_metrics invoke_time_nsecs` (`R-raw-files-readers-retention.md`).
-  - Rows were not compared one by one. Whether any explorer table stores the
-    order of ledger-entry changes is not checked.
+  - Its rows from the lake equal ours over 80,000 ledgers; no table stores
+    the order of ledger-entry changes, the one way the files differ besides a
+    diagnostic timing (`R-raw-files-readers-retention.md`).
 - **stellar-prices-api:** automatic, in the processor.
   - Its 0366 `FallbackFetcher` reads its primary source first (in stage 2,
     the store on the box) and the lake second.
