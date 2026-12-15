@@ -57,6 +57,9 @@ A few days covers both with margin.
   - Its 0366 `FallbackFetcher` reads its primary source first (in stage 2,
     the store on the box) and the lake second.
   - Its 0365 compared rows over 80,000 ledgers: equal.
+  - It still needs the bucket itself: its runs are woken by the bucket's S3
+    events, and a missing bucket fails a run before the lake is asked. Its 0367
+    changes both; the bucket goes only after it ships.
 
 ## Not known
 

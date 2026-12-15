@@ -116,8 +116,8 @@ Then:
   digest. ADR 0062 amended 2026-12-11.
 - **Cutover:** both exporters on one bucket (`append` uses conditional PUT, so
   duplicates are refused), then ECS `desiredCount 0` as the rollback.
-- **stellar-prices-api** (stage 2): it takes the bucket from SSM
-  `/platform/{env}/*` and is woken by SNS → SQS; it already has a local-disk fetcher.
+- **stellar-prices-api** (stage 2): it takes the bucket from SSM `/platform/{env}/*`, is woken by
+  its S3 events (SNS → SQS) and fails on a missing bucket; its 0367 changes both first.
 - ADR 0047 point 3 amended 2026-12-11; ADR 0006 waits for decision 2.
 
 ## Related tasks
