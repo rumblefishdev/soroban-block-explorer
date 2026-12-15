@@ -97,8 +97,8 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
    reader of old files was found; 38 of 40 sampled ledgers decode equal to the
    lake. 30 days covers the oldest ClickHouse backup (weekly, 4 kept) by ~2 days.
    Recommended: 30 days, applicable now, before any move. **stellar-prices-api
-   (2026-12-14, its 0359): 35 days until its 0366 ships, then a few days**: until then it
-   refills a restored `prices` only from kept files (oldest backup ~35 days); 0366 reads gaps from the public lake (0365: equal rows).
+   (2026-12-14, its 0359): 35 days until its 0366 ships, then none**: until then it refills
+   a restored `prices` only from kept files (oldest backup ~35 days); 0366 reads gaps from the public lake (0365: equal rows), so the S3 bucket can go in stage 2.
 3. **When does the 7-day trial run?** _Replaced 2026-12-10 (0687): overlap with
    ECS on the production bucket; restart ~21 min, a clean recreate 39 s (`notes/R-box-galexie-start-restart.md`)._ One mainnet
    Galexie on the box, memory cap ≤16 GiB, low CPU weight, persistent volume.
