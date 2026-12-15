@@ -15,7 +15,8 @@ history:
 # Stage 2: retention on the box, and where a restore reads from
 
 **Answer:** on the box, keep files only as a buffer for a stalled reader: a
-few days. A restore older than that, and the loss of the box, read the public
+few days. _Decided 2026-12-15: 14 days, so a restore from the newest backup
+reads locally (README, decision 2)._ A restore older than that, and the loss of the box, read the public
 lake. The explorer reads it through `backfill-runner`, stellar-prices-api
 through its ledger processor's fallback (its 0366). So after losing the box,
 Galexie can restart at the tip.

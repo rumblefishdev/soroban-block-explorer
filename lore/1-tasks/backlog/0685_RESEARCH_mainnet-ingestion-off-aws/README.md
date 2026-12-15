@@ -50,7 +50,7 @@ with the open decisions below taken and a build plan split into PRs.
   disk IO and file-reader research (`notes/`).
 - In force: the decisions in the table below.
 - Stage 1 done (task 0687, closed 2026-12-15): since 2026-12-10 15:52 UTC the box's Galexie
-  alone writes `production-stellar-ledger-data`, ECS at 0. Stage 2 decided 2026-12-15. Next: decision 2, then its build plan.
+  alone writes `production-stellar-ledger-data`, ECS at 0. Stage 2 and retention decided 2026-12-15. Next: the stage-2 build plan.
 
 ## Goal and scope
 
@@ -65,15 +65,16 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
 
 ## Decisions so far
 
-| Decision                                                                                    | Why                                                                                                                                                                   |
-| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Galexie runs on ch-prod-01, not on ECS and not on a separate server.                        | Largest cost item; the box has the room (`notes/R-capacity-ch-prod-01.md`).                                                                                           |
-| No data-lake fallback for mainnet ingestion.                                                | Galexie caught up by itself after both long stalls; `ledgers` 50,457,424–65,802,787 has 0 gaps.                                                                       |
-| Mainnet first; testnet decided after the mainnet plan.                                      | Cost sits on mainnet; testnet reads the public lake and works.                                                                                                        |
-| Build now, before x402's mainnet facilitator (daily 2026-12-10).                            | 0171 still waits on 0038, 0121, 0100, 0010; a trial without mainnet's unit on the box measures Galexie alone. Replaces "build after the x402 facilitator milestones". |
-| Stage 1 first: Galexie only, files stay in S3, indexers stay Lambdas.                       | Readers stay in AWS; Galexie's compute is ~90% of what the move saves. Stage 2 decided after the trial.                                                               |
-| Stage 2 goes ahead: files, indexers and enrichment on the box (2026-12-15, stkrolikiewicz). | The plan was two stages; stage 1 held (task 0687).                                                                                                                    |
-| Rejected: indexers on the box with files left in S3.                                        | Egress for every file read (prices re-reads ~6–7×) costs more than the move saves (`notes/R-cost-shares.md`).                                                         |
+| Decision                                                                                      | Why                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Galexie runs on ch-prod-01, not on ECS and not on a separate server.                          | Largest cost item; the box has the room (`notes/R-capacity-ch-prod-01.md`).                                                                                             |
+| No data-lake fallback for mainnet ingestion.                                                  | Galexie caught up by itself after both long stalls; `ledgers` 50,457,424–65,802,787 has 0 gaps.                                                                         |
+| Mainnet first; testnet decided after the mainnet plan.                                        | Cost sits on mainnet; testnet reads the public lake and works.                                                                                                          |
+| Build now, before x402's mainnet facilitator (daily 2026-12-10).                              | 0171 still waits on 0038, 0121, 0100, 0010; a trial without mainnet's unit on the box measures Galexie alone. Replaces "build after the x402 facilitator milestones".   |
+| Stage 1 first: Galexie only, files stay in S3, indexers stay Lambdas.                         | Readers stay in AWS; Galexie's compute is ~90% of what the move saves. Stage 2 decided after the trial.                                                                 |
+| Stage 2 goes ahead: files, indexers and enrichment on the box (2026-12-15, stkrolikiewicz).   | The plan was two stages; stage 1 held (task 0687).                                                                                                                      |
+| Raw files: 30 days in S3 until stage 2, then 14 days on the box (2026-12-15, stkrolikiewicz). | 30 days covers the oldest weekly backup; 14 days a restore from the newest, read locally; older restores read the lake. 14 days is ~43 GB, ~11 months to the 80% alert. |
+| Rejected: indexers on the box with files left in S3.                                          | Egress for every file read (prices re-reads ~6–7×) costs more than the move saves (`notes/R-cost-shares.md`).                                                           |
 
 ## Open decisions, in order (recommendations are the researcher's)
 
@@ -83,7 +84,8 @@ for the single ClickHouse host (separate; it weighs more once Galexie shares it)
    passed the conditional-PUT test). Estimated in November
    (`notes/R-cost-shares.md`): Galexie alone ~152 USD a month (~55%),
    everything ~193 (~70%). Needs stellar-prices-api's 0367 first.
-2. **Clean up indexed raw files: keep 30 days?** Today nothing is deleted
+2. **Clean up indexed raw files: keep 30 days?** _Decided (table above): 30 days
+   in S3, applied once stellar-prices-api's 0366 is deployed; 14 days on the box._ Today nothing is deleted
    (ADR 0006; its own cost trigger is being crossed about now): 615 GB,
    +~92 GB a month. Options: 30-day lifecycle (its first run also removes the
    files already there); delete right after both readers passed (a cleaner
@@ -113,7 +115,7 @@ Then:
   duplicates are refused), then ECS `desiredCount 0` as the rollback.
 - **stellar-prices-api** (stage 2): it takes the bucket from SSM `/platform/{env}/*`, is woken by
   its S3 events (SNS → SQS) and fails on a missing bucket; its 0367 changes both first.
-- ADR 0047 point 3 amended 2026-12-11; ADR 0006 waits for decision 2.
+- ADR 0047 point 3 amended 2026-12-11; ADR 0006 is amended by the lifecycle's build task.
 
 ## Related tasks
 
