@@ -50,7 +50,7 @@ with the open decisions below taken and a build plan split into PRs.
   disk IO and file-reader research (`notes/`).
 - In force: the decisions in the table below.
 - Stage 1 done (task 0687, closed 2026-12-15): since 2026-12-10 15:52 UTC the box's Galexie
-  alone writes `production-stellar-ledger-data`, ECS at 0. Stage 2 and retention decided 2026-12-15. Next: the stage-2 build plan.
+  alone writes `production-stellar-ledger-data`, ECS at 0. Stage 2 and retention decided 2026-12-15. Build plan: `notes/G-stage-2-build-plan.md`; next, its tasks.
 
 ## Goal and scope
 
@@ -129,7 +129,8 @@ Then:
 - [ ] Every open decision above is taken and recorded here.
 - [ ] stellar-prices-api agreed to the retention and, for stage 2, its changes.
 - [ ] The 7-day trial ran; result in `notes/`.
-- [ ] A build plan exists: tasks, PR split, cutover and rollback steps.
+- [x] A build plan exists: tasks, PR split, cutover and rollback steps
+      (`notes/G-stage-2-build-plan.md`).
 - [ ] **Docs updated** — N/A for this planning task; the build tasks update
       `docs/architecture/**`, ADR 0006, ADR 0047 and ADR 0062.
 - [ ] **API types regenerated** — N/A — nothing under `crates/api/**`,
@@ -142,6 +143,6 @@ Then:
 - `notes/R-galexie-storage-restart-resume.md` — backends, restart, resume, protocol votes; `notes/R-box-galexie-start-restart.md` — start, restart and overlap on the box, measured.
 - `notes/R-raw-files-readers-retention.md` — readers, lake equality, retention.
 - `notes/R-premise-attack-and-from-scratch.md` — independent review, from-scratch design.
-- `notes/G-diagrams.md` — today, stage 1, stage 2.
+- `notes/G-diagrams.md` — today, stage 1, stage 2; `notes/G-stage-2-build-plan.md` — tasks, PRs, cutover, rollback.
 - `notes/R-related-work.md` — related tasks in three projects, alternatives not chosen, constraints.
 - `notes/R-disk-retention-local-store.md` — disk growth and 80% horizon, no add-ons (auction), 14 vs 30 days, local S3 store tested (versitygw).
