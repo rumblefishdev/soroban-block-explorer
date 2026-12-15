@@ -55,9 +55,11 @@ history:
   - date: '2026-12-14'
     status: active
     who: stkrolikiewicz
-    note: >
-      Scratch bucket gone with production-2026.12.14-1-GalexieBox. No restart
-      since 2026-12-11 10:32 UTC; 52,244 ledgers to 2026-12-14 11:05, none missing.
+    note: 'Scratch bucket gone with production-2026.12.14-1-GalexieBox. No restart since 2026-12-11 10:32 UTC; 52,244 ledgers to 2026-12-14 11:05, none missing.'
+  - date: '2026-12-15'
+    status: active
+    who: stkrolikiewicz
+    note: 'ClickHouse mem_limit 108g → 92g in the repo; all limits fit (step 5).'
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -123,12 +125,10 @@ Probe (12-10, before the overlap): list 200, delete 403, production bucket 403.
 In the same role: `docker-compose.galexie.yml` (root-owned) and `galexie.env` in
 `/srv/app`; `docker compose up` only with `galexie_box_running=true`.
 
-### Step 5: Lower ClickHouse's memory ceiling (no restart)
+### Step 5: Lower ClickHouse's memory limits
 
-Lowered `max_server_memory_usage` 100 → 85 GiB on 2026-12-10 with a config
-reload, no restart (`--tags ch_config`); the limits and the measurements behind it
-are in 0685 `notes/R-box-clickhouse-memory-ceiling.md`. `mem_limit` follows at a
-planned ClickHouse restart.
+`max_server_memory_usage` 100 → 85 GiB live on 2026-12-10; `mem_limit` 108g →
+92g on 2026-12-15. Budget: 0685 `notes/R-box-clickhouse-memory-ceiling.md`.
 
 ### Step 6: The trial
 
@@ -147,4 +147,4 @@ uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
 - [x] **Docs updated** — `docs/architecture/**`, `docs/deployment.md`,
       `docs/runbooks/galexie-protocol-watch.md`
 - [x] ADR 0047 ("Galexie stays on AWS ECS Fargate") and 0062 amended for the box
-- [ ] **API types regenerated** — N/A — nothing under `crates/api/**`
+- [x] **API types regenerated** — N/A — nothing under `crates/api/**`

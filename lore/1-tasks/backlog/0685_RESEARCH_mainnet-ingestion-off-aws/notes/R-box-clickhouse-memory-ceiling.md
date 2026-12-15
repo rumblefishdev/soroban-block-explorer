@@ -39,3 +39,19 @@ Deployed 2026-12-10 with `--tags ch_config`: `system.server_settings` shows
 Open (Oskar's review of PR #789, 2026-12-11): the cgroup limits still add up
 past the host, so the acceptance criterion "limits fit" holds only through the
 internal ceiling until `mem_limit` comes down.
+
+## `mem_limit` (2026-12-15)
+
+`mem_limit` 108g → 92g: the 85 GiB ceiling plus 7 GiB for memory ClickHouse does
+not track (8 GiB at 100/108). Container limits then sum to ~114.7 GiB with x402's
+mainnet: ClickHouse 92, Galexie 16, x402 ~3.4 (9 containers, plus ~3 for its
+mainnet), Caddy 0.25. That leaves ~11 GiB for the host, which used ~3 GiB outside
+containers (`free` used minus the containers' anonymous memory).
+
+Measured before (2026-12-15): ClickHouse's cgroup at ~97 GiB of 108, of which
+anonymous 2.7 GiB and page cache ~92 GiB (inactive ~49). At 92g the kernel
+reclaims that cache; nothing else changes.
+
+Apply: `docker update --memory 92g app-clickhouse-1` sets it live, without a
+restart; the next `--tags app` run recreates the container from the compose file
+anyway (~30 s ClickHouse restart), so that run belongs in a quiet hour.
