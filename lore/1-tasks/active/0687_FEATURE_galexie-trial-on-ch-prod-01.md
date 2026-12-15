@@ -59,7 +59,7 @@ history:
   - date: '2026-12-15'
     status: active
     who: stkrolikiewicz
-    note: 'ClickHouse mem_limit 108g → 92g in the repo; all limits fit (step 5).'
+    note: 'ClickHouse mem_limit 108g → 92g (#794), live by docker update at 14:36 UTC, no restart or OOM; all limits fit (step 5).'
 ---
 
 # Run mainnet Galexie on ch-prod-01 for the 7-day trial
@@ -141,7 +141,7 @@ uploads lag, ClickHouse inserts or the facilitator slow down. A restart takes
 
 - [x] Overlap on the production bucket; `.config.json` equal, no overwrite (412)
 - [x] Galexie on the box has no route to ClickHouse (8123/9000/9363 time out)
-- [ ] ClickHouse's `mem_limit` lowered so all limits fit with x402's mainnet
+- [x] ClickHouse's `mem_limit` lowered so all limits fit with x402's mainnet
 - [x] The box alone held a night and a weekend; restart time in 0685 `notes/`
 - [x] Scratch bucket taken out of the GalexieBox stack (deployed 2026-12-14)
 - [x] **Docs updated** — `docs/architecture/**`, `docs/deployment.md`,
