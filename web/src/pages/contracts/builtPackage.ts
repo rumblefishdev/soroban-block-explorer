@@ -50,11 +50,12 @@ export function builtLibs(
   return libs;
 }
 
-/** `null` for a manifest that is not valid TOML: cargo refuses it too. */
+/** `null` for a manifest that cannot be read as TOML. */
 function readManifest(file: SourceFile): Manifest | null {
   if (file.content == null) return null;
   try {
-    return parse(file.content) as Manifest;
+    // Cargo accepts a leading byte order mark, the TOML reader does not.
+    return parse(file.content.replace(/^\uFEFF/, '')) as Manifest;
   } catch {
     return null;
   }

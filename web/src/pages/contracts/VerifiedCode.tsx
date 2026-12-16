@@ -456,8 +456,7 @@ function ArchiveFiles({
       {libs.length > 1 && (
         <Alert severity="warning">
           The verifier does not say which of these files it built:{' '}
-          {libs.map((lib) => revealHidden(lib.path)).join(', ')}. The first one
-          is open.
+          {libs.map((lib) => revealHidden(lib.path)).join(', ')}
         </Alert>
       )}
       <SourceBrowser files={files} built={libs[0]} />

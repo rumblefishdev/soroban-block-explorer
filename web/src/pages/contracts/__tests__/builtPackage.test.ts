@@ -77,6 +77,14 @@ describe('builtLibs', () => {
     }
   );
 
+  it('reads a manifest that starts with a byte order mark', () => {
+    const files = [
+      file('a/Cargo.toml', '\uFEFF[package]\nname = "token"\n'),
+      file('a/src/lib.rs'),
+    ];
+    expect(paths(files, 'token')).toEqual(['a/src/lib.rs']);
+  });
+
   it('takes the package at the root when the recipe names no folder', () => {
     const files = [...pkg('', 'token'), ...pkg('backup/', 'token')];
     expect(paths(files, 'token')).toEqual(['src/lib.rs']);

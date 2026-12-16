@@ -257,6 +257,9 @@ describe('VerifiedCode tab', () => {
     const note = await screen.findByText(/which of these files it built/);
     expect(note).toHaveTextContent('source/old/src/lib.rs');
     expect(note).toHaveTextContent('source/token/src/lib.rs');
+    // Any of them can be open: the address or a click chooses.
+    expect(note).not.toHaveTextContent(/is open/);
+    expect(screen.getByText('source/old/src/lib.rs')).toBeInTheDocument();
   });
 
   it('says so when the built package is not found', async () => {
