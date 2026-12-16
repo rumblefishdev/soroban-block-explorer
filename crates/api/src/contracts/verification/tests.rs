@@ -14,6 +14,7 @@ use wiremock::matchers::{method, path as url_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::runtime_enrichment::source_verification::SourceVerificationFetcher;
 use crate::runtime_enrichment::{self, RuntimeEnrichment};
 
 /// A real testnet contract id — the handlers validate the StrKey.
