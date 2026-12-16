@@ -289,7 +289,7 @@ export default function PrivacyPolicyPage() {
           When you open the Verified Code tab of a contract, your browser
           downloads the source archive directly from the verifier that published
           it, such as BlockSmith. The verifier may therefore receive your IP
-          address and browser information.
+          address, browser information and the request for that archive.
         </p>
 
         <h2>7. Hosting and Infrastructure</h2>
