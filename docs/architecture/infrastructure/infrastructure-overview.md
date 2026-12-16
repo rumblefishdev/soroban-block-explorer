@@ -335,14 +335,17 @@ multi-region failover plan.
 **Box store — versitygw on `ch-prod-01` (stage 2 of 0685, task 0690)**
 
 - an S3-compatible server (versitygw v1.11.0, `posix` backend) for the raw
-  ledger files once they leave S3; empty until Galexie writes to it (0691)
+  ledger files once they leave S3; empty until Galexie writes to it (0691,
+  cutover step 3, after its readers)
 - its own Compose project (`docker-compose.versitygw.yml`), deployed by the
   Ansible role `versitygw` (`site.yml --tags versitygw`); network pinned to
   `172.31.201.16/28`, outside ClickHouse's trusted `172.30.0.0/16`; port
   7070 on `127.0.0.1` only
 - objects are plain files under `/var/lib/versitygw/<bucket>/` on the box's
-  disk, written through a temp file, so a reader never sees half an object;
-  conditional PUT (`If-None-Match: *`) as Galexie's `append` needs
+  disk, written through a temp file, so a reader never sees half an object,
+  and fsynced before the PUT is answered (`VGW_FSYNC`), so an acknowledged
+  file survives a power cut; conditional PUT (`If-None-Match: *`) as
+  Galexie's `append` needs
 - one bucket, `stellar-ledger-data`; root keys made on the box in
   `/etc/versitygw/root.env` (root `0600`), never leaving it
 - retention: a daily cron (`/usr/local/bin/versitygw-cleanup`) removes files
