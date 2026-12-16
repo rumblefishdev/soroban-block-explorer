@@ -2,7 +2,8 @@
 id: '0691'
 title: 'FEATURE: mirror the box store to S3, then switch Galexie to the box store (cutover step 1)'
 type: FEATURE
-status: backlog
+status: active
+assignee: stkrolikiewicz
 related_adr: ['0006', '0062']
 related_tasks: ['0685', '0690', '0696']
 tags: [priority-high, effort-small, infra-hetzner, galexie, ingestion]
@@ -12,6 +13,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: 'Filed from 0685 stage 2 build plan, task 2.'
+  - date: '2026-12-16'
+    status: active
+    who: stkrolikiewicz
+    note: 'Started after 0690 (versitygw live on the box, #797 merged).'
 ---
 
 # FEATURE: mirror the box store to S3; Galexie to the box store
@@ -25,7 +30,8 @@ switches from S3 to the box store: cutover step 1 of the plan.
 
 ## Current state
 
-- Next: needs 0690.
+- Done: 0690, versitygw on the box (#797).
+- Next: the mirror's design.
 - In force: Galexie's role already may Put, Get and List on the bucket
   (`infra/src/lib/stacks/galexie-box-stack.ts`).
 
