@@ -1,5 +1,6 @@
 # versitygw on ch-prod-01: the S3-compatible store for raw ledger files in
-# stage 2 of 0685 (task 0690). Nothing writes to it until 0691 moves Galexie.
+# stage 2 of 0685 (task 0690). Nothing writes to it until Galexie moves to
+# it (0691, cutover step 3), once no reader needs the S3 bucket.
 #
 # Its own Compose project, apart from ClickHouse and Galexie. On the box,
 # in /srv/app, with sudo: compose reads the root-only root.env on every
@@ -12,12 +13,20 @@
 #   versitygw v1.11.0 passed that test, MinIO is archived (0685,
 #   R-disk-retention-local-store.md). Objects are plain files under
 #   /var/lib/versitygw/<bucket>/<key>, written through a temp file, so a
-#   reader never sees half an object, and the 14-day cleanup is a `find`
-#   on the host (role `versitygw`).
+#   running reader never sees half an object, and the 14-day cleanup is a
+#   `find` on the host (role `versitygw`).
+# - **fsync on** (`VGW_FSYNC`): a PUT is answered only once the file, its
+#   metadata and its directory entries are on disk. Off (v1.11.0's default),
+#   ext4 can commit a new file's name before its data, so a power cut can
+#   leave a newest ledger of zeros under its final key, which Galexie,
+#   resuming after it, never rewrites (v1.11.0 `cmd/internal/gwcli/posix.go`,
+#   `backend/posix/fsync.go`). One ~200 KB PUT every ~5 s: p50 2.6 ms with
+#   and without it, two `fsync` calls each (strace, 2026-12-16).
 # - **Own network, pinned outside 172.30.0.0/16.** ClickHouse's service
 #   users trust that range without a password. 172.31.201.0/28 is
-#   Galexie's; this takes the next /28. Its writers and readers (Galexie,
-#   the mirror, the indexers) join this network in their own tasks.
+#   Galexie's; this takes the next /28. Its writer and readers (Galexie,
+#   the explorer indexer, prices' processor if it moves) join this network
+#   in their own tasks (0691, 0694).
 # - **Port on 127.0.0.1 only**, for the host's tools: the role's bucket
 #   check and the tests. Nothing outside the box reaches it.
 # - **Root keys from a file made on the box** (/etc/versitygw/root.env,
@@ -43,6 +52,7 @@ services:
       VGW_PORT: ':7070'
       VGW_HEALTH: /health
       VGW_QUIET: 'true'
+      VGW_FSYNC: 'true'
     env_file:
       - /etc/versitygw/root.env
     ports:
