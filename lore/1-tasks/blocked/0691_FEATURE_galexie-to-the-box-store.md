@@ -72,11 +72,15 @@ to ClickHouse (estimate), both gone on the box; prices re-reads each file
    `GALEXIE_ENDPOINT_URL`, region `us-east-1`: versitygw accepts only its own
    `VGW_REGION`, unset here, v1.11.0 `cmd/versitygw/main.go`), Galexie on
    versitygw's network with its root keys, `site.yml` running role
-   `versitygw` before `galexie`. Not its mirror, its `depends_on` on the
+   `versitygw` before `galexie`. #799 joins that network in S3 mode too, so a
+   rollback fails if the network is gone (Oskar's review): put the box-store
+   parts in an override file that only box mode passes. Not its mirror, its `depends_on` on the
    mirror's seed, its metric or its rule: `production-ingestion-stall` covers
    a stall (ADR 0062, amendment of 2026-12-11).
 2. The switch, one window: stop Galexie; seed the box store with S3's newest
-   ledger by a one-off copy as Galexie's role (`credential_process`), keeping
+   ledger, the newest key of Galexie's own pattern
+   (`[0-9A-F]{8}--N-N/[0-9A-F]{8}--N.xdr.zst`, so a stray key sorting before
+   `F` is never taken for it), by a one-off copy as Galexie's role (`credential_process`), keeping
    its metadata and Content-Type; start Galexie on the box store; re-point the
    box readers to versitygw. If the core's last closed ledger is that newest
    file, Galexie resumes from its own state (39 s once, 2026-12-11);
@@ -97,6 +101,9 @@ Learned in #799, for the switch: compose on the Galexie project then needs
 `sudo` (root-only `root.env`); a versitygw recreate refuses Galexie's uploads,
 so it may restart and lose minutes; Galexie's SDK wrote `.config.json`,
 listed and resumed against versitygw (2026-12-16), a ledger upload untried.
+Oskar checked upstream: `endpoint_url = ""` leaves the SDK on AWS (it sets
+`BaseEndpoint` only when non-empty), and a ledger put twice is a logged skip
+(`PutFileIfNotExists`).
 
 ## Acceptance Criteria
 
@@ -106,6 +113,8 @@ listed and resumed against versitygw (2026-12-16), a ledger upload untried.
 - [ ] Switch and rollback written in `infra-hetzner/README.md`
 - [ ] **Docs updated** — `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`
       and `docs/architecture/infrastructure/infrastructure-overview.md`
-      (so far: the box store's fsync and its place in the order)
+      (so far: the box store's fsync and its place in the order);
+      `docs/deployment.md` § Galexie: the box store, `sudo`, a link to the
+      README's switch
 - [ ] **API types regenerated** — N/A — nothing under `crates/api/**`,
       `Cargo.{toml,lock}` or `libs/api-types/**`.
