@@ -825,15 +825,32 @@ proportional to repo size (hours on this dataset) and holds
 the repo lock the whole time. Acceptable for a controlled
 maintenance window; not for rapid incident response.
 
+### versitygw (box store, task 0690)
+
+S3-compatible store for raw ledger files in stage 2 of 0685; deploy with
+`ansible-playbook -i inventory.ini site.yml --tags versitygw`. Port 7070 on
+`127.0.0.1` only; root keys in `/etc/versitygw/root.env` (made on the box);
+objects are plain files under `/var/lib/versitygw/<bucket>/`. A daily cron
+(`/usr/local/bin/versitygw-cleanup`) keeps 14 days and never deletes the
+highest ledger, Galexie's resume point. Compose commands on this project
+need `sudo` (`sudo docker compose -f docker-compose.versitygw.yml ps` in
+`/srv/app`): compose reads the root-only `root.env` on every command. A
+request from the box, keys on stdin:
+
+```bash
+sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" | curl -sS -K - --aws-sigv4 aws:amz:us-east-1:s3 http://127.0.0.1:7070/stellar-ledger-data?max-keys=5'
+```
+
 ### Logs
 
-| What           | Where                                               |
-| -------------- | --------------------------------------------------- |
-| Caddy access   | `docker logs caddy` (JSON, structured)              |
-| CH server      | `docker logs clickhouse` + `/srv/clickhouse-logs/`  |
-| Sidecar init   | `docker logs db-clickhouse-init`                    |
-| Backup cron    | `/var/log/ch-backup.log` (rotated weekly, 26 weeks) |
-| fail2ban / ufw | `journalctl -u fail2ban -u ufw`                     |
+| What              | Where                                               |
+| ----------------- | --------------------------------------------------- |
+| Caddy access      | `docker logs caddy` (JSON, structured)              |
+| CH server         | `docker logs clickhouse` + `/srv/clickhouse-logs/`  |
+| Sidecar init      | `docker logs db-clickhouse-init`                    |
+| Backup cron       | `/var/log/ch-backup.log` (rotated weekly, 26 weeks) |
+| fail2ban / ufw    | `journalctl -u fail2ban -u ufw`                     |
+| versitygw cleanup | `/var/log/versitygw-cleanup.log` (a line a run)     |
 
 ## Future work (out of scope for the current task)
 

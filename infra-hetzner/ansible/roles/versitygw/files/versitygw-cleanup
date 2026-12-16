@@ -1,0 +1,41 @@
+#!/bin/bash
+# Managed by Ansible (role versitygw, task 0690).
+#
+#   versitygw-cleanup <bucket directory> <days>
+#
+# Removes raw ledger files older than <days> from the box store, never the
+# highest ledger: Galexie resumes at the highest key + 1, and with no file at
+# all it starts over at START (0685, R-galexie-storage-restart-resume.md). So
+# a Galexie stalled past <days> keeps its resume point.
+#
+# The files are versitygw's objects as plain files (posix backend), so
+# deleting them here is deleting the objects. Empty partition directories go
+# too; .sgwtmp is versitygw's own. Every run writes one line.
+#
+# ponytail: sorts every key once a run (~240k at 14 days); fine while the
+# store holds days, not years.
+set -euo pipefail
+
+dir=${1:?bucket directory}
+days=${2:?days}
+now() { date -u +%FT%TZ; }
+trap 'echo "$(now) failed at line $LINENO" >&2' ERR
+
+[ -d "$dir" ] || { echo "$(now) $dir is missing" >&2; exit 1; }
+
+# Galexie's keys invert the ledger in hex (partition and file), so they sort
+# highest ledger first. sed, not head: it reads to the end, so sort never
+# dies of SIGPIPE under pipefail.
+highest=$(find "$dir" -type f -name '*.xdr.zst' | LC_ALL=C sort | sed -n 1p)
+if [ -z "$highest" ]; then
+  echo "$(now) no ledger files, nothing to remove"
+  exit 0
+fi
+
+removed=$(find "$dir" -type f -name '*.xdr.zst' -mmin +$((days * 1440)) ! -samefile "$highest" -print -delete | wc -l)
+echo "$(now) removed $removed files older than $days days; kept the highest ledger: $highest"
+
+# A partition versitygw writes into between the -empty test and the removal
+# is not empty any more; that is no failure.
+find "$dir" -mindepth 1 -type d -empty ! -name .sgwtmp -delete ||
+  echo "$(now) some empty partitions were not removed" >&2
