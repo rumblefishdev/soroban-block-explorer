@@ -34,7 +34,8 @@ export async function download(
   onProgress: (progress: DownloadProgress) => void
 ): Promise<Uint8Array<ArrayBuffer>> {
   // The API checked that this address is on the verifier's host; a redirect
-  // could lead off it. `no-referrer` keeps our address out of the request.
+  // could lead off it. `no-referrer` keeps the contract page out of the
+  // request; the browser still names our site.
   const response = await fetch(url, {
     redirect: 'error',
     referrerPolicy: 'no-referrer',

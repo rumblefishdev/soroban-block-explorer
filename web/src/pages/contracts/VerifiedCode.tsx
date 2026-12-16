@@ -439,39 +439,28 @@ export function VerifiedCode({
   return (
     <Stack spacing={1.5} sx={{ p: 2 }}>
       <Toolbar verification={verification} />
-      {verification.source != null ? (
-        <>
-          <Alert
-            severity="success"
-            icon={<InfoOutlinedIcon fontSize="small" />}
-          >
+      <Alert severity="success" icon={<InfoOutlinedIcon fontSize="small" />}>
+        {verification.source != null ? (
+          <>
             Verified source — rebuilding this source reproduces the on-chain
             WASM <code>{shortHash(verification.wasm_hash)}</code> byte for byte.
-          </Alert>
-          {verification.build != null && (
-            <BuildRecipeBox
-              build={verification.build}
-              sha256={verification.source.sha256}
-            />
-          )}
-          <PublishedSource
-            key={verification.source.sha256}
-            source={verification.source}
-            build={verification.build}
-          />
-        </>
-      ) : (
-        <>
-          <Alert
-            severity="success"
-            icon={<InfoOutlinedIcon fontSize="small" />}
-          >
-            Verified — the source code is not published.
-          </Alert>
-          {verification.build != null && (
-            <BuildRecipeBox build={verification.build} />
-          )}
-        </>
+          </>
+        ) : (
+          'Verified — the source code is not published.'
+        )}
+      </Alert>
+      {verification.build != null && (
+        <BuildRecipeBox
+          build={verification.build}
+          sha256={verification.source?.sha256}
+        />
+      )}
+      {verification.source != null && (
+        <PublishedSource
+          key={verification.source.sha256}
+          source={verification.source}
+          build={verification.build}
+        />
       )}
       <Attribution verification={verification} />
     </Stack>

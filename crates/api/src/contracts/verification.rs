@@ -6,9 +6,6 @@
 //! header. The answer names the source archive; the browser downloads and
 //! unpacks it when the Verified Code tab opens (task 0688).
 
-// Helpers return the error `Response` itself, as in `common::path`.
-#![allow(clippy::result_large_err)]
-
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
@@ -17,77 +14,12 @@ use crate::common::{cache_control, errors, path};
 use crate::openapi::schemas::ErrorEnvelope;
 use crate::runtime_enrichment::source_verification::archive::{self, ArchiveError};
 use crate::runtime_enrichment::source_verification::{
-    self, Aggregate, SourceVerificationFetcher, VerificationStatus, VerifierResult, build_option,
-    report_url,
+    self, VerificationStatus, VerifierResult, build_option, report_url,
 };
 use crate::state::AppState;
 
 use super::dto::{BuildRecipe, SourceVerificationResponse, SourceVerifier, VerifiedSourceArchive};
 use super::queries;
-
-/// The contract, its current Wasm hash and the aggregator's answer for it.
-struct Lookup {
-    contract_id: String,
-    wasm_hash: String,
-    aggregate: Aggregate,
-}
-
-/// `Err` is the response to send.
-async fn lookup(
-    state: &AppState,
-    fetcher: &SourceVerificationFetcher,
-    contract_id: &str,
-) -> Result<Lookup, Response> {
-    let contract_id = &path::contract_id(contract_id)?;
-    let row = match queries::fetch_wasm_interface(&state.ch(), contract_id).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return Err(errors::not_found("contract not found")),
-        Err(e) => {
-            tracing::error!("DB error resolving wasm_hash for {contract_id}: {e}");
-            return Err(errors::internal_error(errors::DB_ERROR, "database error"));
-        }
-    };
-    let Some(wasm_hash) = row.wasm_hash else {
-        return Err(errors::not_found(
-            "contract has no wasm (SAC or pre-upload)",
-        ));
-    };
-    let aggregate = match source_verification::fetch_aggregate(fetcher, &wasm_hash).await {
-        Ok(agg) => agg,
-        Err(e) => {
-            tracing::error!(
-                "source verification lookup failed for {contract_id} ({wasm_hash}): {e}"
-            );
-            return Err(errors::internal_error(
-                errors::SOURCE_VERIFICATION_FAILED,
-                "the source verification service could not be read",
-            ));
-        }
-    };
-    Ok(Lookup {
-        contract_id: row.contract_id,
-        wasm_hash,
-        aggregate,
-    })
-}
-
-/// The page's status and the record it shows; see `source_verification::reduce`.
-fn reduce(l: &Lookup) -> Result<(VerificationStatus, Option<VerifierResult>), Response> {
-    match source_verification::reduce(&l.aggregate) {
-        Ok(reduced) => Ok(reduced),
-        Err(e) => {
-            tracing::error!(
-                "source verification answer unusable for {} ({}): {e}",
-                l.contract_id,
-                l.wasm_hash
-            );
-            Err(errors::internal_error(
-                errors::SOURCE_VERIFICATION_FAILED,
-                "the source verification service gave no usable answer",
-            ))
-        }
-    }
-}
 
 /// The verifier whose published archive the page may download, with that
 /// archive, or `None` when no verifier publishes one. Every verifier that
@@ -157,19 +89,50 @@ pub async fn get_verification(
     let Some(fetcher) = &state.runtime_enrichment.source_verification else {
         return unavailable(contract_id);
     };
-    let l = match lookup(&state, fetcher, &contract_id).await {
-        Ok(found) => found,
+    let contract_id = match path::contract_id(&contract_id) {
+        Ok(id) => id,
         Err(resp) => return resp,
     };
-    let (status, shown) = match reduce(&l) {
+    let row = match queries::fetch_wasm_interface(&state.ch(), &contract_id).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return errors::not_found("contract not found"),
+        Err(e) => {
+            tracing::error!("DB error resolving wasm_hash for {contract_id}: {e}");
+            return errors::internal_error(errors::DB_ERROR, "database error");
+        }
+    };
+    let Some(wasm_hash) = row.wasm_hash else {
+        return errors::not_found("contract has no wasm (SAC or pre-upload)");
+    };
+    let aggregate = match source_verification::fetch_aggregate(fetcher, &wasm_hash).await {
+        Ok(agg) => agg,
+        Err(e) => {
+            tracing::error!(
+                "source verification lookup failed for {contract_id} ({wasm_hash}): {e}"
+            );
+            return errors::internal_error(
+                errors::SOURCE_VERIFICATION_FAILED,
+                "the source verification service could not be read",
+            );
+        }
+    };
+    let (status, shown) = match source_verification::reduce(&aggregate) {
         Ok(reduced) => reduced,
-        Err(resp) => return resp,
+        Err(e) => {
+            tracing::error!(
+                "source verification answer unusable for {contract_id} ({wasm_hash}): {e}"
+            );
+            return errors::internal_error(
+                errors::SOURCE_VERIFICATION_FAILED,
+                "the source verification service gave no usable answer",
+            );
+        }
     };
     let mut source = None;
     let mut build = None;
     if let Some(mut r) = shown {
         // The recipe comes from the verifier whose archive is offered.
-        match archive_of(&l.aggregate.source_code_verifications) {
+        match archive_of(&aggregate.source_code_verifications) {
             Ok(Some((publisher, published))) => {
                 r = publisher.clone();
                 source = Some(published);
@@ -194,18 +157,17 @@ pub async fn get_verification(
         });
     }
     let mut resp = Json(SourceVerificationResponse {
-        contract_id: l.contract_id.clone(),
-        wasm_hash: Some(l.wasm_hash.clone()),
+        contract_id: row.contract_id,
+        wasm_hash: Some(wasm_hash),
         status,
-        checked_at: Some(l.aggregate.updated_at.clone()),
-        verifiers: l
-            .aggregate
+        checked_at: Some(aggregate.updated_at),
+        verifiers: aggregate
             .source_code_verifications
-            .iter()
+            .into_iter()
             .map(|r| SourceVerifier {
-                name: r.verifier.name.clone(),
-                url: r.verifier.url.clone(),
-                status: r.status.clone(),
+                name: r.verifier.name,
+                url: r.verifier.url,
+                status: r.status,
             })
             .collect(),
         source,

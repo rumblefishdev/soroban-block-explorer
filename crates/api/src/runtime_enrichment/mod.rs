@@ -11,8 +11,8 @@
 //!   NFT detail page (task 0195 §2d). Source-named to match the rest of
 //!   the workspace; the wire response field stays `metadata` and is
 //!   mapped at the handler boundary.
-//! - [`source_verification`] — a verifier aggregator's Query API and the
-//!   source archives it points to, for the contract page (task 0639).
+//! - [`source_verification`] — a verifier aggregator's Query API, for the
+//!   contract page (task 0639).
 
 pub mod account_sponsors;
 pub mod nft_token_uri;

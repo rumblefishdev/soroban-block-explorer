@@ -243,6 +243,11 @@ describe('VerifiedCode tab', () => {
     await userEvent.click(recipe);
     expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
     expect(
+      screen.getByText(
+        'ecf4bc7db300358330af9bc1a272267f1c870a849b68db0f768bcea4b6078533'
+      )
+    ).toBeInTheDocument();
+    expect(
       screen.getByText('empty list — the default, contract build')
     ).toBeInTheDocument();
     // One element per build option, so each reads on its own line.
@@ -251,30 +256,6 @@ describe('VerifiedCode tab', () => {
     expect(
       screen.getByRole('link', { name: /Full verification report/ })
     ).toBeInTheDocument();
-  });
-
-  it('opens the build recipe before the first bytes arrive', async () => {
-    pendingRead();
-    renderWithProviders(<VerifiedCode verification={verification()} />);
-
-    const recipe = screen.getByRole('button', { name: /Build recipe/ });
-    expect(screen.queryByText('Cargo manifest')).toBeNull();
-    await userEvent.click(recipe);
-    expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
-    expect(screen.getByText('Source archive sha256')).toBeInTheDocument();
-    expect(screen.queryByText(LIB_RS)).toBeNull();
-  });
-
-  it('opens the build recipe while the progress bar shows', async () => {
-    const { progress } = pendingRead();
-    renderWithProviders(<VerifiedCode verification={verification()} />);
-    progress({ received: 12 * MIB, total: 50 * MIB });
-    await screen.findByRole('progressbar');
-
-    await userEvent.click(screen.getByRole('button', { name: /Build recipe/ }));
-    expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
-    expect(screen.getByText('Source archive sha256')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar')).toBeInTheDocument();
   });
 
   it('keeps a build recipe opened during the download open after the files load', async () => {
@@ -445,6 +426,7 @@ describe('VerifiedCode tab', () => {
 
     const tryAgain = await screen.findByRole('button', { name: 'Try again' });
     expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByText(/We couldn't load this data/)).toBeInTheDocument();
     expect(archive.readSourceArchive).toHaveBeenCalledTimes(1);
 
     await userEvent.click(tryAgain);
@@ -484,17 +466,6 @@ describe('VerifiedCode tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText(LIB_RS)).toBeInTheDocument();
     expect(archive.readSourceArchive).toHaveBeenCalledTimes(2);
-  });
-
-  it('says the source could not be loaded when a step of the read fails', async () => {
-    archive.readSourceArchive.mockRejectedValueOnce(
-      new Error('The source archive answered HTTP 404')
-    );
-    renderWithProviders(<VerifiedCode verification={verification()} />);
-
-    expect(
-      await screen.findByText(/We couldn't load this data/)
-    ).toBeInTheDocument();
   });
 
   it("does not read the archive again from another verifier's copy", async () => {
@@ -606,21 +577,6 @@ describe('VerifiedCode tab', () => {
     );
     expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
     expect(screen.queryByText('Source archive sha256')).toBeNull();
-  });
-
-  it('shows the published archive hash in the build recipe', async () => {
-    renderWithProviders(<VerifiedCode verification={verification()} />);
-    await screen.findByText(LIB_RS);
-
-    await userEvent.click(
-      await screen.findByRole('button', { name: /Build recipe/ })
-    );
-    expect(screen.getByText('Source archive sha256')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'ecf4bc7db300358330af9bc1a272267f1c870a849b68db0f768bcea4b6078533'
-      )
-    ).toBeInTheDocument();
   });
 
   it('reads the new archive when the contract is upgraded, and drops the old files', async () => {

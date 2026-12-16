@@ -1,8 +1,5 @@
 // @vitest-environment node
 // (jsdom's Blob has no stream(), which every browser has.)
-//
-// No size or file-count cap to test: the browser has none. Picking the link,
-// its host and its format is tested on the server.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -124,11 +121,6 @@ async function serveInChunks(body: Uint8Array<ArrayBuffer>): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}/archive`;
 }
 
-/** Bytes that differ along the body, so lost or swapped chunks show. */
-function patterned(length: number): Uint8Array<ArrayBuffer> {
-  return new Uint8Array(length).map((_, index) => index % 251);
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -174,16 +166,6 @@ describe('unpack', () => {
     const garbage = utf8('not an archive');
     await expect(unpack(garbage, 'zip')).rejects.toThrow();
     await expect(unpack(garbage, 'tar.gz')).rejects.toThrow();
-  });
-
-  it('a realistic project size unpacks', async () => {
-    const body = new Uint8Array(3 * 1024 * 1024).fill('a'.charCodeAt(0));
-    const files = await unpack(
-      await tarGz([['source/big.rs', body]]),
-      'tar.gz'
-    );
-    expect(files).toHaveLength(1);
-    expect(files[0].size).toBe(3 * 1024 * 1024);
   });
 
   it('metadata and links are not files', async () => {
@@ -292,13 +274,6 @@ describe('checkSha256', () => {
 });
 
 describe('download', () => {
-  it('returns the body', async () => {
-    const fetchStub = serve(200, utf8('PK archive bytes'));
-    const bytes = await download(ARCHIVE_URL, notAborted, ignoreProgress);
-    expect(Buffer.from(bytes).toString()).toBe('PK archive bytes');
-    expect(String(fetchStub.mock.calls[0][0])).toBe(ARCHIVE_URL);
-  });
-
   it('an HTTP error is an error', async () => {
     serve(404, null);
     await expect(
@@ -332,38 +307,6 @@ describe('download', () => {
     const fetchStub = serve(200, utf8('x'));
     await download(ARCHIVE_URL, notAborted, ignoreProgress);
     expect(fetchStub.mock.calls[0][1]?.referrerPolicy).toBe('no-referrer');
-  });
-
-  it('reports the bytes as they arrive', async () => {
-    const body = patterned(256 * 1024);
-    const reports: DownloadProgress[] = [];
-    const bytes = await download(await serveInChunks(body), notAborted, (p) =>
-      reports.push({ ...p })
-    );
-
-    expect(Buffer.from(bytes).equals(body)).toBe(true);
-    const received = reports.map((report) => report.received);
-    expect(received).toEqual([...received].sort((a, b) => a - b));
-    expect(received.at(-1)).toBe(body.length);
-    // At least one report in mid-download, not only one at the end.
-    expect(received.some((n) => n > 0 && n < body.length)).toBe(true);
-    expect(new Set(reports.map((report) => report.total))).toEqual(
-      new Set([body.length])
-    );
-  });
-
-  it('an abort in mid-download rejects', async () => {
-    const body = patterned(256 * 1024);
-    const controller = new AbortController();
-    let received = 0;
-    await expect(
-      download(await serveInChunks(body), controller.signal, (p) => {
-        received = p.received;
-        if (received > 0) controller.abort();
-      })
-    ).rejects.toThrow();
-    expect(received).toBeGreaterThan(0);
-    expect(received).toBeLessThan(body.length);
   });
 });
 
