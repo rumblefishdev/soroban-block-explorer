@@ -612,7 +612,7 @@ which production holds at zero tasks as the rollback path.
 | --------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------- |
 | Stellar network peers (Galexie Captive Core)  | Live ledger data source                          | Critical — mitigated by connecting to multiple peers                                  |
 | Stellar public history archives               | Historical backfill (one-time)                   | Non-critical after backfill completes                                                 |
-| Source verification Query API (testnet only)  | Verified source on the contract page (task 0639) | Non-critical — the Verified Code tab is hidden, the error logged                      |
+| Source verification Query API                 | Verified source on the contract page (task 0639) | Non-critical — the Verified Code tab is hidden, the error logged                      |
 | Verifier's archive host (read by the browser) | Files of the verified source (task 0688)         | Non-critical — the tab shows an error with "Try again"; nothing is logged on our side |
 
 No external APIs (Horizon, Soroswap, Aquarius, Soroban RPC) are required for core

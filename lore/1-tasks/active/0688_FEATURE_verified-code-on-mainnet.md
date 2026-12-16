@@ -65,7 +65,7 @@ Measured 2026-12-16, read-only:
    applies. `GET /contracts/{id}/verified-source` is removed.
 2. `sourceVerificationApiUrl` = the production host in `testnet.json` and
    `production.json`; the infra test that forbids it on production changes.
-3. The tab's "BlockSmith" link points to the production docs page.
+3. The tab's "BlockSmith" link points to the production home page.
 
 ## Acceptance Criteria
 
