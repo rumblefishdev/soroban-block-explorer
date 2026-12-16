@@ -10,7 +10,7 @@ pub mod cache;
 pub mod dto;
 pub(crate) mod handlers;
 mod queries;
-mod verified_source;
+mod verification;
 
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -24,8 +24,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::get_contract))
         .routes(routes!(handlers::get_interface))
         .routes(routes!(handlers::get_decompiled))
-        .routes(routes!(verified_source::get_verification))
-        .routes(routes!(verified_source::get_verified_source))
+        .routes(routes!(verification::get_verification))
+        .routes(routes!(verification::get_verified_source))
         .routes(routes!(handlers::list_invocations))
         .routes(routes!(handlers::list_events))
 }

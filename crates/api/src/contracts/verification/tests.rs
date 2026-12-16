@@ -5,7 +5,7 @@
 //! API, gated on `CH_URL` like the other DB-backed tests:
 //!
 //!   CH_URL=http://localhost:8123 CH_USER=default CH_PASSWORD=… \
-//!     cargo test -p api verified_source
+//!     cargo test -p api contracts::verification
 
 use axum::body;
 use axum::http::StatusCode;
