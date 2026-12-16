@@ -57,7 +57,8 @@ export default function ContractDetailPage() {
   });
   const face = contract.data != null ? contractFace(contract.data) : null;
   // Task 0639: asked with the page — it decides whether the Verified Code tab
-  // and the header chip exist. Any answer but a verified one shows nothing.
+  // and the header chip exist. Any answer but a verified one shows nothing;
+  // a failed one shows its error in the tab (task 0688).
   const verification = useContractVerification(
     contractId,
     valid && contract.data?.wasm_hash != null
@@ -107,10 +108,9 @@ export default function ContractDetailPage() {
   // back to Interface and jumping when it lands.
   const verificationPending =
     activeKey === 'verified' && hasWasm && verification.isPending;
-  // …and one that fails (other than a 404: no such contract or no WASM)
-  // shows the error with Retry rather than a silent fallback.
+  // A failed answer (other than a 404: no such contract or no WASM) keeps the
+  // tab, with the error and Retry: a missing tab reads as "not verified".
   const verificationFailed =
-    activeKey === 'verified' &&
     hasWasm &&
     verification.isError &&
     (verification.error as { status?: number } | null)?.status !== 404;
@@ -167,15 +167,18 @@ export default function ContractDetailPage() {
                 sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}
               >
                 Verified Code
-                <Box
-                  component="span"
-                  sx={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    bgcolor: 'emerald.400',
-                  }}
-                />
+                {verified != null && (
+                  <Box
+                    component="span"
+                    data-testid="verified-dot"
+                    sx={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      bgcolor: 'emerald.400',
+                    }}
+                  />
+                )}
               </Box>
             ),
           } satisfies TabDefinition,

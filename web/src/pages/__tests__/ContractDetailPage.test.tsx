@@ -226,6 +226,7 @@ describe('ContractDetailPage source verification (task 0639)', () => {
 
       expect(screen.getByText('Verified source')).toBeInTheDocument();
       expect(within(tabs()).getByText('Verified Code')).toBeInTheDocument();
+      expect(screen.getByTestId('verified-dot')).toBeInTheDocument();
     }
   );
 
@@ -244,7 +245,35 @@ describe('ContractDetailPage source verification (task 0639)', () => {
     expect(within(tabs()).queryByText('Verified Code')).toBeNull();
   });
 
-  it('shows nothing when there is no answer (404 or an error)', () => {
+  it.each([404, 500])(
+    'a failed answer (%i) on the Interface tab: the Verified Code tab shows unless it is a 404',
+    async (status) => {
+      mockOk(makeContract({ wasm_hash: 'aa'.repeat(32) }));
+      hookMocks.useContractVerification.mockReturnValue({
+        data: undefined,
+        isPending: false,
+        isError: true,
+        error: Object.assign(new Error('boom'), { status }),
+        refetch: vi.fn(),
+      });
+      renderPage();
+
+      expect(screen.queryByText('Verified source')).toBeNull();
+      const tab = within(tabs()).queryByRole('tab', { name: /Verified Code/ });
+      if (status === 404) {
+        expect(tab).toBeNull();
+        return;
+      }
+      expect(tab).toHaveAttribute('aria-selected', 'false');
+      expect(screen.queryByTestId('verified-dot')).toBeNull();
+      await userEvent.click(screen.getByText('Verified Code'));
+      expect(
+        screen.getByRole('button', { name: 'Try again' })
+      ).toBeInTheDocument();
+    }
+  );
+
+  it('shows nothing while there is no answer', () => {
     mockOk(makeContract({ wasm_hash: 'aa'.repeat(32) }));
     answer(undefined);
     renderPage();
