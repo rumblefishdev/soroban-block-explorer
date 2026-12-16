@@ -344,6 +344,23 @@ describe('VerifiedCode tab', () => {
     expect(archive.readSourceArchive).toHaveBeenCalledTimes(2);
   });
 
+  it('"Try again" does not show the progress of the failed attempt', async () => {
+    archive.readSourceArchive.mockImplementationOnce(
+      async (_source, _signal, onProgress) => {
+        onProgress({ received: 12 * MIB, total: 50 * MIB });
+        throw new Error('boom');
+      }
+    );
+    pendingRead();
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Try again' })
+    );
+    expect(archive.readSourceArchive).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Downloading source/)).toBeNull();
+  });
+
   it('leaving the tab stops the download', async () => {
     pendingRead();
     const { unmount } = renderWithProviders(

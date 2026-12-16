@@ -329,6 +329,12 @@ describe('download', () => {
     }
   });
 
+  it('does not tell the verifier which page asked', async () => {
+    const fetchStub = serve(200, utf8('x'));
+    await download(ARCHIVE_URL, notAborted, ignoreProgress);
+    expect(fetchStub.mock.calls[0][1]?.referrerPolicy).toBe('no-referrer');
+  });
+
   it('reports the bytes as they arrive', async () => {
     const body = patterned(256 * 1024);
     const reports: DownloadProgress[] = [];

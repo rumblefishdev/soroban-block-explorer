@@ -393,7 +393,11 @@ function PublishedSource({
   const { data, isPending, error, refetch } = useQuery({
     queryKey: ['source-archive', source],
     // Passing the signal stops the download when the user leaves the tab.
-    queryFn: ({ signal }) => readSourceArchive(source, signal, setProgress),
+    queryFn: ({ signal }) => {
+      // A second attempt starts from zero, not where the first one failed.
+      setProgress(null);
+      return readSourceArchive(source, signal, setProgress);
+    },
     // The key holds the archive's sha256: its content never changes.
     staleTime: Infinity,
   });

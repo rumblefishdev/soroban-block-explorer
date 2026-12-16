@@ -82,8 +82,9 @@ The frontend is not responsible for:
 
 ## 3. Context and Responsibilities
 
-The frontend sits at the edge of the system and communicates exclusively with the custom
-REST API (axum). It never reads from the blockchain directly.
+The frontend sits at the edge of the system and reads explorer data only from the custom
+REST API (axum). It never reads from the blockchain directly. The browser also calls third
+parties itself for NFT images, Stellar federation addresses and verified source archives.
 
 Responsibility boundaries:
 
@@ -790,7 +791,7 @@ Contract details and interface.
   rebuilt to the exact on-chain WASM, read through the BlockSmith Query API
   (`/verification`, asked with the page). When the tab opens, the browser itself
   downloads the archive from the verifier's host (`sourceArchive.ts`, task 0688): no
-  redirects, sha256 compared with the published one, then `.tar.gz` (`modern-tar`) or
+  redirects, no referrer, sha256 compared with the published one, then `.tar.gz` (`modern-tar`) or
   `.zip` (`fflate`) unpacked. A progress bar shows the bytes received. Any failed step is
   the error state with "Try again", never a partial list. There is no size cap and no
   time limit, and leaving the tab stops the download. Present only for `verified` (file tree beside the code viewer, the built

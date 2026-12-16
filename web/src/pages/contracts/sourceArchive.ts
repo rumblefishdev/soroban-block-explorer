@@ -34,8 +34,12 @@ export async function download(
   onProgress: (progress: DownloadProgress) => void
 ): Promise<Uint8Array<ArrayBuffer>> {
   // The API checked that this address is on the verifier's host; a redirect
-  // could lead off it.
-  const response = await fetch(url, { redirect: 'error', signal });
+  // could lead off it. `no-referrer` keeps our address out of the request.
+  const response = await fetch(url, {
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    signal,
+  });
   if (!response.ok || response.body == null) {
     throw new Error(`The source archive answered HTTP ${response.status}`);
   }
