@@ -1,0 +1,7 @@
+---
+# versitygw on ch-prod-01 (task 0690). Its paths are fixed in
+# docker-compose.versitygw.yml and written out in the tasks.
+# The store's one bucket: Galexie's destination from 0691 on.
+versitygw_bucket: stellar-ledger-data
+# 0685 decision 2: 14 days of files on the box.
+versitygw_keep_days: 14
