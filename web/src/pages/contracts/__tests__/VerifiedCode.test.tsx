@@ -239,6 +239,51 @@ describe('VerifiedCode tab', () => {
     expect(await screen.findByText('b/src/lib.rs')).toBeInTheDocument();
   });
 
+  it('says so when two folders hold the built package', async () => {
+    const copy = (folder: string): SourceFile[] => [
+      {
+        path: `source/${folder}/Cargo.toml`,
+        size: 32,
+        content: '[package]\nname = "verified-demo"\n',
+      },
+      { path: `source/${folder}/src/lib.rs`, size: 5, content: '// x\n' },
+    ];
+    archive.readSourceArchive.mockResolvedValueOnce([
+      ...copy('old'),
+      ...copy('token'),
+    ]);
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+
+    const note = await screen.findByText(/which of these files it built/);
+    expect(note).toHaveTextContent('source/old/src/lib.rs');
+    expect(note).toHaveTextContent('source/token/src/lib.rs');
+    // Any of them can be open: the address or a click chooses.
+    expect(note).not.toHaveTextContent(/is open/);
+    expect(screen.getByText('source/old/src/lib.rs')).toBeInTheDocument();
+  });
+
+  it('says so when the built package is not found', async () => {
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+    expect(
+      await screen.findByText(/built package could not be found/)
+    ).toBeInTheDocument();
+  });
+
+  it('says nothing when the built package is known', async () => {
+    archive.readSourceArchive.mockResolvedValueOnce([
+      {
+        path: 'source/Cargo.toml',
+        size: 32,
+        content: '[package]\nname = "verified-demo"\n',
+      },
+      { path: 'source/src/lib.rs', size: 5, content: '// x\n' },
+    ]);
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+    expect(await screen.findByText('source/src/lib.rs')).toBeInTheDocument();
+    expect(screen.queryByText(/which of these files it built/)).toBeNull();
+    expect(screen.queryByText(/could not be found/)).toBeNull();
+  });
+
   it('keeps the build recipe collapsed until asked', async () => {
     renderWithProviders(<VerifiedCode verification={verification()} />);
 
