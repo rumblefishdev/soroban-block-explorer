@@ -25,6 +25,7 @@
     "https://rpc.ankr.com/stellar_soroban",
     "https://stellar.api.onfinality.io/public"
   ],
+  "sourceVerificationApiUrl": "https://sv.blocksmith.co/api/query/v1",
   "ecsLogRetentionDays": 90,
   "galexieStopTimeout": 120,
   "ecsExecEnabled": false,

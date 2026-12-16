@@ -174,9 +174,10 @@ describe('VerifiedCode tab', () => {
     // Each verifier its own chip: the toolbar and the attribution.
     expect(screen.getAllByText('SCVS Dev Verifier')).toHaveLength(2);
     expect(screen.getAllByText('SCVS Staging Verifier')).toHaveLength(2);
-    expect(
-      screen.getByRole('link', { name: 'BlockSmith' })
-    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'BlockSmith' })).toHaveAttribute(
+      'href',
+      'https://sv.blocksmith.co'
+    );
     expect(screen.getByText(/2419cbfd…665b70/)).toBeInTheDocument();
   });
 

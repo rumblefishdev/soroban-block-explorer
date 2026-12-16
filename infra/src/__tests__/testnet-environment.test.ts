@@ -96,42 +96,31 @@ describe('testnet environment', () => {
     );
   });
 
-  it('gives only the API the verifier service (task 0639)', () => {
-    const env: Record<string, Record<string, string>> = Object.fromEntries(
-      ofType('Compute', 'AWS::Lambda::Function').map((f) => [
-        f.Properties['FunctionName'] as string,
-        (f.Properties['Environment'] as { Variables: Record<string, string> })
-          .Variables,
-      ])
-    );
-    for (const [name, vars] of Object.entries(env)) {
-      expect(vars['SOURCE_VERIFICATION_API_URL']).toBe(
-        name === 'testnet-soroban-explorer-api'
-          ? testnet.sourceVerificationApiUrl
-          : undefined
-      );
+  it.each([testnet, production])(
+    'gives only the $envName API the production verifier service (task 0688)',
+    (config) => {
+      const withVerifier = ofType(
+        'Compute',
+        'AWS::Lambda::Function',
+        synth(config)
+      )
+        .map((f) => ({
+          name: f.Properties['FunctionName'],
+          url: (
+            f.Properties['Environment'] as
+              | { Variables: Record<string, string> }
+              | undefined
+          )?.Variables['SOURCE_VERIFICATION_API_URL'],
+        }))
+        .filter((f) => f.url !== undefined);
+      expect(withVerifier).toEqual([
+        {
+          name: `${config.envName}-soroban-explorer-api`,
+          url: 'https://sv.blocksmith.co/api/query/v1',
+        },
+      ]);
     }
-    expect(testnet.sourceVerificationApiUrl).toMatch(/^https:\/\//);
-  });
-
-  it('gives production no verifier service (task 0639)', () => {
-    const functions = ofType(
-      'Compute',
-      'AWS::Lambda::Function',
-      synth(production)
-    );
-    const api = functions.find(
-      (f) => f.Properties['FunctionName'] === 'production-soroban-explorer-api'
-    );
-    expect(api).toBeDefined();
-    for (const f of functions) {
-      const env = f.Properties['Environment'] as
-        | { Variables: Record<string, string> }
-        | undefined;
-      if (env === undefined) continue;
-      expect(env.Variables['SOURCE_VERIFICATION_API_URL']).toBeUndefined();
-    }
-  });
+  );
 
   it('paused: no queue consumer, no keepalive', () => {
     expect(ingestConsumers(paused)).toHaveLength(0);
