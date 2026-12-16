@@ -10,6 +10,8 @@ import { packTar } from 'modern-tar';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
+  ARCHIVE_NOT_VERIFIED,
+  ARCHIVE_UNREADABLE,
   checkSha256,
   download,
   readSourceArchive,
@@ -164,7 +166,7 @@ describe('unpack', () => {
 
   it('garbage is corrupt, not empty', async () => {
     const garbage = utf8('not an archive');
-    await expect(unpack(garbage)).rejects.toThrow();
+    await expect(unpack(garbage)).rejects.toThrow(ARCHIVE_UNREADABLE);
   });
 
   it('metadata and links are not files', async () => {
@@ -235,7 +237,7 @@ describe('unpack', () => {
   it('a format it does not know rejects', async () => {
     // The first bytes of an xz file.
     const xz = new Uint8Array([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
-    await expect(unpack(xz)).rejects.toThrow('format');
+    await expect(unpack(xz)).rejects.toThrow(ARCHIVE_UNREADABLE);
   });
 });
 
@@ -274,12 +276,11 @@ describe('checkSha256', () => {
   it('sha256 must match case-insensitively', async () => {
     const abc =
       'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
-    const abd =
-      'a52d159f262b2c6ddb724a61840befc36eb30c88877a4030b65cbe86298449c9';
     await checkSha256(utf8('abc'), abc);
     await checkSha256(utf8('abc'), abc.toUpperCase());
-    await expect(checkSha256(utf8('abd'), abc)).rejects.toThrow(abc);
-    await expect(checkSha256(utf8('abd'), abc)).rejects.toThrow(abd);
+    await expect(checkSha256(utf8('abd'), abc)).rejects.toThrow(
+      ARCHIVE_NOT_VERIFIED
+    );
   });
 });
 
@@ -362,7 +363,7 @@ describe('readSourceArchive', () => {
         notAborted,
         ignoreProgress
       )
-    ).rejects.toThrow(otherSha256);
+    ).rejects.toThrow(ARCHIVE_NOT_VERIFIED);
   });
 
   it('reports the download of the archive', async () => {

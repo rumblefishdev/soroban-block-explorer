@@ -1,3 +1,4 @@
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import {
@@ -14,6 +15,7 @@ import {
 import {
   CardSkeleton,
   Chip,
+  EmptyState,
   RelativeTimestamp,
   TransientErrorState,
 } from '@rumblefish/soroban-block-explorer-ui';
@@ -23,7 +25,7 @@ import { useState, type ReactNode } from 'react';
 import { DisclosureRow } from '../detail/DisclosureRow.js';
 
 import { revealHidden } from './hiddenCharacters.js';
-import { readSourceArchive } from './sourceArchive.js';
+import { SourceArchiveError, readSourceArchive } from './sourceArchive.js';
 import { SourceBrowser } from './SourceBrowser.js';
 
 import type { DownloadProgress, SourceFile } from './sourceArchive.js';
@@ -390,7 +392,7 @@ function PublishedSource({
   build: BuildRecipe | null | undefined;
 }) {
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
-  const { data, isPending, refetch } = useQuery({
+  const { data, error, isPending, refetch } = useQuery({
     queryKey: ['source-archive', source.sha256],
     // Passing the signal stops the download when the user leaves the tab.
     queryFn: ({ signal }) => {
@@ -408,6 +410,16 @@ function PublishedSource({
   });
   if (isPending) {
     return progress == null ? <CardSkeleton /> : <DownloadBar {...progress} />;
+  }
+  if (error instanceof SourceArchiveError) {
+    return (
+      <EmptyState
+        icon={<ErrorOutlineIcon />}
+        variant="error"
+        title="Source not shown"
+        description={error.message}
+      />
+    );
   }
   if (data == null) {
     return <TransientErrorState onRetry={() => void refetch()} />;

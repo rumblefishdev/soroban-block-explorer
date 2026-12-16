@@ -8,10 +8,13 @@ import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '../../../test-utils.js';
-import type {
-  DownloadProgress,
-  SourceFile,
-  readSourceArchive,
+import {
+  ARCHIVE_NOT_VERIFIED,
+  ARCHIVE_UNREADABLE,
+  SourceArchiveError,
+  type DownloadProgress,
+  type SourceFile,
+  type readSourceArchive,
 } from '../sourceArchive.js';
 import {
   VerifiedCode,
@@ -26,7 +29,10 @@ import type { VerificationStatus } from '@rumblefish/api-types';
 const archive = vi.hoisted(() => ({
   readSourceArchive: vi.fn<typeof readSourceArchive>(),
 }));
-vi.mock('../sourceArchive.js', () => archive);
+vi.mock('../sourceArchive.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../sourceArchive.js')>()),
+  ...archive,
+}));
 
 // A real testnet contract and its verified hash (BlockSmith staging, 2026-10-14).
 const CONTRACT = 'CD37GB5NIHBI5EGUNIJXEHDNVDDG23HJAVSJTAKSMDQQVKJMBSK6E5EW';
@@ -432,6 +438,22 @@ describe('VerifiedCode tab', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(archive.readSourceArchive).toHaveBeenCalledTimes(2);
   });
+
+  it.each([ARCHIVE_NOT_VERIFIED, ARCHIVE_UNREADABLE])(
+    'says why an archive is not shown, without "Try again": %s',
+    async (reason) => {
+      archive.readSourceArchive.mockRejectedValueOnce(
+        new SourceArchiveError(reason)
+      );
+      renderWithProviders(<VerifiedCode verification={verification()} />);
+
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+      expect(screen.queryByText(/temporary issue/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      // The verifier's result is about the code on chain: it stands.
+      expect(screen.getByText('Verified')).toBeInTheDocument();
+    }
+  );
 
   // An archive can be tens of MB: only the visitor starts another download.
   it.each<[event: string, happen: () => void]>([
