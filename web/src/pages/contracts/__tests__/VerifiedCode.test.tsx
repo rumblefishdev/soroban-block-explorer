@@ -220,6 +220,21 @@ describe('VerifiedCode tab', () => {
     );
   });
 
+  it('opens the package the build recipe names', async () => {
+    archive.readSourceArchive.mockResolvedValueOnce([
+      { path: 'a/src/lib.rs', size: 10, content: 'mod other;' },
+      {
+        path: 'b/Cargo.toml',
+        size: 24,
+        content: '[package]\nname = "verified-demo"\n',
+      },
+      { path: 'b/src/lib.rs', size: 10, content: 'mod built;' },
+    ]);
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+
+    expect(await screen.findByText('b/src/lib.rs')).toBeInTheDocument();
+  });
+
   it('keeps the build recipe collapsed until asked', async () => {
     renderWithProviders(<VerifiedCode verification={verification()} />);
 
