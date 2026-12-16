@@ -8,7 +8,7 @@ related_tasks: ['0399', '0553', '0653', '0674']
 tags:
   ['effort-medium', 'priority-low', 'monitoring', 'cost', 'indexer', 'galexie']
 links:
-  - crates/indexer/src/handler/mod.rs
+  - crates/indexer/src/handler/ingestion_lag.rs
   - infra/src/lib/stacks/ingestion-stack.ts
 history:
   - date: '2026-11-13'

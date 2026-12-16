@@ -2,7 +2,7 @@
 id: '0693'
 title: 'FEATURE: explorer indexer as a long-running service (reconcile moved, serve binary, x86_64 image)'
 type: FEATURE
-status: backlog
+status: active
 related_adr: ['0054']
 related_tasks: ['0685', '0691', '0692', '0694']
 tags: [priority-high, effort-large, layer-backend, ingestion]
@@ -12,6 +12,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: 'Filed from 0685 stage 2 build plan, task 4.'
+  - date: '2026-12-16'
+    status: active
+    who: stkrolikiewicz
+    note: 'Started with PR a), after the stage 2 order became readers first (#802).'
 ---
 
 # FEATURE: explorer indexer as a service
@@ -24,7 +28,10 @@ logic stays; what changes is the loop around it, the endpoints and the image.
 
 ## Current state
 
-- Next: PR a) can start now.
+- Next: PR a) in review: `reconcile` in `handler/reconcile.rs` (now `pub`),
+  its retry envelope in `handler/persist_retry.rs`, the lag metric in
+  `handler/ingestion_lag.rs`; `handler/mod.rs` keeps the Lambda's doorbell.
+  Then PR b) needs 0692's role for S3 and metrics.
 - In force: one runner at a time — two would race the cursor (why the Lambda
   has reserved concurrency 1).
 
@@ -32,7 +39,8 @@ logic stays; what changes is the loop around it, the endpoints and the image.
 
 The indexer is cursor-driven: each run reads `max(sequence)` from ClickHouse
 and persists the contiguous files from `max + 1` until a gap or its time
-budget (`crates/indexer/src/handler/mod.rs`); the doorbell's body is ignored.
+budget (`crates/indexer/src/handler/reconcile.rs`); the doorbell's body is
+ignored.
 The box is x86_64, the Lambdas arm64.
 
 ## Implementation Plan
@@ -52,7 +60,7 @@ Three PRs, split by risk:
 
 ## Acceptance Criteria
 
-- [ ] PR a) is a pure move; tests unchanged
+- [x] PR a) is a pure move; tests unchanged (42 before and after)
 - [ ] `serve` against S3 and production ClickHouse indexes the same rows as
       the Lambda over the same range (read-only check first)
 - [ ] An x86_64 image is built by CI and pinned by digest
