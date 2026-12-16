@@ -400,6 +400,11 @@ function PublishedSource({
     },
     // The key holds the archive's sha256: its content never changes.
     staleTime: Infinity,
+    // An archive can be tens of megabytes: after a failure the next download
+    // starts only when the user asks for it with "Try again".
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   if (isPending) {
     return progress == null ? <CardSkeleton /> : <DownloadBar {...progress} />;

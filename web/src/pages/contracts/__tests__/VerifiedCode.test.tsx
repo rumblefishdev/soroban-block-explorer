@@ -1,4 +1,8 @@
-import { QueryClient } from '@tanstack/react-query';
+import {
+  QueryClient,
+  focusManager,
+  onlineManager,
+} from '@tanstack/react-query';
 import { act, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -97,11 +101,18 @@ function pendingRead() {
   };
 }
 
-/** Keeps answers as long as the app does (QueryProvider.tsx). */
+/** Keeps, retries and refetches answers as the app does (QueryProvider.tsx). */
 function appLikeQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
-      queries: { staleTime: 60_000, gcTime: 5 * 60_000, retry: false },
+      queries: {
+        staleTime: 60_000,
+        gcTime: 5 * 60_000,
+        refetchOnWindowFocus: true,
+        refetchOnReconnect: true,
+        retry: 1,
+        retryDelay: 1,
+      },
     },
   });
 }
@@ -113,6 +124,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
 });
 
 describe('isShownVerification', () => {
@@ -341,6 +354,39 @@ describe('VerifiedCode tab', () => {
     await userEvent.click(tryAgain);
     expect(await screen.findByText(LIB_RS)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(archive.readSourceArchive).toHaveBeenCalledTimes(2);
+  });
+
+  // An archive can be tens of MB: only the visitor starts another download.
+  it.each<[event: string, happen: () => void]>([
+    ['on its own', () => undefined],
+    [
+      'when the visitor returns to the window',
+      () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      },
+    ],
+    [
+      'when the network reconnects',
+      () => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      },
+    ],
+  ])('a failed download is not repeated %s', async (_event, happen) => {
+    archive.readSourceArchive.mockRejectedValue(new Error('boom'));
+    renderWithProviders(<VerifiedCode verification={verification()} />, {
+      queryClient: appLikeQueryClient(),
+    });
+    await screen.findByRole('button', { name: 'Try again' });
+
+    await act(async () => happen());
+    expect(archive.readSourceArchive).toHaveBeenCalledTimes(1);
+
+    archive.readSourceArchive.mockResolvedValue(files);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(LIB_RS)).toBeInTheDocument();
     expect(archive.readSourceArchive).toHaveBeenCalledTimes(2);
   });
 
