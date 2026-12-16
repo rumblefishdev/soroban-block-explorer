@@ -48,7 +48,7 @@ Measured 2026-12-16, read-only:
   source: 46 archives, every one matching its `source_sha256`.
 - On mainnet 84 of these programs run in 145 contracts.
 - **The address alone is not enough.** Archives are now whole repositories
-  (audits, images, front-end code). 20 of 46 exceed the limits in `archive.rs`
+  (audits, images, front-end code). 20 of 46 exceed the limits `archive.rs` had then
   (10 MiB packed, 4 MiB unpacked, set by AWS Lambda's 6 MB response): 54 of
   the 145 contracts would show the "Verified source" chip and an error in the
   tab. Largest archive: 51.9 MB packed, 66.3 MB unpacked, 1,363 files.

@@ -2,7 +2,7 @@
 title: 'Stage 2 build plan: tasks, PR split, cutover, rollback'
 type: generation
 status: developing
-spawns: []
+spawns: ['0689', '0690', '0691', '0692', '0693', '0694', '0695', '0696']
 tags: [galexie, ingestion, stage-2, plan]
 links: []
 history:
@@ -54,6 +54,11 @@ Sizes: S ≤ 1 day, M 2–3 days, L ~a week.
 | 8   | Retire AWS ingestion: production indexer Lambda, ingest SNS/SQS, mirror; bucket deleted after its lifecycle empties it; docs and ADRs 0006, 0047, 0062                                                                          | sbe    | M    | all   |
 
 Each PR follows the repo's split by risk (move, then logic); 4a is a pure move.
+
+Filed 2026-12-16 in sbe's backlog: 0 → 0689, 1 → 0690, 2 → 0691 (with cutover
+step 1), 3 → 0692, 4 → 0693, 6 → 0694 (with cutover step 2), 7 → 0695,
+8 → 0696. Task 5 is stellar-prices-api's: its 0367, then its processor as a
+service (cutover step 3).
 
 ## Cutover, one step at a time
 

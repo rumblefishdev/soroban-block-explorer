@@ -7,7 +7,7 @@
 
 A production-grade, Soroban-first block explorer for the Stellar network. The system
 prioritizes **human-readable transaction display** and first-class Soroban smart contract
-support. The frontend communicates exclusively with a custom Rust/axum REST API (per ADR 0005), which sources
+support. The frontend reads explorer data only from a custom Rust/axum REST API (per ADR 0005), which sources
 chain data from the block explorer's own ClickHouse store — populated by a Galexie-based
 ingestion pipeline that processes `LedgerCloseMeta` XDR directly from the Stellar network.
 

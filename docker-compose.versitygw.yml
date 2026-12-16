@@ -1,0 +1,87 @@
+# versitygw on ch-prod-01: the S3-compatible store for raw ledger files in
+# stage 2 of 0685 (task 0690). Nothing writes to it until 0691 moves Galexie.
+#
+# Its own Compose project, apart from ClickHouse and Galexie. On the box,
+# in /srv/app, with sudo: compose reads the root-only root.env on every
+# command, `ps` and `logs` too.
+#   sudo docker compose -f docker-compose.versitygw.yml up -d
+#
+# ## Why it is shaped like this
+#
+# - **versitygw, `posix` backend.** Galexie writes with `If-None-Match: *`;
+#   versitygw v1.11.0 passed that test, MinIO is archived (0685,
+#   R-disk-retention-local-store.md). Objects are plain files under
+#   /var/lib/versitygw/<bucket>/<key>, written through a temp file, so a
+#   reader never sees half an object, and the 14-day cleanup is a `find`
+#   on the host (role `versitygw`).
+# - **Own network, pinned outside 172.30.0.0/16.** ClickHouse's service
+#   users trust that range without a password. 172.31.201.0/28 is
+#   Galexie's; this takes the next /28. Its writers and readers (Galexie,
+#   the mirror, the indexers) join this network in their own tasks.
+# - **Port on 127.0.0.1 only**, for the host's tools: the role's bucket
+#   check and the tests. Nothing outside the box reaches it.
+# - **Root keys from a file made on the box** (/etc/versitygw/root.env,
+#   root 0600, role `versitygw`); they never leave it.
+# - **Unprivileged user, read-only root.** The data directory is owned by
+#   10001, which no account on the host uses.
+# - **Request log off** (`VGW_QUIET`): ~17,000 PUTs a day. Errors still go
+#   to stderr.
+# - **Memory cap 1 GiB, low CPU weight.** A Go server handling one PUT
+#   every few seconds; the box's container limits already sum to ~114.7 GiB
+#   of 125.7 (0685, R-box-clickhouse-memory-ceiling.md).
+
+name: versitygw
+
+services:
+  versitygw:
+    # Docker Hub's versity/versitygw v1.11.0 (the version tested
+    # 2026-12-04), pinned by its index digest.
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    environment:
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARG: /data
+      VGW_PORT: ':7070'
+      VGW_HEALTH: /health
+      VGW_QUIET: 'true'
+    env_file:
+      - /etc/versitygw/root.env
+    ports:
+      - '127.0.0.1:7070:7070'
+    volumes:
+      - type: bind
+        source: /var/lib/versitygw
+        target: /data
+        bind:
+          create_host_path: false
+    user: '10001:10001'
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpu_shares: 256
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget -q -O /dev/null http://127.0.0.1:7070/health || exit 1',
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: '100m'
+        max-file: '5'
+    networks:
+      - versitygw
+
+networks:
+  versitygw:
+    name: versitygw
+    ipam:
+      config:
+        - subnet: 172.31.201.16/28
