@@ -100,14 +100,21 @@ function sortTree(node: Node) {
  *  can hold several contracts), then any `src/lib.rs`, any `.rs`, the first. */
 export function defaultFile(
   files: SourceFile[],
-  manifestPath: string | null | undefined
+  packageName: string | null | undefined
 ): SourceFile | undefined {
-  // Matched at a folder boundary: `token/` must not match `wrapped-token/`.
+  // Matched at a folder boundary: `src/lib.rs` must not match `xsrc/lib.rs`.
   const under = (path: string, tail: string) =>
     path === tail || path.endsWith(`/${tail}`);
-  const dir = manifestPath?.replace(/\/?Cargo\.toml$/, '');
-  if (dir) {
-    const built = files.find((f) => under(f.path, `${dir}/src/lib.rs`));
+  // The folder can be named differently from the package, so the package is
+  // found by the name its own manifest gives it.
+  const manifest = files.find(
+    (f) =>
+      under(f.path, 'Cargo.toml') &&
+      f.content?.includes(`name = "${packageName}"`)
+  );
+  if (manifest) {
+    const libPath = manifest.path.replace(/Cargo\.toml$/, 'src/lib.rs');
+    const built = files.find((f) => f.path === libPath);
     if (built) return built;
   }
   const lib = files.find((f) => under(f.path, 'src/lib.rs'));
@@ -327,15 +334,15 @@ function TreeRow({
  */
 export function SourceBrowser({
   files,
-  manifestPath,
+  packageName,
 }: {
   files: SourceFile[];
-  manifestPath: string | null | undefined;
+  packageName: string | null | undefined;
 }) {
   const [params, setParams] = useSearchParams();
   const first = useMemo(
-    () => defaultFile(files, manifestPath),
-    [files, manifestPath]
+    () => defaultFile(files, packageName),
+    [files, packageName]
   );
   const file = files.find((f) => f.path === params.get('file')) ?? first;
   const [filter, setFilter] = useState('');

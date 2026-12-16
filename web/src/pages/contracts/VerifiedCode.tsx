@@ -411,7 +411,7 @@ function PublishedSource({
     <>
       <StatsLine files={data} />
       {build != null && <BuildRecipeBox build={build} sha256={source.sha256} />}
-      <SourceBrowser files={data} manifestPath={build?.manifest_path} />
+      <SourceBrowser files={data} packageName={build?.package} />
     </>
   );
 }
