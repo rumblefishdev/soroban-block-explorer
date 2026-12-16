@@ -374,6 +374,7 @@ function DownloadBar({ received, total }: DownloadProgress) {
       </Typography>
       <LinearProgress
         variant="determinate"
+        color="secondary"
         value={(received / total) * 100}
         aria-label="Downloading source"
       />
