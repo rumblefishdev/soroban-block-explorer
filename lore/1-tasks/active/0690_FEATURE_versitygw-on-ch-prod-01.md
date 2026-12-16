@@ -2,7 +2,8 @@
 id: '0690'
 title: 'FEATURE: versitygw on ch-prod-01 as the S3-compatible store for raw ledger files (stage 2)'
 type: FEATURE
-status: backlog
+status: active
+assignee: stkrolikiewicz
 related_adr: ['0006', '0062']
 related_tasks: ['0685', '0687', '0691']
 tags: [priority-high, effort-medium, infra-hetzner, galexie, ingestion]
@@ -12,6 +13,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: 'Filed from 0685 stage 2 build plan, task 1.'
+  - date: '2026-12-16'
+    status: active
+    who: stkrolikiewicz
+    note: 'Started: versitygw v1.11.0 (the version tested 2026-12-04), Ansible role first.'
 ---
 
 # FEATURE: versitygw on ch-prod-01
@@ -26,7 +31,7 @@ ch-prod-01 and proves it survives restarts; nothing writes to it yet.
 ## Current state
 
 - Done: versitygw v1.11.0 chosen and tested locally (2026-12-04).
-- Next: Ansible role.
+- Next: Ansible role (in progress).
 - In force: 14 days of files on the box (0685 decision 2); the newest file is
   never deleted (Galexie resumes from it).
 
