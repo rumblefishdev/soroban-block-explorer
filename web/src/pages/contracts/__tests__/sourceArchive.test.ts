@@ -234,6 +234,16 @@ describe('unpack', () => {
     ]);
   });
 
+  it('a tar whose first path starts with "PK" is not a zip', async () => {
+    const tar = Buffer.concat([
+      rawEntry('0', 'PKG/a.rs', 'x\n'),
+      Buffer.alloc(1024),
+    ]);
+    expect(await unpack(new Uint8Array(tar))).toEqual([
+      { path: 'PKG/a.rs', size: 2, content: 'x\n' },
+    ]);
+  });
+
   it('a format it does not know rejects', async () => {
     // The first bytes of an xz file.
     const xz = new Uint8Array([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
