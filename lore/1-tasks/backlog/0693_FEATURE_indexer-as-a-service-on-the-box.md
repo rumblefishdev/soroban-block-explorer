@@ -4,7 +4,7 @@ title: 'FEATURE: explorer indexer as a long-running service (reconcile moved, se
 type: FEATURE
 status: backlog
 related_adr: ['0054']
-related_tasks: ['0685', '0692', '0694']
+related_tasks: ['0685', '0691', '0692', '0694']
 tags: [priority-high, effort-large, layer-backend, ingestion]
 links: []
 history:
@@ -18,7 +18,8 @@ history:
 
 ## Summary
 
-The indexer Lambda becomes a service on the box that reads the box store. The
+The indexer Lambda becomes a service on the box. It reads the ledger bucket
+in S3 first, and the box store once Galexie moves there, last (0691). The
 logic stays; what changes is the loop around it, the endpoints and the image.
 
 ## Current state
@@ -40,18 +41,20 @@ Three PRs, split by risk:
 
 1. **a) move:** `reconcile` out of the Lambda handler into the library, no
    behaviour change.
-2. **b) logic:** a `serve` binary: a loop around `reconcile`, an S3 endpoint
-   override (path-style), a ClickHouse client without the Lambda's mTLS bundle,
-   `IngestionLagSeconds` published through 0692's role, enrichment messages to
-   SQS.
+2. **b) logic:** a `serve` binary: a loop around `reconcile` polling the
+   next key (the ingest queue goes silent once Galexie leaves S3, 0691), S3
+   through 0692's role with an endpoint override (path-style) for the box
+   store later, a
+   ClickHouse client without the Lambda's mTLS bundle, `IngestionLagSeconds`
+   published through 0692's role, enrichment messages to SQS.
 3. **c) image:** x86_64 container image; registry (GHCR or ECR) and which CI
    builds it are decided with the team first (plan § Open for the team).
 
 ## Acceptance Criteria
 
 - [ ] PR a) is a pure move; tests unchanged
-- [ ] `serve` against the box store and production ClickHouse indexes the same
-      rows as the Lambda over the same range (read-only check first)
+- [ ] `serve` against S3 and production ClickHouse indexes the same rows as
+      the Lambda over the same range (read-only check first)
 - [ ] An x86_64 image is built by CI and pinned by digest
 - [ ] **Docs updated** — `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`
 - [ ] **API types regenerated** — N/A unless `Cargo.lock` changes; then run
