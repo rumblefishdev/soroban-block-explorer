@@ -302,24 +302,24 @@ Navigation rules:
 
 ### 6.1 Route Inventory
 
-| Route                    | Page            | Primary API Endpoint(s)                                                                                                       |
-| ------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `/`                      | Home            | `GET /network/stats`, `GET /transactions?limit=10`, `GET /ledgers?limit=10`                                                   |
-| `/transactions`          | Transactions    | `GET /transactions`                                                                                                           |
-| `/transactions/:hash`    | Transaction     | `GET /transactions/:hash`                                                                                                     |
-| `/ledgers`               | Ledgers         | `GET /ledgers`                                                                                                                |
-| `/ledgers/:sequence`     | Ledger          | `GET /ledgers/:sequence`                                                                                                      |
-| `/accounts/:accountId`   | Account         | `GET /accounts/:account_id`, `GET /accounts/:account_id/transactions`                                                         |
-| `/assets`                | Assets          | `GET /assets`                                                                                                                 |
-| `/assets/:id`            | Asset           | `GET /assets/:id`, `GET /assets/:id/transactions`                                                                             |
-| `/contracts/:contractId` | Contract        | `GET /contracts/:contract_id` (+ `/interface`, `/decompiled`, `/verification`, `/verified-source`, `/invocations`, `/events`) |
-| `/nfts`                  | NFTs            | `GET /nfts`                                                                                                                   |
-| `/nfts/:id`              | NFT             | `GET /nfts/:id`                                                                                                               |
-| `/liquidity-pools`       | Liquidity Pools | `GET /liquidity-pools`                                                                                                        |
-| `/liquidity-pools/:id`   | Liquidity Pool  | `GET /liquidity-pools/:id`                                                                                                    |
-| `/search?q=`             | Search Results  | `GET /search`                                                                                                                 |
-| `/privacy-policy`        | Privacy Policy  | none (static text)                                                                                                            |
-| `/api`                   | APIs (hub)      | none (static links to the product portals)                                                                                    |
+| Route                    | Page            | Primary API Endpoint(s)                                                                                   |
+| ------------------------ | --------------- | --------------------------------------------------------------------------------------------------------- |
+| `/`                      | Home            | `GET /network/stats`, `GET /transactions?limit=10`, `GET /ledgers?limit=10`                               |
+| `/transactions`          | Transactions    | `GET /transactions`                                                                                       |
+| `/transactions/:hash`    | Transaction     | `GET /transactions/:hash`                                                                                 |
+| `/ledgers`               | Ledgers         | `GET /ledgers`                                                                                            |
+| `/ledgers/:sequence`     | Ledger          | `GET /ledgers/:sequence`                                                                                  |
+| `/accounts/:accountId`   | Account         | `GET /accounts/:account_id`, `GET /accounts/:account_id/transactions`                                     |
+| `/assets`                | Assets          | `GET /assets`                                                                                             |
+| `/assets/:id`            | Asset           | `GET /assets/:id`, `GET /assets/:id/transactions`                                                         |
+| `/contracts/:contractId` | Contract        | `GET /contracts/:contract_id` (+ `/interface`, `/decompiled`, `/verification`, `/invocations`, `/events`) |
+| `/nfts`                  | NFTs            | `GET /nfts`                                                                                               |
+| `/nfts/:id`              | NFT             | `GET /nfts/:id`                                                                                           |
+| `/liquidity-pools`       | Liquidity Pools | `GET /liquidity-pools`                                                                                    |
+| `/liquidity-pools/:id`   | Liquidity Pool  | `GET /liquidity-pools/:id`                                                                                |
+| `/search?q=`             | Search Results  | `GET /search`                                                                                             |
+| `/privacy-policy`        | Privacy Policy  | none (static text)                                                                                        |
+| `/api`                   | APIs (hub)      | none (static links to the product portals)                                                                |
 
 Each route should be implemented as a dedicated page module with:
 
@@ -788,8 +788,12 @@ Contract details and interface.
   soroban-ret, marked experimental with an amber dot; present for every contract with a WASM
 - Verified Code tab and header chip (task 0639) - source code an independent verifier
   rebuilt to the exact on-chain WASM, read through the BlockSmith Query API
-  (`/verification`, asked with the page; `/verified-source`, fetched when the tab
-  opens). Present only for `verified` (file tree beside the code viewer, the built
+  (`/verification`, asked with the page). When the tab opens, the browser itself
+  downloads the archive from the verifier's host (`sourceArchive.ts`, task 0688): no
+  redirects, sha256 compared with the published one, then `.tar.gz` (`modern-tar`) or
+  `.zip` (`fflate`) unpacked. A progress bar shows the bytes received. Any failed step is
+  the error state with "Try again", never a partial list. There is no size cap and no
+  time limit, and leaving the tab stops the download. Present only for `verified` (file tree beside the code viewer, the built
   package's `src/lib.rs` open first, the open file in `?file=`, a collapsed build recipe,
   a download link) and `verified_private` ("the source code is not published"); every
   other answer — `mismatched`, `disputed`, `unverified`, `none`, `unavailable` (a
