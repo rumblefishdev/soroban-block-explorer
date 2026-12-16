@@ -673,3 +673,94 @@ async fn data_uri_metadata_is_read_without_asking_a_gateway() {
     .expect("inline metadata resolves");
     assert_eq!(got, json!({ "name": "Stroopies 0" }));
 }
+
+// Public IPFS gateway URLs (content addressed by CID) rewritten to ipfs://
+// so the worker's own gateway pool serves them instead of the rate-limited host.
+
+const CID: &str = "bafkreigqxj4bmqrqgzlmxkd3iyvb5nyzt7kmhwvk2ru3l4qqzmnhyk2h4e";
+
+#[test]
+fn gateway_url_with_ipfs_first_segment_becomes_ipfs_uri() {
+    assert_eq!(
+        super::gateway_url_to_ipfs(&format!(
+            "https://ipfs.io/ipfs/{CID}/7.json?filename=7.json"
+        )),
+        format!("ipfs://{CID}/7.json?filename=7.json")
+    );
+}
+
+#[test]
+fn non_gateway_urls_are_unchanged() {
+    for u in [
+        "https://example.com/metadata/1.json".to_owned(),
+        format!("https://example.com/x/ipfs/{CID}"),
+        "https://api.example.com/ipfs/1.json".to_owned(),
+        "https://ipfs.io/ipns/collection.example.eth/1.json".to_owned(),
+        format!("ipfs://{CID}/1.json"),
+        format!("http://ipfs.io/ipfs/{CID}"),
+        r#"data:application/json,{"name":"/ipfs/x"}"#.to_owned(),
+        String::new(),
+    ] {
+        assert_eq!(super::gateway_url_to_ipfs(&u), u);
+    }
+}
+
+#[test]
+fn resolve_ipfs_moves_gateway_url_to_primary_gateway() {
+    assert_eq!(
+        resolve_ipfs_to_https(&format!("https://gateway.pinata.cloud/ipfs/{CID}/1.png")),
+        format!("{}{CID}/1.png", super::DEFAULT_IPFS_GATEWAYS[0])
+    );
+}
+
+#[test]
+fn gateway_url_candidates_come_from_the_pool() {
+    let gws = vec![
+        "https://gw-a/ipfs/".to_owned(),
+        "https://gw-b/ipfs/".to_owned(),
+    ];
+    assert_eq!(
+        super::ipfs_candidate_urls(
+            &super::gateway_url_to_ipfs(&format!("https://gateway.pinata.cloud/ipfs/{CID}/1.json")),
+            &gws,
+        ),
+        vec![
+            format!("https://gw-a/ipfs/{CID}/1.json"),
+            format!("https://gw-b/ipfs/{CID}/1.json")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn gateway_token_uri_is_fetched_from_the_pool() {
+    let rpc = MockServer::start().await;
+    let xdr = scval_string_b64(&format!("https://gateway.pinata.cloud/ipfs/{CID}/1.json"));
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": { "latestLedger": 1, "results": [{ "auth": [], "xdr": xdr }] },
+        })))
+        .mount(&rpc)
+        .await;
+    let gateway = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path(format!("/ipfs/{CID}/1.json")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "name": "One" })))
+        .expect(1)
+        .mount(&gateway)
+        .await;
+
+    let client = reqwest::Client::new();
+    let contract = stellar_strkey::Contract([0xCD; 32]).to_string();
+    let got = super::fetch_uncached(
+        &client,
+        &[rpc.uri()],
+        &[format!("{}/ipfs/", gateway.uri())],
+        0,
+        &contract,
+        "1",
+    )
+    .await
+    .expect("metadata comes from the pool");
+    assert_eq!(got, json!({ "name": "One" }));
+}
