@@ -11,12 +11,9 @@ import {
   languageOf,
 } from '../SourceBrowser.js';
 
-import type { VerifiedSourceFile } from '@rumblefish/api-types';
+import type { SourceFile } from '../sourceArchive.js';
 
-const file = (
-  path: string,
-  content: string | null = 'x\n'
-): VerifiedSourceFile => ({
+const file = (path: string, content: string | null = 'x\n'): SourceFile => ({
   path,
   size: content?.length ?? 4,
   content,

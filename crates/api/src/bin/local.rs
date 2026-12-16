@@ -89,8 +89,7 @@ async fn main() {
         account_sponsors: api::runtime_enrichment::account_sponsors::AccountSponsorsFetcher::new()
             .unwrap_or_else(|e| panic!("failed to build account sponsors RPC client: {e}")),
         // Set for networks with a verifier service (testnet, task 0639);
-        // unset elsewhere: `/verification` answers `unavailable`, and
-        // `/verified-source` a 404.
+        // unset elsewhere: `/verification` answers `unavailable`.
         source_verification: api::runtime_enrichment::source_verification::fetcher_from_env()
             .unwrap_or_else(|e| panic!("failed to build source verification HTTP client: {e}")),
     };

@@ -1096,67 +1096,6 @@
         }
       }
     },
-    "/v1/contracts/{contract_id}/verified-source": {
-      "get": {
-        "tags": ["contracts"],
-        "summary": "The shown record's source archive, downloaded from the verifier's own\nhost, checked against its published sha256 and unpacked.",
-        "description": "Only for `verified`: source that did not reproduce the on-chain code\n(`mismatched`, `disputed`) is not served, and the page shows none of it.\n404 for every other status and when no source is published.",
-        "operationId": "get_verified_source",
-        "parameters": [
-          {
-            "name": "contract_id",
-            "in": "path",
-            "description": "Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Unpacked source archive",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VerifiedSourceResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid contract_id",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No verifier service, contract or WASM, or no published source",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Verification service unreadable or archive failed its checks",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/ledgers": {
       "get": {
         "tags": ["ledgers"],
@@ -5422,48 +5361,6 @@
           "url": {
             "type": "string",
             "description": "Content-addressed archive on the verifier's storage."
-          }
-        }
-      },
-      "VerifiedSourceFile": {
-        "type": "object",
-        "required": ["path", "size"],
-        "properties": {
-          "content": {
-            "type": ["string", "null"],
-            "description": "UTF-8 text; `null` for a file that is not text."
-          },
-          "path": {
-            "type": "string",
-            "description": "Path inside the archive, as the archive states it."
-          },
-          "size": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          }
-        }
-      },
-      "VerifiedSourceResponse": {
-        "type": "object",
-        "description": "Response of `GET /v1/contracts/{contract_id}/verified-source` (task 0639):\nthe unpacked archive of a `verified` record, after its sha256 matched.",
-        "required": ["contract_id", "wasm_hash", "archive_sha256", "files"],
-        "properties": {
-          "archive_sha256": {
-            "type": "string"
-          },
-          "contract_id": {
-            "type": "string"
-          },
-          "files": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/VerifiedSourceFile"
-            },
-            "description": "Every regular file, sorted by path."
-          },
-          "wasm_hash": {
-            "type": "string"
           }
         }
       },

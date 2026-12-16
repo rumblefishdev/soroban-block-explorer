@@ -308,11 +308,7 @@ export default function ContractDetailPage() {
             )}
             {effectiveKey === 'verified' &&
               (verified != null ? (
-                <VerifiedCode
-                  key={contractId}
-                  contractId={contractId}
-                  verification={verified}
-                />
+                <VerifiedCode key={contractId} verification={verified} />
               ) : verificationFailed ? (
                 <Stack spacing={1.5} sx={{ p: 2 }}>
                   <QueryErrorState

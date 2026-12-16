@@ -1,26 +1,29 @@
 // @vitest-environment node
 // (jsdom's Blob has no stream(), which every browser has.)
 //
-// Port of the server's archive tests. Left out on purpose: every size and
-// file-count cap (the browser has none), and picking the link, its host and its
-// format (they stay on the server).
+// No size or file-count cap to test: the browser has none. Picking the link,
+// its host and its format is tested on the server.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { gzipSync, zipSync } from 'fflate';
 import { packTar } from 'modern-tar';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   checkSha256,
   download,
   readSourceArchive,
   unpack,
+  type DownloadProgress,
 } from '../sourceArchive.js';
 
 const ARCHIVE_URL = 'https://results.example/sources/a.tar.gz';
 const BOM = String.fromCharCode(0xfeff);
+const notAborted = new AbortController().signal;
+const ignoreProgress = () => undefined;
 
 function utf8(text: string): Uint8Array<ArrayBuffer> {
   return new Uint8Array(Buffer.from(text, 'utf8'));
@@ -88,10 +91,42 @@ function rawTarGz(entries: Buffer[]): Uint8Array<ArrayBuffer> {
 
 function serve(status: number, body: Uint8Array<ArrayBuffer> | null) {
   const fetchStub = vi.fn<typeof fetch>(
-    async () => new Response(body, { status })
+    async () =>
+      new Response(body, {
+        status,
+        headers: { 'content-length': String(body?.length ?? 0) },
+      })
   );
   vi.stubGlobal('fetch', fetchStub);
   return fetchStub;
+}
+
+/**
+ * A real local server that sends `body` in eight chunks, 20 ms apart, with a
+ * Content-Length. Returns the URL; the server closes with the test.
+ */
+async function serveInChunks(body: Uint8Array<ArrayBuffer>): Promise<string> {
+  const chunkSize = Math.ceil(body.length / 8);
+  const server = createServer(async (_request, response) => {
+    response.writeHead(200, { 'content-length': body.length });
+    for (let start = 0; start < body.length; start += chunkSize) {
+      if (response.destroyed) return; // the client left
+      response.write(body.subarray(start, start + chunkSize));
+      await sleep(20);
+    }
+    response.end();
+  });
+  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+  onTestFinished(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/archive`;
+}
+
+/** Bytes that differ along the body, so lost or swapped chunks show. */
+function patterned(length: number): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(length).map((_, index) => index % 251);
 }
 
 afterEach(() => {
@@ -106,7 +141,7 @@ describe('unpack', () => {
       ['source/build.rs', utf8('x\n')],
     ]);
     expect(await unpack(bytes, 'tar.gz')).toEqual([
-      // Byte order, as on the server: capitals come first.
+      // Byte order: capitals come first.
       { path: 'source/Cargo.toml', size: 10, content: '[package]\n' },
       { path: 'source/build.rs', size: 2, content: 'x\n' },
       { path: 'source/src/lib.rs', size: 11, content: '#![no_std]\n' },
@@ -259,14 +294,16 @@ describe('checkSha256', () => {
 describe('download', () => {
   it('returns the body', async () => {
     const fetchStub = serve(200, utf8('PK archive bytes'));
-    const bytes = await download(ARCHIVE_URL);
+    const bytes = await download(ARCHIVE_URL, notAborted, ignoreProgress);
     expect(Buffer.from(bytes).toString()).toBe('PK archive bytes');
     expect(String(fetchStub.mock.calls[0][0])).toBe(ARCHIVE_URL);
   });
 
   it('an HTTP error is an error', async () => {
     serve(404, null);
-    await expect(download(ARCHIVE_URL)).rejects.toThrow('404');
+    await expect(
+      download(ARCHIVE_URL, notAborted, ignoreProgress)
+    ).rejects.toThrow('404');
   });
 
   it('a redirect is an error', async () => {
@@ -280,11 +317,53 @@ describe('download', () => {
     await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {
-      expect(await download(`${origin}/archive.zip`)).toHaveLength(16);
-      await expect(download(`${origin}/moved.zip`)).rejects.toThrow();
+      expect(
+        await download(`${origin}/archive.zip`, notAborted, ignoreProgress)
+      ).toHaveLength(16);
+      await expect(
+        download(`${origin}/moved.zip`, notAborted, ignoreProgress)
+      ).rejects.toThrow();
     } finally {
       server.close();
     }
+  });
+
+  it('does not tell the verifier which page asked', async () => {
+    const fetchStub = serve(200, utf8('x'));
+    await download(ARCHIVE_URL, notAborted, ignoreProgress);
+    expect(fetchStub.mock.calls[0][1]?.referrerPolicy).toBe('no-referrer');
+  });
+
+  it('reports the bytes as they arrive', async () => {
+    const body = patterned(256 * 1024);
+    const reports: DownloadProgress[] = [];
+    const bytes = await download(await serveInChunks(body), notAborted, (p) =>
+      reports.push({ ...p })
+    );
+
+    expect(Buffer.from(bytes).equals(body)).toBe(true);
+    const received = reports.map((report) => report.received);
+    expect(received).toEqual([...received].sort((a, b) => a - b));
+    expect(received.at(-1)).toBe(body.length);
+    // At least one report in mid-download, not only one at the end.
+    expect(received.some((n) => n > 0 && n < body.length)).toBe(true);
+    expect(new Set(reports.map((report) => report.total))).toEqual(
+      new Set([body.length])
+    );
+  });
+
+  it('an abort in mid-download rejects', async () => {
+    const body = patterned(256 * 1024);
+    const controller = new AbortController();
+    let received = 0;
+    await expect(
+      download(await serveInChunks(body), controller.signal, (p) => {
+        received = p.received;
+        if (received > 0) controller.abort();
+      })
+    ).rejects.toThrow();
+    expect(received).toBeGreaterThan(0);
+    expect(received).toBeLessThan(body.length);
   });
 });
 
@@ -294,7 +373,11 @@ describe('readSourceArchive', () => {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const fetchStub = serve(200, bytes);
     expect(
-      await readSourceArchive({ url: ARCHIVE_URL, sha256, format: 'tar.gz' })
+      await readSourceArchive(
+        { url: ARCHIVE_URL, sha256, format: 'tar.gz' },
+        notAborted,
+        ignoreProgress
+      )
     ).toEqual([{ path: 'source/a.rs', size: 2, content: 'x\n' }]);
     expect(String(fetchStub.mock.calls[0][0])).toBe(ARCHIVE_URL);
   });
@@ -304,7 +387,11 @@ describe('readSourceArchive', () => {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     serve(200, bytes);
     expect(
-      await readSourceArchive({ url: ARCHIVE_URL, sha256, format: 'zip' })
+      await readSourceArchive(
+        { url: ARCHIVE_URL, sha256, format: 'zip' },
+        notAborted,
+        ignoreProgress
+      )
     ).toEqual([{ path: 'source/a.rs', size: 2, content: 'x\n' }]);
   });
 
@@ -314,11 +401,54 @@ describe('readSourceArchive', () => {
     const otherSha256 = '0'.repeat(64);
     serve(200, bytes);
     await expect(
-      readSourceArchive({
-        url: ARCHIVE_URL,
-        sha256: otherSha256,
-        format: 'tar.gz',
-      })
+      readSourceArchive(
+        {
+          url: ARCHIVE_URL,
+          sha256: otherSha256,
+          format: 'tar.gz',
+        },
+        notAborted,
+        ignoreProgress
+      )
     ).rejects.toThrow(otherSha256);
+  });
+
+  it('reports the download of the archive', async () => {
+    const bytes = await tarGz([['source/a.rs', utf8('x\n')]]);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const url = await serveInChunks(bytes);
+    const reports: DownloadProgress[] = [];
+    expect(
+      await readSourceArchive(
+        { url, sha256, format: 'tar.gz' },
+        notAborted,
+        (p) => reports.push({ ...p })
+      )
+    ).toEqual([{ path: 'source/a.rs', size: 2, content: 'x\n' }]);
+    expect(reports.length).toBeGreaterThan(1);
+    expect(reports.at(-1)).toEqual({
+      received: bytes.length,
+      total: bytes.length,
+    });
+  });
+
+  it('an abort in mid-download rejects', async () => {
+    const bytes = await tarGz([['source/a.rs', utf8('x\n')]]);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const url = await serveInChunks(bytes);
+    const controller = new AbortController();
+    let received = 0;
+    await expect(
+      readSourceArchive(
+        { url, sha256, format: 'tar.gz' },
+        controller.signal,
+        (p) => {
+          received = p.received;
+          if (received > 0) controller.abort();
+        }
+      )
+    ).rejects.toThrow();
+    expect(received).toBeGreaterThan(0);
+    expect(received).toBeLessThan(bytes.length);
   });
 });

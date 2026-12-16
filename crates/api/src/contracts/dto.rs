@@ -328,23 +328,3 @@ pub struct BuildRecipe {
     /// The verifier's full report, when it publishes one.
     pub report_url: Option<String>,
 }
-
-/// Response of `GET /v1/contracts/{contract_id}/verified-source` (task 0639):
-/// the unpacked archive of a `verified` record, after its sha256 matched.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct VerifiedSourceResponse {
-    pub contract_id: String,
-    pub wasm_hash: String,
-    pub archive_sha256: String,
-    /// Every regular file, sorted by path.
-    pub files: Vec<VerifiedSourceFile>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct VerifiedSourceFile {
-    /// Path inside the archive, as the archive states it.
-    pub path: String,
-    pub size: u64,
-    /// UTF-8 text; `null` for a file that is not text.
-    pub content: Option<String>,
-}
