@@ -21,6 +21,8 @@
 #   --tags hetzner      Robot API side-channel
 #   --tags storagebox   Cloud API: Borg Storage Box subaccount +
 #                       authorised_keys + first-run validation
+#   --tags galexie      Galexie (task 0687)
+#   --tags versitygw    box store for raw ledger files (task 0690)
 #
 # `--check --diff` is supported on every task; use it before
 # applying real changes.
@@ -195,6 +197,10 @@
     # -e galexie_box_running=true.
     - role: galexie
       tags: [galexie]
+    # Box store for raw ledger files, stage 2 of 0685 (task 0690). Empty
+    # until 0691 moves Galexie's writes to it.
+    - role: versitygw
+      tags: [versitygw]
 
 - name: Hetzner Storage Box — authorise Borg key + first-run validation
   # Controller-side, but every task delegates to the box: the box

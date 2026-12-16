@@ -14,8 +14,8 @@ import {
 import {
   CardSkeleton,
   Chip,
-  QueryErrorState,
   RelativeTimestamp,
+  TransientErrorState,
 } from '@rumblefish/soroban-block-explorer-ui';
 import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
@@ -390,15 +390,15 @@ function PublishedSource({
   build: BuildRecipe | null | undefined;
 }) {
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
-  const { data, isPending, error, refetch } = useQuery({
-    queryKey: ['source-archive', source],
+  const { data, isPending, refetch } = useQuery({
+    queryKey: ['source-archive', source.sha256],
     // Passing the signal stops the download when the user leaves the tab.
     queryFn: ({ signal }) => {
       // A second attempt starts from zero, not where the first one failed.
       setProgress(null);
       return readSourceArchive(source, signal, setProgress);
     },
-    // The key holds the archive's sha256: its content never changes.
+    // The key is the archive's sha256: its content never changes.
     staleTime: Infinity,
     // An archive can be tens of megabytes: after a failure the next download
     // starts only when the user asks for it with "Try again".
@@ -410,7 +410,7 @@ function PublishedSource({
     return progress == null ? <CardSkeleton /> : <DownloadBar {...progress} />;
   }
   if (data == null) {
-    return <QueryErrorState error={error} onRetry={() => void refetch()} />;
+    return <TransientErrorState onRetry={() => void refetch()} />;
   }
   return (
     <>

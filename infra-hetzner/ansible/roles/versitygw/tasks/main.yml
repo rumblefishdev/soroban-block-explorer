@@ -1,0 +1,107 @@
+---
+# versitygw on ch-prod-01, the box store for raw ledger files (task 0690,
+# stage 2 of 0685). Its own Compose project, so this role never touches
+# ClickHouse or Galexie. Run: ansible-playbook ... --tags versitygw
+#
+# /etc/versitygw and /var/lib/versitygw are written here as they stand in
+# docker-compose.versitygw.yml: fixed paths, not settings.
+
+- name: Directory for the root keys
+  ansible.builtin.file:
+    path: /etc/versitygw
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# Made on the box and never leaves it, as Galexie's key. Its writers and
+# readers get them from this file in their own tasks. Both keys are made
+# before the file is, so a failed openssl leaves no file with empty keys
+# for `creates` to keep.
+- name: Root keys, made on the box
+  ansible.builtin.shell:
+    cmd: >-
+      ak=$(openssl rand -hex 10) && sk=$(openssl rand -hex 20) &&
+      umask 077 &&
+      printf 'ROOT_ACCESS_KEY_ID=%s\nROOT_SECRET_ACCESS_KEY=%s\n' "$ak" "$sk"
+      > /etc/versitygw/root.env.new &&
+      mv /etc/versitygw/root.env.new /etc/versitygw/root.env
+    creates: /etc/versitygw/root.env
+
+- name: Data directory, owned by the container's user
+  ansible.builtin.file:
+    path: /var/lib/versitygw
+    state: directory
+    owner: '10001'
+    group: '10001'
+    mode: '0750'
+
+- name: Sync the versitygw compose file
+  ansible.posix.synchronize:
+    src: '{{ playbook_dir }}/../../docker-compose.versitygw.yml'
+    dest: '{{ app_repo_dest }}/docker-compose.versitygw.yml'
+    # Not the laptop's uid: root runs this file, so its owner must be root.
+    owner: false
+    group: false
+    rsync_opts:
+      - '--chmod=F644'
+
+- name: Compose file on the box
+  ansible.builtin.stat:
+    path: '{{ app_repo_dest }}/docker-compose.versitygw.yml'
+  register: versitygw_compose_file
+
+- name: Bring up versitygw
+  community.docker.docker_compose_v2:
+    project_src: '{{ app_repo_dest }}'
+    files:
+      - docker-compose.versitygw.yml
+    state: present
+    pull: missing
+  # A first --check copies no file, so there is nothing to compare yet.
+  when: not ansible_check_mode or versitygw_compose_file.stat.exists
+
+- name: Wait for versitygw's health endpoint
+  ansible.builtin.uri:
+    url: http://127.0.0.1:7070/health
+  register: versitygw_health
+  until: versitygw_health.status == 200
+  retries: 12
+  delay: 5
+  # A --check run starts nothing, so there is nothing to wait for.
+  when: not ansible_check_mode
+
+- name: Bucket directory
+  ansible.builtin.stat:
+    path: /var/lib/versitygw/{{ versitygw_bucket }}
+  register: versitygw_bucket_dir
+
+# Through the API, so versitygw records the bucket's owner; the keys go to
+# curl on stdin, never on its command line.
+- name: Create the bucket
+  ansible.builtin.shell:
+    cmd: >-
+      . /etc/versitygw/root.env &&
+      printf 'user = "%s:%s"\n' "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" |
+      curl -sS -K - --fail-with-body --aws-sigv4 'aws:amz:us-east-1:s3'
+      -X PUT http://127.0.0.1:7070/{{ versitygw_bucket }}
+  when: not versitygw_bucket_dir.stat.exists
+
+- name: Cleanup script
+  ansible.builtin.copy:
+    src: versitygw-cleanup
+    dest: /usr/local/bin/versitygw-cleanup
+    owner: root
+    group: root
+    mode: '0755'
+
+# ponytail: one line a day appended, no rotation; add a logrotate entry if
+# the log ever matters.
+- name: Daily cleanup, {{ versitygw_keep_days }} days kept
+  ansible.builtin.cron:
+    name: versitygw-cleanup
+    user: root
+    minute: '10'
+    hour: '5'
+    job: '/usr/local/bin/versitygw-cleanup /var/lib/versitygw/{{ versitygw_bucket }} {{ versitygw_keep_days }} >> /var/log/versitygw-cleanup.log 2>&1'
+    cron_file: versitygw-cleanup

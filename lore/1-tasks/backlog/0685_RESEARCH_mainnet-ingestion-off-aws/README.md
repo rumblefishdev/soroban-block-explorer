@@ -50,7 +50,7 @@ with the open decisions below taken and a build plan split into PRs.
   disk IO and file-reader research (`notes/`).
 - In force: the decisions in the table below.
 - Stage 1 done (task 0687, closed 2026-12-15): since 2026-12-10 15:52 UTC the box's Galexie
-  alone writes `production-stellar-ledger-data`, ECS at 0. Stage 2 and retention decided 2026-12-15. Build plan: `notes/G-stage-2-build-plan.md`; next, its tasks.
+  alone writes `production-stellar-ledger-data`, ECS at 0. Stage 2 and retention decided 2026-12-15. Build plan: `notes/G-stage-2-build-plan.md`; its tasks filed 2026-12-16 as 0689–0696 (stellar-prices-api's part is its own).
 
 ## Goal and scope
 

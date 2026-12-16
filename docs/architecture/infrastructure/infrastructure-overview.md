@@ -332,6 +332,24 @@ multi-region failover plan.
 - is governed by lifecycle retention rules because replay and incident validation depend on
   short-term artifact availability
 
+**Box store — versitygw on `ch-prod-01` (stage 2 of 0685, task 0690)**
+
+- an S3-compatible server (versitygw v1.11.0, `posix` backend) for the raw
+  ledger files once they leave S3; empty until Galexie writes to it (0691)
+- its own Compose project (`docker-compose.versitygw.yml`), deployed by the
+  Ansible role `versitygw` (`site.yml --tags versitygw`); network pinned to
+  `172.31.201.16/28`, outside ClickHouse's trusted `172.30.0.0/16`; port
+  7070 on `127.0.0.1` only
+- objects are plain files under `/var/lib/versitygw/<bucket>/` on the box's
+  disk, written through a temp file, so a reader never sees half an object;
+  conditional PUT (`If-None-Match: *`) as Galexie's `append` needs
+- one bucket, `stellar-ledger-data`; root keys made on the box in
+  `/etc/versitygw/root.env` (root `0600`), never leaving it
+- retention: a daily cron (`/usr/local/bin/versitygw-cleanup`) removes files
+  older than 14 days, never the highest ledger, so a stalled Galexie keeps
+  its resume point (0685 decision 2)
+- limits: `mem_limit 1g`, `cpu_shares 256`, read-only root, user `10001`
+
 **Production data plane — Hetzner ClickHouse (post-task-0239)**
 
 - The block explorer's owned relational/columnar data plane lives on

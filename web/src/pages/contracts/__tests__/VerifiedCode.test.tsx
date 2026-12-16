@@ -470,6 +470,37 @@ describe('VerifiedCode tab', () => {
     expect(archive.readSourceArchive).toHaveBeenCalledTimes(2);
   });
 
+  it('says the source could not be loaded when a step of the read fails', async () => {
+    archive.readSourceArchive.mockRejectedValueOnce(
+      new Error('The source archive answered HTTP 404')
+    );
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+
+    expect(
+      await screen.findByText(/We couldn't load this data/)
+    ).toBeInTheDocument();
+  });
+
+  it("does not read the archive again from another verifier's copy", async () => {
+    const { rerender } = renderWithProviders(
+      <VerifiedCode verification={verification()} />
+    );
+    await screen.findByText(LIB_RS);
+
+    rerender(
+      <VerifiedCode
+        verification={verification({
+          source: {
+            ...verification().source!,
+            url: 'https://results.other.example/sources/ecf4bc7d.tar.gz',
+          },
+        })}
+      />
+    );
+    expect(screen.getByText(LIB_RS)).toBeInTheDocument();
+    expect(archive.readSourceArchive).toHaveBeenCalledTimes(1);
+  });
+
   it('"Try again" does not show the progress of the failed attempt', async () => {
     archive.readSourceArchive.mockImplementationOnce(
       async (_source, _signal, onProgress) => {
