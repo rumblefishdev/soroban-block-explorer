@@ -834,12 +834,67 @@ objects are plain files under `/var/lib/versitygw/<bucket>/`. A daily cron
 (`/usr/local/bin/versitygw-cleanup`) keeps 14 days and never deletes the
 highest ledger, Galexie's resume point. Compose commands on this project
 need `sudo` (`sudo docker compose -f docker-compose.versitygw.yml ps` in
-`/srv/app`): compose reads the root-only `root.env` on every command. A
+`/srv/app`): compose reads the root-only `root.env` on every command. With
+the box store on (below), versitygw is on the live path: a recreate (a
+change to its compose file, an image bump) refuses Galexie's uploads for its
+seconds, and Galexie exits on an upload error its SDK's retries do not
+cover, so it may restart and lose minutes to Captive Core's catch-up. A
 request from the box, keys on stdin:
 
 ```bash
 sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" | curl -sS -K - --aws-sigv4 aws:amz:us-east-1:s3 http://127.0.0.1:7070/stellar-ledger-data?max-keys=5'
 ```
+
+### Box store cutover (task 0691)
+
+With `galexie_box_store=true` Galexie writes to the box store and the
+`mirror` service of `docker-compose.galexie.yml` puts each ledger in the S3
+bucket, in ledger order, under the same key and with Galexie's metadata, so
+S3's notification keeps feeding the indexer and stellar-prices-api. The
+switch lives in `inventory.ini`'s Galexie block, so every later
+`--tags galexie` run keeps it (an `-e` alone would be undone by the next
+run). Set `galexie_box_store=true` there, then:
+
+```bash
+ansible-playbook -i inventory.ini site.yml --tags versitygw,galexie
+```
+
+Compose commands on the Galexie project need `sudo` from then on, as on
+versitygw's: both services read the root-only `/etc/versitygw/root.env`.
+
+The mirror starts first and copies S3's newest ledger into the empty box
+store; only then is Galexie recreated on the box store, and it resumes
+after that ledger (`galexie_start_ledger` counts only for an empty store).
+Ledgers the old Galexie still put in S3 meanwhile come back from the box
+store and get 412, skipped. Galexie's restart costs minutes of ledgers while
+Captive Core catches up: `IngestionLagSeconds` and `explorer-mirror-behind`
+(below) may fire, and clear once ledgers flow. Then, on the box:
+
+```bash
+sudo docker logs --since 10m galexie-mirror-1   # "seeded …", "mirroring from ledger N", no HTTP errors
+cat /var/lib/x402/textfile/galexie_mirror.prom   # galexie_mirror_ledger rises every ~5 s
+```
+
+The mirror's metric reaches the monitoring VM through stellar-x402's
+node-exporter (textfile collector). `explorer-mirror-behind`
+(`monitoring/rules/explorer-production.yml`) fires when S3's newest ledger
+is over 2 minutes old for 3 minutes, once the VM loads that file:
+soroban-infrastructure's monitoring playbook pins it by commit and
+checksum, as it does stellar-x402's rules. Whether it is loaded:
+
+```bash
+ssh monitoring 'curl -s localhost:9090/api/v1/rules' | jq -r '.data.groups[].name'   # explorer-production
+```
+
+Without it, only CloudWatch's `IngestionLagSeconds` and the mirror's logs
+show a stall. On any answer it does not expect, or a request over its
+deadline, the mirror exits and Docker starts it again, from S3's newest
+ledger.
+
+**Rollback**: `galexie_box_store=false` in `inventory.ini`, the same run. The
+mirror stops, taking its metric file with it; Galexie is recreated on S3
+and resumes after S3's newest file, so ledgers the mirror had not copied
+yet are exported again. The box store keeps its files (14 days).
 
 ### Logs
 
@@ -851,6 +906,7 @@ sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCE
 | Backup cron       | `/var/log/ch-backup.log` (rotated weekly, 26 weeks) |
 | fail2ban / ufw    | `journalctl -u fail2ban -u ufw`                     |
 | versitygw cleanup | `/var/log/versitygw-cleanup.log` (a line a run)     |
+| box store mirror  | `sudo docker logs galexie-mirror-1`                 |
 
 ## Future work (out of scope for the current task)
 

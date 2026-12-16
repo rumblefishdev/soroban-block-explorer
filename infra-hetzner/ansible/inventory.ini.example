@@ -33,3 +33,7 @@ galexie_box_profile_arn=REPLACE_WITH_ProfileArn
 galexie_box_role_arn=REPLACE_WITH_RoleArn
 galexie_box_running=true
 galexie_start_ledger=65924290
+# true: Galexie writes to the box store and the mirror copies each ledger to
+# S3 (task 0691). Kept here, not in -e, so every later --tags galexie run
+# keeps it; false is the rollback (infra-hetzner/README.md, "Box store cutover").
+galexie_box_store=true

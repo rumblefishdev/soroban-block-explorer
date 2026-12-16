@@ -112,6 +112,28 @@
     group: root
     mode: '0755'
 
+- name: The box store's root keys exist (role versitygw)
+  ansible.builtin.stat:
+    path: /etc/versitygw/root.env
+  register: versitygw_root_env
+  when: galexie_box_store | bool
+
+- name: Fail without the box store
+  ansible.builtin.assert:
+    that: versitygw_root_env.stat.exists
+    fail_msg: /etc/versitygw/root.env is missing; run --tags versitygw first.
+  when: galexie_box_store | bool
+
+# Run by the mirror service, mounted read-only with this directory.
+- name: The box store mirror (task 0691)
+  ansible.builtin.copy:
+    src: galexie-mirror
+    dest: '{{ galexie_box_etc }}/mirror'
+    owner: root
+    group: root
+    mode: '0755'
+  register: mirror_script
+
 - name: Galexie's AWS config (credential_process)
   ansible.builtin.template:
     src: galexie-aws-config.j2
@@ -138,6 +160,24 @@
     group: '{{ deploy_user }}'
     mode: '0644'
 
+# The rollback: Galexie back on S3, so no mirror. Its stop takes its metric
+# out of node-exporter's directory.
+- name: Stop the mirror with the box store off
+  community.docker.docker_compose_v2:
+    project_src: '{{ app_repo_dest }}'
+    files:
+      - docker-compose.galexie.yml
+    env_files:
+      - galexie.env
+    profiles: [box-store]
+    services: [mirror]
+    state: stopped
+  when: galexie_box_running | bool and not (galexie_box_store | bool)
+  # --check does not sync the compose file, and the box's may not have the
+  # mirror yet.
+  ignore_errors: '{{ ansible_check_mode }}'
+
+# With the box store on, the mirror first: Galexie waits for its seed.
 - name: Bring up Galexie
   community.docker.docker_compose_v2:
     project_src: '{{ app_repo_dest }}'
@@ -145,9 +185,27 @@
       - docker-compose.galexie.yml
     env_files:
       - galexie.env
+    profiles: "{{ ['box-store'] if galexie_box_store | bool else [] }}"
     state: present
     pull: missing
   when: galexie_box_running | bool
+
+# The running mirror keeps executing the script it started with, and a new
+# script changes nothing compose sees: only a restart picks it up. It
+# resumes from S3's newest ledger, so the needless restart on the first
+# deploy, of the mirror just created, costs a second.
+- name: Restart the mirror on a new script
+  community.docker.docker_compose_v2:
+    project_src: '{{ app_repo_dest }}'
+    files:
+      - docker-compose.galexie.yml
+    env_files:
+      - galexie.env
+    profiles: [box-store]
+    services: [mirror]
+    state: restarted
+  when: galexie_box_running | bool and galexie_box_store | bool and mirror_script is changed
+  ignore_errors: '{{ ansible_check_mode }}'
 
 # The first deploy ran a host unit that rewrote a credentials file every
 # 12 h; the container never re-read it (templates/galexie-aws-config.j2).

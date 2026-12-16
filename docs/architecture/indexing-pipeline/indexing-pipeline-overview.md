@@ -77,7 +77,9 @@ ends at ClickHouse on Hetzner via the mTLS proxy:
 
 ```text
 Stellar Network peers / history archives
-  -> Galexie on Hetzner ch-prod-01 (Docker Compose; S3 credentials via IAM Roles Anywhere)
+  -> Galexie on Hetzner ch-prod-01 (Docker Compose)
+  -> box store: versitygw on ch-prod-01 (task 0690)
+  -> mirror on ch-prod-01, ledger by ledger (task 0691; IAM Roles Anywhere to S3)
   -> S3 bucket: stellar-ledger-data
   -> SNS topic: {env}-ledger-events    (S3 ObjectCreated notification; fan-out, task 0306)
   -> SQS queue: ledger-ingest          (SNS subscription, rawMessageDelivery=true)
@@ -152,7 +154,8 @@ The pipeline depends on seven primary runtime components:
 
 - **Galexie on the Hetzner box `ch-prod-01`** for canonical ledger export — a
   Docker container beside ClickHouse, on its own network with no route to it,
-  writing S3 with IAM Roles Anywhere credentials (§5.1)
+  writing the box store (versitygw on the same box), which a mirror copies to
+  S3 with IAM Roles Anywhere credentials (§5.1)
 - **S3** for transient `LedgerCloseMeta` object storage
 - **`{env}-ledger-events` SNS topic** as the fan-out point so S3 doorbells reach
   both the indexer's queue and a second tenant (prices-api) on its own queue
@@ -233,12 +236,16 @@ Galexie connects to Stellar network peers through Captive Core and exports ledge
 artifacts continuously.
 
 Galexie never talks to ClickHouse. Its Docker network (`172.31.201.0/28`) has no
-route to it, and it holds no mTLS bundle. It writes the ledger bucket in `append`
-mode with conditional PUTs (`If-None-Match: *`), so an existing file is never
-overwritten, and authenticates to S3 through IAM Roles Anywhere: a certificate
-whose key never leaves the box, exchanged for 12 h sessions that work only from
-the box's IP. Everything downstream starts at the S3 object, so it does not
-depend on where Galexie runs. The ECS Fargate service of the Ingestion stack is
+route to it, and it holds no mTLS bundle. It writes the box store, versitygw on
+the same box (task 0690), in `append` mode with conditional PUTs
+(`If-None-Match: *`), so an existing file is never overwritten. A mirror
+container (task 0691) puts each file in the S3 ledger bucket, in ledger order,
+under the same key and with Galexie's metadata, by the same conditional PUT, and
+authenticates to S3 through IAM Roles Anywhere: a certificate whose key never
+leaves the box, exchanged for 12 h sessions that work only from the box's IP.
+Everything downstream starts at the S3 object, so it does not depend on where
+Galexie writes first. Switched off (`galexie_box_store=false`, the rollback),
+Galexie writes S3 itself, as before 0691. The ECS Fargate service of the Ingestion stack is
 kept at zero tasks as the rollback path; see
 [`infrastructure-overview.md` §5.1](../infrastructure/infrastructure-overview.md#51-ingestion-components).
 

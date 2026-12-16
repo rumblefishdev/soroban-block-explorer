@@ -146,7 +146,8 @@ Logical flow:
 
 ```text
 Stellar peers / history archives
-  -> Galexie on Hetzner ch-prod-01 (Docker; IAM Roles Anywhere to S3)
+  -> Galexie on Hetzner ch-prod-01 (Docker), into the box store (versitygw)
+  -> mirror on ch-prod-01 (IAM Roles Anywhere to S3)
   -> S3 ledger object storage
   -> S3 PutObject -> SQS doorbell
   -> Ledger Processor Lambda (outside the VPC)
@@ -256,21 +257,25 @@ multi-region failover plan.
   ([runbook](../../runbooks/galexie-protocol-watch.md))
 - connects to Stellar network peers via Captive Core; the core's state
   lives on a Docker volume (`/data`)
-- emits one `LedgerCloseMeta` file per ledger close to S3 in `append`
-  mode (zstd, 64 000 files per partition) into `production-stellar-ledger-data`.
+- emits one `LedgerCloseMeta` file per ledger close in `append` mode
+  (zstd, 64 000 files per partition) into the box store (below), from which
+  the mirror puts each in `production-stellar-ledger-data`; with
+  `galexie_box_store` off (the rollback), straight into that bucket.
   Uploads are conditional PUTs (`If-None-Match: *`): a file is never
   overwritten, and a second writer gets 412 and fires no S3 event
 - `restart: unless-stopped`, 120 s stop grace; a restarted Galexie resumes
-  at the bucket's newest file + 1
+  at its store's newest file + 1
 - isolated from ClickHouse on the same host: its network is pinned to
-  `172.31.201.0/28`, outside the `172.30.0.0/16` bridge whose ClickHouse
+  `172.31.201.0/28`, and it also joins versitygw's (`172.31.201.16/28`),
+  both outside the `172.30.0.0/16` bridge whose ClickHouse
   service users are trusted without a password, and has no route to
   ClickHouse. It holds no mTLS bundle; it never queries ClickHouse
 - resource limits: `mem_limit 16g` and `cpu_shares 256` (ClickHouse and
   the x402 facilitator win under contention; idle CPU is still used);
   read-only root filesystem; runs as root (`user: 0:0`) because the
   signing key is root's `0600`
-- S3 credentials through **IAM Roles Anywhere**, from the CDK stack
+- S3 credentials (the mirror's; Galexie's own only with the box store off)
+  through **IAM Roles Anywhere**, from the CDK stack
   `Explorer-production-GalexieBox` (`infra/src/lib/stacks/galexie-box-stack.ts`):
   a trust anchor on `infra-hetzner/ca/ca.crt`, a profile with 12 h
   sessions, and the role `production-galexie-box`, trusted only for the
@@ -335,7 +340,7 @@ multi-region failover plan.
 **Box store — versitygw on `ch-prod-01` (stage 2 of 0685, task 0690)**
 
 - an S3-compatible server (versitygw v1.11.0, `posix` backend) for the raw
-  ledger files once they leave S3; empty until Galexie writes to it (0691)
+  ledger files: Galexie's store since task 0691, with its root keys
 - its own Compose project (`docker-compose.versitygw.yml`), deployed by the
   Ansible role `versitygw` (`site.yml --tags versitygw`); network pinned to
   `172.31.201.16/28`, outside ClickHouse's trusted `172.30.0.0/16`; port
@@ -349,6 +354,30 @@ multi-region failover plan.
   older than 14 days, never the highest ledger, so a stalled Galexie keeps
   its resume point (0685 decision 2)
 - limits: `mem_limit 1g`, `cpu_shares 256`, read-only root, user `10001`
+
+**Box store mirror (task 0691)**
+
+- the `mirror` service of `docker-compose.galexie.yml` (profile `box-store`,
+  role `galexie`'s `galexie_box_store`): a bash script over curl
+  (`roles/galexie/files/galexie-mirror`) that puts each ledger Galexie wrote to
+  the box store in `production-stellar-ledger-data`, in ledger order, under the
+  same key, with Galexie's metadata and a conditional PUT, so the bucket's
+  notification keeps feeding the indexer and stellar-prices-api
+- the next key is computed from the ledger number, never listed; S3 is listed
+  once, at the start, for its newest ledger, where the mirror resumes. Before
+  Galexie starts it copies that ledger into the box store, so Galexie resumes
+  after it (healthcheck and `depends_on`)
+- S3 as Galexie's role (`credential_process`, session kept until its early
+  Expiration); the box store with versitygw's root keys, through curl config
+  files in its tmpfs, never on a command line
+- crash-only: an answer it does not expect, or a request past its deadline
+  (10 s to connect, 120 s in all), ends it, and Docker restarts it; Ansible
+  restarts it when its script changes
+- its lag: `galexie_mirror_ledger` and `galexie_mirror_ledger_close_time_seconds`
+  in stellar-x402's node-exporter textfile directory; the monitoring VM's
+  `explorer-mirror-behind` fires when that close time is over 2 minutes old
+  for 3 minutes; soroban-infrastructure's monitoring playbook loads the rule
+  (`infra-hetzner/monitoring/rules/explorer-production.yml`) at a pinned commit
 
 **Production data plane — Hetzner ClickHouse (post-task-0239)**
 

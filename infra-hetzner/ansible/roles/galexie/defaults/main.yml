@@ -17,3 +17,9 @@ galexie_box_bucket: production-stellar-ledger-data
 galexie_box_region: eu-central-1
 # false: install everything but leave the container down.
 galexie_box_running: false
+# true: Galexie writes to the box store (versitygw, role versitygw) and the
+# mirror puts each ledger in galexie_box_bucket (task 0691). false: Galexie
+# writes to S3 itself, the rollback.
+galexie_box_store: false
+# The bucket role versitygw makes and cleans.
+galexie_box_store_bucket: '{{ versitygw_bucket }}'

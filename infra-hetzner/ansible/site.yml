@@ -192,15 +192,16 @@
       tags: [app]
     - role: backup
       tags: [backup]
+    # Box store for raw ledger files, stage 2 of 0685 (task 0690). Before
+    # Galexie, whose compose joins its network and, with the box store on
+    # (task 0691), writes to it.
+    - role: versitygw
+      tags: [versitygw]
     # Mainnet Galexie for the 7-day trial (task 0687). Never part of a
     # plain run's start: the container stays down unless
     # -e galexie_box_running=true.
     - role: galexie
       tags: [galexie]
-    # Box store for raw ledger files, stage 2 of 0685 (task 0690). Empty
-    # until 0691 moves Galexie's writes to it.
-    - role: versitygw
-      tags: [versitygw]
 
 - name: Hetzner Storage Box — authorise Borg key + first-run validation
   # Controller-side, but every task delegates to the box: the box

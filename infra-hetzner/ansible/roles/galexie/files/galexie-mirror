@@ -1,0 +1,136 @@
+#!/bin/bash
+# Box store → S3 mirror (task 0691): the `mirror` service of
+# docker-compose.galexie.yml, run with the box store on. Galexie writes each
+# ledger to versitygw on the box; this puts it in S3 under the same key, with
+# Galexie's metadata, so S3's notification keeps feeding the indexer and
+# stellar-prices-api, and S3 stays complete for a rollback.
+#
+# Ledger by ledger, in order. Galexie's keys follow from the ledger number, so
+# the next key is computed, never listed: S3 is listed once, at the start, for
+# its newest ledger, which is where the mirror resumes (as Galexie does). Every
+# PUT is conditional (If-None-Match), so a ledger already in S3 is skipped,
+# never overwritten, and fires no second notification.
+#
+# Crash-only: any answer it does not expect ends it, and Docker starts it
+# again, from S3's newest ledger.
+set -euo pipefail
+
+# Galexie's key for ledger $1: 64000 ledgers a partition, hex counting down so
+# the newest sorts first.
+key() {
+  local p=$(($1 / 64000 * 64000))
+  printf '%08X--%d-%d/%08X--%d.xdr.zst' $((0xFFFFFFFF - p)) "$p" $((p + 63999)) $((0xFFFFFFFF - $1)) "$1"
+}
+if [ "${1:-}" = key ]; then key "$2"; exit; fi
+
+: "${BOX_URL:?}" "${BOX_BUCKET:?}" "${S3_BUCKET:?}" "${AWS_REGION:?}"
+: "${ROOT_ACCESS_KEY_ID:?}" "${ROOT_SECRET_ACCESS_KEY:?}"
+credential_process=${CREDENTIAL_PROCESS:-/etc/galexie-box/credential-process}
+s3_url=${S3_URL:-https://$S3_BUCKET.s3.$AWS_REGION.amazonaws.com}
+prom=${PROM:-/textfile/galexie_mirror.prom}
+w=/tmp/mirror
+umask 077
+mkdir -p "$w"
+log() { echo "$(date -u +%FT%TZ) $*"; }
+# Bash as PID 1 ignores TERM without a handler. On a stop the metric file
+# moves into the tmpfs, gone with the container, so a mirror stopped on
+# purpose (the rollback) leaves no stale file for x402-textfile-stale; a crash
+# leaves it, and the alerts fire.
+trap 'mv -f "$prom" "$w/" 2> /dev/null; exit 0' TERM INT
+
+# Keys go to curl through files in the tmpfs, never on its command line.
+# versitygw signs only us-east-1. Every request has a deadline: a hung one
+# fails, and the crash-only restart takes over (the healthcheck would not).
+timeouts='connect-timeout = 10\nmax-time = 120\n'
+printf "aws-sigv4 = \"aws:amz:us-east-1:s3\"\nuser = \"%s:%s\"\n$timeouts" \
+  "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" > "$w/box.rc"
+
+# S3 as Galexie's role. A session is kept until the Expiration the
+# credential_process reports, 5 min before the real one, as the SDK does.
+expires=0
+s3_session() {
+  [ "$(date +%s)" -lt "$expires" ] && return
+  local out
+  out=$(timeout 60 "$credential_process")
+  field() { printf '%s' "$out" | sed -nE "s/.*\"$1\":\"([^\"]+)\".*/\1/p"; }
+  {
+    printf "aws-sigv4 = \"aws:amz:%s:s3\"\nuser = \"%s:%s\"\n$timeouts" \
+      "$AWS_REGION" "$(field AccessKeyId)" "$(field SecretAccessKey)"
+    [ -z "$(field SessionToken)" ] || printf 'header = "x-amz-security-token: %s"\n' "$(field SessionToken)"
+  } > "$w/s3.rc"
+  expires=$(date -d "$(field Expiration)" +%s)
+}
+
+url() { if [ "$1" = box ]; then echo "$BOX_URL/$BOX_BUCKET/$2"; else echo "$s3_url/$2"; fi; }
+# get <box|s3> <key>: body and headers into $w; prints the HTTP status.
+get() { curl -sS -K "$w/$1.rc" -D "$w/headers" -o "$w/body" -w '%{http_code}' "$(url "$1" "$2")"; }
+# put <box|s3> <key>: what get fetched, with its x-amz-meta-* headers, only if
+# the key is absent; prints 200, or 412 when it is already there.
+put() {
+  { grep -i '^x-amz-meta-' "$w/headers" || true; } | tr -d '\r' > "$w/meta"
+  curl -sS -K "$w/$1.rc" -H @"$w/meta" -H 'If-None-Match: *' -H 'Content-Type: application/octet-stream' \
+    -T "$w/body" -o "$w/answer" -w '%{http_code}' "$(url "$1" "$2")"
+}
+# fail <what> <status> [file]: the answer's start, from the file the request wrote.
+fail() { log "$1: HTTP $2 $(head -c 300 "${3:-$w/answer}" 2> /dev/null || true)"; exit 1; }
+# The close time in a headers file; 0 if missing, so a ledger without it reads
+# as stale and the alert says so.
+close_time() {
+  local t
+  t=$(sed -nE 's/^x-amz-meta-end-ledger-close-time: *([0-9]+).*/\1/Ip' "$1")
+  echo "${t:-0}"
+}
+
+s3_session
+code=$(curl -sS -K "$w/s3.rc" -o "$w/answer" -w '%{http_code}' "$s3_url/?list-type=2&max-keys=10")
+[ "$code" = 200 ] || fail 'list S3' "$code"
+newest=$({ grep -oE '<Key>[^<]+\.xdr\.zst</Key>' "$w/answer" || true; } | sed -nE '1s/.*--([0-9]+)\.xdr\.zst<.*/\1/p')
+[ -n "$newest" ] || { log 'S3 holds no ledger: nothing to resume from'; exit 1; }
+ledger=$newest
+
+# Galexie resumes after the box store's newest ledger, so the box must hold
+# S3's newest before Galexie starts; the healthcheck waits for this.
+if [ "$(get box "$(key "$ledger")")" != 200 ]; then
+  code=$(get s3 "$(key "$ledger")")
+  [ "$code" = 200 ] || fail "seed: GET S3 ledger $ledger" "$code" "$w/body"
+  code=$(put box "$(key "$ledger")")
+  case $code in 200 | 412) ;; *) fail "seed: PUT box ledger $ledger" "$code" ;; esac
+  log "seeded the box store with S3's newest ledger, $ledger"
+fi
+touch "$w/seeded"
+# From the start, so a mirror that never gets its first ledger still exports
+# a close time that ages.
+close=$(close_time "$w/headers")
+log "mirroring from ledger $((ledger + 1))"
+
+while :; do
+  next=$((ledger + 1))
+  code=$(get box "$(key "$next")")
+  case $code in
+    200)
+      s3_session
+      code=$(put s3 "$(key "$next")")
+      case $code in
+        200) ;;
+        412) log "ledger $next was already in S3" ;;
+        *) fail "PUT S3 ledger $next" "$code" ;;
+      esac
+      ledger=$next
+      close=$(close_time "$w/meta")
+      ;;
+    404) sleep 1 ;;
+    *) fail "GET box ledger $next" "$code" "$w/body" ;;
+  esac
+  # Rewritten every pass, so its age says the mirror runs; the close time says
+  # how far behind the chain S3 is (a stalled Galexie or a stalled mirror).
+  # 0644: node-exporter reads it as nobody.
+  printf '%s\n' \
+    '# HELP galexie_mirror_ledger Newest ledger the box store mirror has put in S3 (task 0691).' \
+    '# TYPE galexie_mirror_ledger gauge' \
+    "galexie_mirror_ledger $ledger" \
+    '# HELP galexie_mirror_ledger_close_time_seconds Close time of that ledger, Unix seconds.' \
+    '# TYPE galexie_mirror_ledger_close_time_seconds gauge' \
+    "galexie_mirror_ledger_close_time_seconds $close" > "$prom.tmp"
+  chmod 644 "$prom.tmp"
+  mv "$prom.tmp" "$prom"
+done

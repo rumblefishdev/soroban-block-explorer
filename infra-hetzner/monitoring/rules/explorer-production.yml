@@ -1,0 +1,27 @@
+# The explorer's alert rules on the monitoring VM. soroban-infrastructure's monitoring/ playbook
+# downloads this file at a pinned commit and checksum, checks it with that Prometheus's promtool
+# and loads it beside stellar-x402's (its README, "The explorer's rules").
+#
+# The series come from ch-prod-01's metrics agent, which is stellar-x402's: they carry
+# project="x402", so each rule sets project="explorer" itself.
+groups:
+  - name: explorer-production
+    rules:
+      # The box store mirror's textfile (infra-hetzner/ansible/roles/galexie/files/galexie-mirror,
+      # task 0691), rewritten every pass: the close time of the newest ledger it put in S3.
+      - alert: explorer-mirror-behind
+        expr: time() - galexie_mirror_ledger_close_time_seconds > 120
+        for: 3m
+        labels:
+          check: mirror-behind
+          severity: warning
+          project: explorer
+        annotations:
+          description: >-
+            S3's newest ledger closed {{ $value | humanizeDuration }} ago: Galexie stopped writing
+            to the box store, or the mirror stopped putting its ledgers in S3, so the indexer and
+            stellar-prices-api get no new ledgers (CloudWatch's IngestionLagSeconds fires too).
+            Next: on ch-prod-01, sudo docker logs --since 15m galexie-mirror-1 (an HTTP status
+            names the failing side), then galexie-galexie-1; the rollback is in
+            infra-hetzner/README.md, "Box store cutover". No data: the box store is off (the mirror
+            runs only with it), or the agent sends nothing (x402-server-silent).

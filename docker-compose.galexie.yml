@@ -1,7 +1,10 @@
 # Mainnet Galexie on ch-prod-01 (task 0687, stage 1 of 0685).
 #
-# Its own Compose project, apart from the ClickHouse stack:
-#   docker compose -f docker-compose.galexie.yml --env-file galexie.env up -d
+# Its own Compose project, apart from the ClickHouse stack, run with sudo
+# (compose reads the root-only /etc/versitygw/root.env on every command):
+#   sudo docker compose -f docker-compose.galexie.yml --env-file galexie.env up -d
+# (with the box store on, add --profile box-store, or the mirror is left
+# out of the `up`)
 # so a Galexie deploy or restart never recreates ClickHouse or Caddy, and
 # the other way round.
 #
@@ -16,8 +19,9 @@
 # - **No mTLS bundle.** The ECS task writes one for ClickHouse, but
 #   Galexie never connects to it (0685, R-disk-retention-local-store.md).
 # - **S3 credentials from credential_process, never from env and never
-#   absent.** Without credentials Galexie's S3 client does not fail, it
-#   uploads anonymously (0685, R-galexie-storage-restart-resume.md).
+#   absent.** (The box store's, below, come from env.) Without
+#   credentials Galexie's S3 client does not fail, it uploads anonymously
+#   (0685, R-galexie-storage-restart-resume.md).
 #   aws-config runs IAM Roles Anywhere's helper (host binary, mounted
 #   read-only) with the box's key, through a script that reports the
 #   session's Expiration 5 min early, so the SDK takes a new 12 h session
@@ -34,6 +38,14 @@
 #   min to export again after a task replacement (0560); a volume that
 #   survives the container may shorten that (not proven, the trial
 #   measures it). Working set 28–33 GB.
+# - **Box store (task 0691).** With role galexie's galexie_box_store on,
+#   Galexie writes to versitygw on the box (docker-compose.versitygw.yml),
+#   with its root keys, and the `mirror` service (profile box-store) puts
+#   each ledger in S3 under the same key, so S3's notification still feeds
+#   the indexer and stellar-prices-api. Galexie starts only once the mirror
+#   has seeded the box store with S3's newest ledger: it resumes after the
+#   store's newest, and on an empty one would start over from START.
+#   versitygw signs only us-east-1, hence GALEXIE_REGION.
 # - **Memory cap 16 GiB, low CPU weight.** Measured on ECS: p50 9.2 GB,
 #   60-day max 11.2 GB; mean 0.23 vCPU, ~1.3 vCPU for hours after a
 #   restart (0685, R-capacity-ch-prod-01.md). ClickHouse's own limit must
@@ -42,7 +54,8 @@
 #
 # ## Required environment variables (galexie.env, rendered by Ansible role `galexie`)
 #
-#   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to: the live
+#   GALEXIE_DESTINATION       bucket[/prefix] Galexie writes to: the box
+#                             store's bucket with the box store on, else the live
 #                             production-stellar-ledger-data, whose
 #                             notification feeds the indexer and
 #                             stellar-prices-api. A run that must not
@@ -52,11 +65,14 @@
 #                             prefix in the live one:
 #                             its notification fires for every `.xdr.zst`
 #                             key whatever the prefix (task 0687, Context).
+#   GALEXIE_ENDPOINT_URL      versitygw's URL with the box store on, else empty (S3)
+#   GALEXIE_REGION            region Galexie signs for: us-east-1 for versitygw
+#   GALEXIE_S3_BUCKET         the bucket the mirror puts ledgers in
 #   GALEXIE_START             ledger to start from when the destination is empty
 #   GALEXIE_BOX_ETC           host directory holding aws-config, its
 #                             credential-process script and the box's client
 #                             certificate and key (role `galexie`)
-#   AWS_REGION                region of the bucket
+#   AWS_REGION                region of the S3 bucket
 
 name: galexie
 
@@ -72,6 +88,11 @@ services:
       - |
         set -euo pipefail
         umask 077
+        # The box store takes versitygw's root keys; S3, the role's session
+        # (AWS_CONFIG_FILE). The SDK prefers these to the config file's.
+        if [ -n "$${GALEXIE_ENDPOINT_URL}" ]; then
+          export AWS_ACCESS_KEY_ID="$${ROOT_ACCESS_KEY_ID:?}" AWS_SECRET_ACCESS_KEY="$${ROOT_SECRET_ACCESS_KEY:?}"
+        fi
         cat > /tmp/config.toml <<TOMLEOF
         [datastore_config]
         type = "S3"
@@ -79,6 +100,7 @@ services:
         [datastore_config.params]
         destination_bucket_path = "$${GALEXIE_DESTINATION}/"
         region = "$${AWS_REGION}"
+        endpoint_url = "$${GALEXIE_ENDPOINT_URL}"
 
         [datastore_config.schema]
         ledgers_per_file = 1
@@ -92,10 +114,20 @@ services:
     environment:
       GALEXIE_DESTINATION: ${GALEXIE_DESTINATION:?set GALEXIE_DESTINATION in .env}
       START: ${GALEXIE_START:?set GALEXIE_START in .env}
-      AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+      GALEXIE_ENDPOINT_URL: ${GALEXIE_ENDPOINT_URL:-}
+      AWS_REGION: ${GALEXIE_REGION:?set GALEXIE_REGION in .env}
       AWS_CONFIG_FILE: /etc/galexie-box/aws-config
       # credential_process is the only source: no IMDS on Hetzner.
       AWS_EC2_METADATA_DISABLED: 'true'
+    # versitygw's root keys, as ROOT_*: used only with the box store on.
+    env_file:
+      - path: /etc/versitygw/root.env
+        required: false
+    depends_on:
+      mirror:
+        condition: service_healthy
+        # Off with the box store off (profile box-store).
+        required: false
     volumes:
       - galexie-data:/data
       - galexie-tmp:/tmp
@@ -136,6 +168,66 @@ services:
         max-file: '5'
     networks:
       - galexie
+      - versitygw
+
+  # Box store → S3, ledger by ledger (task 0691). Its script, its seed and
+  # its metric: roles/galexie/files/galexie-mirror.
+  mirror:
+    # Taken for curl with aws-sigv4, bash and GNU date; the aws CLI in it is
+    # for a person debugging.
+    image: amazon/aws-cli:2.44.1@sha256:376715c9991e3370ee6580edaf4eaf488a4d9a04274b35bd9db76771f9e0d959
+    profiles: [box-store]
+    entrypoint: [/etc/galexie-box/mirror]
+    environment:
+      # Empty with the box store off; the script then stops at its start.
+      BOX_URL: ${GALEXIE_ENDPOINT_URL:-}
+      BOX_BUCKET: ${GALEXIE_DESTINATION:?set GALEXIE_DESTINATION in .env}
+      S3_BUCKET: ${GALEXIE_S3_BUCKET:?set GALEXIE_S3_BUCKET in .env}
+      AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+    env_file:
+      - /etc/versitygw/root.env
+    volumes:
+      - type: bind
+        source: ${GALEXIE_BOX_ETC:?set GALEXIE_BOX_ETC in .env}
+        target: /etc/galexie-box
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /usr/local/bin/aws_signing_helper
+        target: /usr/local/bin/aws_signing_helper
+        read_only: true
+        bind:
+          create_host_path: false
+      # stellar-x402's node-exporter reads *.prom here (textfile collector);
+      # its agent sends them to the monitoring VM.
+      - type: bind
+        source: /var/lib/x402/textfile
+        target: /textfile
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp
+    # Root, as Galexie: credential_process reads root's 0600 key.
+    user: '0:0'
+    read_only: true
+    restart: unless-stopped
+    mem_limit: 256m
+    cpu_shares: 256
+    healthcheck:
+      # Set once the box store holds S3's newest ledger.
+      test: ['CMD', 'test', '-f', '/tmp/mirror/seeded']
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: '20m'
+        max-file: '3'
+    networks:
+      - versitygw
 
 volumes:
   galexie-data:
@@ -147,3 +239,7 @@ networks:
     ipam:
       config:
         - subnet: 172.31.201.0/28
+  # docker-compose.versitygw.yml's network: role versitygw runs first.
+  versitygw:
+    external: true
+    name: versitygw
