@@ -89,7 +89,7 @@ export async function unpack(
   if (text(0, 2) === '\x1f\x8b') {
     const gunzip = new DecompressionStream('gzip');
     files = await unpackTarball(blob.stream().pipeThrough(gunzip));
-  } else if (text(0, 2) === 'PK') {
+  } else if (['PK\x03\x04', 'PK\x05\x06', 'PK\x07\x08'].includes(text(0, 4))) {
     files = unpackZip(bytes);
   } else if (text(257, 262) === 'ustar') {
     files = await unpackTarball(blob.stream());
