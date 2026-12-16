@@ -33,7 +33,10 @@ learns to show source archives larger than today's limits allow.
 - Done: production API and archives measured (below).
 - In force: both networks read the production service; a failed lookup stays a
   500 (no tab, no chip), as in 0639.
-- Next: choose how the tab shows archives over today's limits, then build.
+- In force: the browser downloads the archive, checks its sha256 and unpacks
+  it, with no size cap and no time limit. The API only names the archive.
+- Three PRs: the browser module (#795), the tab reads through it and the API
+  stops serving files, then the production address on both networks.
 
 ## Context
 
@@ -58,7 +61,8 @@ Measured 2026-12-16, read-only:
 
 ## Implementation Plan
 
-1. Source archives over today's limits — the approach is not yet decided.
+1. The browser reads the archive, so the Lambda response limit no longer
+   applies. `GET /contracts/{id}/verified-source` is removed.
 2. `sourceVerificationApiUrl` = the production host in `testnet.json` and
    `production.json`; the infra test that forbids it on production changes.
 3. The tab's "BlockSmith" link points to the production docs page.
