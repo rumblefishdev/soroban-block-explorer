@@ -2729,10 +2729,6 @@ export type VerificationStatus =
 
 export type VerifiedSourceArchive = {
   /**
-   * `tar.gz` or `zip`.
-   */
-  format: string;
-  /**
    * Lowercase hex sha256 the archive must hash to.
    */
   sha256: string;

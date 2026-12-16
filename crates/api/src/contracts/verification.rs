@@ -35,7 +35,7 @@ fn archive_of(
         if r.status != "verified" {
             continue;
         }
-        let (url, format) = match archive::pick(&r.verified_source_code_uris, &r.verifier.url) {
+        let url = match archive::pick(&r.verified_source_code_uris, &r.verifier.url) {
             Ok(Some(picked)) => picked,
             Ok(None) => continue,
             Err(e) => {
@@ -51,7 +51,6 @@ fn archive_of(
             url,
             // As published; compared without regard to case.
             sha256: sha256.clone(),
-            format: format.to_owned(),
         };
         return Ok(Some((r, published)));
     }

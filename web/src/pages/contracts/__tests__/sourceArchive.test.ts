@@ -132,7 +132,7 @@ describe('unpack', () => {
       ['source/Cargo.toml', utf8('[package]\n')],
       ['source/build.rs', utf8('x\n')],
     ]);
-    expect(await unpack(bytes, 'tar.gz')).toEqual([
+    expect(await unpack(bytes)).toEqual([
       // Byte order: capitals come first.
       { path: 'source/Cargo.toml', size: 10, content: '[package]\n' },
       { path: 'source/build.rs', size: 2, content: 'x\n' },
@@ -144,7 +144,7 @@ describe('unpack', () => {
     const bytes = zip({
       'contracts/workers/dvn/src/lib.rs': utf8('pub mod dvn;\n'),
     });
-    expect(await unpack(bytes, 'zip')).toEqual([
+    expect(await unpack(bytes)).toEqual([
       {
         path: 'contracts/workers/dvn/src/lib.rs',
         size: 13,
@@ -157,15 +157,14 @@ describe('unpack', () => {
     const bytes = await tarGz([
       ['source/logo.png', new Uint8Array([0x89, 0x50, 0xff, 0xfe])],
     ]);
-    expect(await unpack(bytes, 'tar.gz')).toEqual([
+    expect(await unpack(bytes)).toEqual([
       { path: 'source/logo.png', size: 4, content: null },
     ]);
   });
 
   it('garbage is corrupt, not empty', async () => {
     const garbage = utf8('not an archive');
-    await expect(unpack(garbage, 'zip')).rejects.toThrow();
-    await expect(unpack(garbage, 'tar.gz')).rejects.toThrow();
+    await expect(unpack(garbage)).rejects.toThrow();
   });
 
   it('metadata and links are not files', async () => {
@@ -180,7 +179,7 @@ describe('unpack', () => {
       rawEntry('2', 'README.md', '', { linkName: '../README.md' }),
       rawEntry('0', 'source/a.rs', 'x\n'),
     ]);
-    expect(await unpack(bytes, 'tar.gz')).toEqual([
+    expect(await unpack(bytes)).toEqual([
       { path: 'source/a.rs', size: 2, content: 'x\n' },
     ]);
   });
@@ -197,7 +196,7 @@ describe('unpack', () => {
       .toString('latin1')
       .replaceAll('source/b.rs', 'source/a.rs');
     const bytes = new Uint8Array(Buffer.from(renamed, 'latin1'));
-    expect(await unpack(bytes, 'zip')).toEqual([
+    expect(await unpack(bytes)).toEqual([
       { path: 'source/a.rs', size: 4, content: 'one\n' },
     ]);
   });
@@ -211,21 +210,32 @@ describe('unpack', () => {
       1012
     );
     const bytes = new Uint8Array(gzipSync(Buffer.concat([whole, cut])));
-    await expect(unpack(bytes, 'tar.gz')).rejects.toThrow();
+    await expect(unpack(bytes)).rejects.toThrow();
   });
 
   it('a byte order mark at the start of a file is kept', async () => {
     const text = `${BOM}pub mod dvn;\n`;
     const expected = [{ path: 'source/lib.rs', size: 16, content: text }];
     const tar = await tarGz([['source/lib.rs', utf8(text)]]);
-    expect(await unpack(tar, 'tar.gz')).toEqual(expected);
+    expect(await unpack(tar)).toEqual(expected);
     const zipped = zip({ 'source/lib.rs': utf8(text) });
-    expect(await unpack(zipped, 'zip')).toEqual(expected);
+    expect(await unpack(zipped)).toEqual(expected);
   });
 
-  it('an unknown format rejects', async () => {
-    const bytes = zip({ 'source/a.rs': utf8('x\n') });
-    await expect(unpack(bytes, 'rar')).rejects.toThrow();
+  it('unpacks a tar without compression', async () => {
+    const tar = Buffer.concat([
+      rawEntry('0', 'source/a.rs', 'x\n'),
+      Buffer.alloc(1024),
+    ]);
+    expect(await unpack(new Uint8Array(tar))).toEqual([
+      { path: 'source/a.rs', size: 2, content: 'x\n' },
+    ]);
+  });
+
+  it('a format it does not know rejects', async () => {
+    // The first bytes of an xz file.
+    const xz = new Uint8Array([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+    await expect(unpack(xz)).rejects.toThrow('format');
   });
 });
 
@@ -241,7 +251,7 @@ describe('a path longer than 100 characters keeps its whole name', () => {
     const bytes = rawTarGz([
       rawEntry('0', fileName, 'x\n', { prefix: directory }),
     ]);
-    expect(await unpack(bytes, 'tar.gz')).toEqual([
+    expect(await unpack(bytes)).toEqual([
       { path: longPath, size: 2, content: 'x\n' },
     ]);
   });
@@ -254,7 +264,7 @@ describe('a path longer than 100 characters keeps its whole name', () => {
       rawEntry('x', 'PaxHeaders/file', record),
       rawEntry('0', longPath.slice(0, 100), 'x\n'),
     ]);
-    expect(await unpack(bytes, 'tar.gz')).toEqual([
+    expect(await unpack(bytes)).toEqual([
       { path: longPath, size: 2, content: 'x\n' },
     ]);
   });
@@ -317,7 +327,7 @@ describe('readSourceArchive', () => {
     const fetchStub = serve(200, bytes);
     expect(
       await readSourceArchive(
-        { url: ARCHIVE_URL, sha256, format: 'tar.gz' },
+        { url: ARCHIVE_URL, sha256 },
         notAborted,
         ignoreProgress
       )
@@ -325,13 +335,13 @@ describe('readSourceArchive', () => {
     expect(String(fetchStub.mock.calls[0][0])).toBe(ARCHIVE_URL);
   });
 
-  it('reads a zip by its published format', async () => {
+  it('recognises a zip by its content, not by its address', async () => {
     const bytes = zip({ 'source/a.rs': utf8('x\n') });
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     serve(200, bytes);
     expect(
       await readSourceArchive(
-        { url: ARCHIVE_URL, sha256, format: 'zip' },
+        { url: ARCHIVE_URL, sha256 },
         notAborted,
         ignoreProgress
       )
@@ -348,7 +358,6 @@ describe('readSourceArchive', () => {
         {
           url: ARCHIVE_URL,
           sha256: otherSha256,
-          format: 'tar.gz',
         },
         notAborted,
         ignoreProgress
@@ -362,10 +371,8 @@ describe('readSourceArchive', () => {
     const url = await serveInChunks(bytes);
     const reports: DownloadProgress[] = [];
     expect(
-      await readSourceArchive(
-        { url, sha256, format: 'tar.gz' },
-        notAborted,
-        (p) => reports.push({ ...p })
+      await readSourceArchive({ url, sha256 }, notAborted, (p) =>
+        reports.push({ ...p })
       )
     ).toEqual([{ path: 'source/a.rs', size: 2, content: 'x\n' }]);
     expect(reports.length).toBeGreaterThan(1);
@@ -382,14 +389,10 @@ describe('readSourceArchive', () => {
     const controller = new AbortController();
     let received = 0;
     await expect(
-      readSourceArchive(
-        { url, sha256, format: 'tar.gz' },
-        controller.signal,
-        (p) => {
-          received = p.received;
-          if (received > 0) controller.abort();
-        }
-      )
+      readSourceArchive({ url, sha256 }, controller.signal, (p) => {
+        received = p.received;
+        if (received > 0) controller.abort();
+      })
     ).rejects.toThrow();
     expect(received).toBeGreaterThan(0);
     expect(received).toBeLessThan(bytes.length);

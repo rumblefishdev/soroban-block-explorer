@@ -791,8 +791,8 @@ Contract details and interface.
   rebuilt to the exact on-chain WASM, read through the BlockSmith Query API
   (`/verification`, asked with the page). When the tab opens, the browser itself
   downloads the archive from the verifier's host (`sourceArchive.ts`, task 0688): no
-  redirects, no referrer, sha256 compared with the published one, then `.tar.gz` (`modern-tar`) or
-  `.zip` (`fflate`) unpacked. A progress bar shows the bytes received. The build recipe shows at once. Any failed step is
+  redirects, no referrer, sha256 compared with the published one, then a tar, gzipped or not (`modern-tar`), or
+  a zip (`fflate`), told apart by its first bytes, unpacked. A progress bar shows the bytes received. The build recipe shows at once. Any failed step is
   the error state with "Try again", never a partial list. There is no size cap and no
   time limit, and leaving the tab stops the download. Present only for `verified` (file tree beside the code viewer, the built
   package's `src/lib.rs` open first, the open file in `?file=`, a collapsed build recipe,

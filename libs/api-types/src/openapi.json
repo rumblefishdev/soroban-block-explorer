@@ -5348,12 +5348,8 @@
       },
       "VerifiedSourceArchive": {
         "type": "object",
-        "required": ["url", "sha256", "format"],
+        "required": ["url", "sha256"],
         "properties": {
-          "format": {
-            "type": "string",
-            "description": "`tar.gz` or `zip`."
-          },
           "sha256": {
             "type": "string",
             "description": "Lowercase hex sha256 the archive must hash to."

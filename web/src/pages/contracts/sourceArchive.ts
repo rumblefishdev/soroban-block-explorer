@@ -25,7 +25,7 @@ export async function readSourceArchive(
 ): Promise<SourceFile[]> {
   const bytes = await download(source.url, signal, onProgress);
   await checkSha256(bytes, source.sha256);
-  return unpack(bytes, source.format);
+  return unpack(bytes);
 }
 
 export async function download(
@@ -74,31 +74,34 @@ export async function checkSha256(
   }
 }
 
-/** The files, sorted by path. Directories carry no source and are skipped. */
+/**
+ * The files, sorted by path. Directories carry no source and are skipped.
+ * The format is read from the first bytes, as the verifier reads it: the
+ * archive's address can end in anything.
+ */
 export async function unpack(
-  bytes: Uint8Array<ArrayBuffer>,
-  format: string
+  bytes: Uint8Array<ArrayBuffer>
 ): Promise<SourceFile[]> {
+  const text = (from: number, to: number) =>
+    String.fromCharCode(...bytes.subarray(from, to));
+  const blob = new Blob([bytes]);
   let files: SourceFile[];
-  switch (format) {
-    case 'tar.gz':
-      files = await unpackTarGz(bytes);
-      break;
-    case 'zip':
-      files = unpackZip(bytes);
-      break;
-    default:
-      throw new Error(`Unknown source archive format: ${format}`);
+  if (text(0, 2) === '\x1f\x8b') {
+    const gunzip = new DecompressionStream('gzip');
+    files = await unpackTarball(blob.stream().pipeThrough(gunzip));
+  } else if (text(0, 2) === 'PK') {
+    files = unpackZip(bytes);
+  } else if (text(257, 262) === 'ustar') {
+    files = await unpackTarball(blob.stream());
+  } else {
+    throw new Error('The source archive is of an unknown format');
   }
   return files.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-async function unpackTarGz(
-  bytes: Uint8Array<ArrayBuffer>
+async function unpackTarball(
+  tar: ReadableStream<Uint8Array>
 ): Promise<SourceFile[]> {
-  const tar = new Blob([bytes])
-    .stream()
-    .pipeThrough(new DecompressionStream('gzip'));
   // `strict`: a truncated archive is an error, not a shorter list.
   const entries = await unpackTar(tar, { strict: true });
   const files: SourceFile[] = [];
