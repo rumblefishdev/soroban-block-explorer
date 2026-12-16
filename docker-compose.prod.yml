@@ -205,11 +205,15 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD must be set}
       CLICKHOUSE_DB: default
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-    # Hard memory ceiling slightly above the engine-side
-    # `max_server_memory_usage` (100 GiB in config.d/memory.xml).
-    # 108 GiB leaves the engine room to track allocations without
-    # the kernel OOM-killer hitting first.
-    mem_limit: 108g
+    # Hard memory ceiling above the engine-side
+    # `max_server_memory_usage` (85 GiB in config.d/memory.xml).
+    # The 7 GiB between them is memory the engine does not track,
+    # so the engine refuses work before the kernel OOM-killer
+    # fires. 92 GiB (108 until task 0687) makes the box's container
+    # limits fit its RAM with Galexie and x402's mainnet beside it;
+    # the budget is in memory.xml. The page cache this cgroup holds
+    # counts against it too and is reclaimed at the limit.
+    mem_limit: 92g
     restart: unless-stopped
 
   db-clickhouse-init:

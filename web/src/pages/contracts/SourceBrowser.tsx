@@ -33,7 +33,7 @@ import { DisclosureRow } from '../detail/DisclosureRow.js';
 import { countHidden, displayText, revealHidden } from './hiddenCharacters.js';
 
 import type { CodeLanguage } from './CodeHighlight.js';
-import type { VerifiedSourceFile } from '@rumblefish/api-types';
+import type { SourceFile } from './sourceArchive.js';
 import type { Theme } from '@mui/material/styles';
 
 // Prism (and its grammars) load in their own chunk, as on the Decompilation tab.
@@ -62,11 +62,11 @@ type Node = {
   name: string;
   path: string;
   children: Node[];
-  file?: VerifiedSourceFile;
+  file?: SourceFile;
 };
 
 /** Folders first, then files, each alphabetical. */
-export function buildTree(files: VerifiedSourceFile[]): Node {
+export function buildTree(files: SourceFile[]): Node {
   const root: Node = { name: '', path: '', children: [] };
   for (const f of files) {
     const parts = f.path.split('/');
@@ -96,21 +96,17 @@ function sortTree(node: Node) {
   for (const child of node.children) sortTree(child);
 }
 
-/** The file to open first: the built package's `src/lib.rs` (one archive
- *  can hold several contracts), then any `src/lib.rs`, any `.rs`, the first. */
+/** The file to open first: the built package's (one archive can hold
+ *  several contracts), then any `src/lib.rs`, any `.rs`, the first. */
 export function defaultFile(
-  files: VerifiedSourceFile[],
-  manifestPath: string | null | undefined
-): VerifiedSourceFile | undefined {
-  // Matched at a folder boundary: `token/` must not match `wrapped-token/`.
-  const under = (path: string, tail: string) =>
-    path === tail || path.endsWith(`/${tail}`);
-  const dir = manifestPath?.replace(/\/?Cargo\.toml$/, '');
-  if (dir) {
-    const built = files.find((f) => under(f.path, `${dir}/src/lib.rs`));
-    if (built) return built;
-  }
-  const lib = files.find((f) => under(f.path, 'src/lib.rs'));
+  files: SourceFile[],
+  built: SourceFile | undefined
+): SourceFile | undefined {
+  if (built) return built;
+  // Matched at a folder boundary: `src/lib.rs` must not match `xsrc/lib.rs`.
+  const lib = files.find(
+    (f) => f.path === 'src/lib.rs' || f.path.endsWith('/src/lib.rs')
+  );
   if (lib) return lib;
   const rust = files.find((f) => f.path.endsWith('.rs'));
   if (rust) return rust;
@@ -327,16 +323,14 @@ function TreeRow({
  */
 export function SourceBrowser({
   files,
-  manifestPath,
+  built,
 }: {
-  files: VerifiedSourceFile[];
-  manifestPath: string | null | undefined;
+  files: SourceFile[];
+  /** The built package's file; unset when it is not known. */
+  built: SourceFile | undefined;
 }) {
   const [params, setParams] = useSearchParams();
-  const first = useMemo(
-    () => defaultFile(files, manifestPath),
-    [files, manifestPath]
-  );
+  const first = useMemo(() => defaultFile(files, built), [files, built]);
   const file = files.find((f) => f.path === params.get('file')) ?? first;
   const [filter, setFilter] = useState('');
   const codeRef = useRef<HTMLDivElement>(null);

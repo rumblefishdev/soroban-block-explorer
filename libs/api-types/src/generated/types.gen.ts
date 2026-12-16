@@ -2729,10 +2729,6 @@ export type VerificationStatus =
 
 export type VerifiedSourceArchive = {
   /**
-   * `tar.gz` or `zip`.
-   */
-  format: string;
-  /**
    * Lowercase hex sha256 the archive must hash to.
    */
   sha256: string;
@@ -2740,32 +2736,6 @@ export type VerifiedSourceArchive = {
    * Content-addressed archive on the verifier's storage.
    */
   url: string;
-};
-
-export type VerifiedSourceFile = {
-  /**
-   * UTF-8 text; `null` for a file that is not text.
-   */
-  content?: string | null;
-  /**
-   * Path inside the archive, as the archive states it.
-   */
-  path: string;
-  size: number;
-};
-
-/**
- * Response of `GET /v1/contracts/{contract_id}/verified-source` (task 0639):
- * the unpacked archive of a `verified` record, after its sha256 matched.
- */
-export type VerifiedSourceResponse = {
-  archive_sha256: string;
-  contract_id: string;
-  /**
-   * Every regular file, sorted by path.
-   */
-  files: Array<VerifiedSourceFile>;
-  wasm_hash: string;
 };
 
 /**
@@ -3521,46 +3491,6 @@ export type GetVerificationResponses = {
 
 export type GetVerificationResponse =
   GetVerificationResponses[keyof GetVerificationResponses];
-
-export type GetVerifiedSourceData = {
-  body?: never;
-  path: {
-    /**
-     * Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)
-     */
-    contract_id: string;
-  };
-  query?: never;
-  url: '/v1/contracts/{contract_id}/verified-source';
-};
-
-export type GetVerifiedSourceErrors = {
-  /**
-   * Invalid contract_id
-   */
-  400: ErrorEnvelope;
-  /**
-   * No verifier service, contract or WASM, or no published source
-   */
-  404: ErrorEnvelope;
-  /**
-   * Verification service unreadable or archive failed its checks
-   */
-  500: ErrorEnvelope;
-};
-
-export type GetVerifiedSourceError =
-  GetVerifiedSourceErrors[keyof GetVerifiedSourceErrors];
-
-export type GetVerifiedSourceResponses = {
-  /**
-   * Unpacked source archive
-   */
-  200: VerifiedSourceResponse;
-};
-
-export type GetVerifiedSourceResponse =
-  GetVerifiedSourceResponses[keyof GetVerifiedSourceResponses];
 
 export type ListLedgersData = {
   body?: never;

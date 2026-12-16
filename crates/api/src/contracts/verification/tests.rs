@@ -1,11 +1,11 @@
-//! Handler checks for `/verification` and `/verified-source` (task 0639).
+//! Handler checks for `/verification` (task 0639).
 //!
 //! The paths that end before the database run everywhere. The full lookup
 //! runs against a throwaway database (the real `init.sql`) and a stub Query
 //! API, gated on `CH_URL` like the other DB-backed tests:
 //!
 //!   CH_URL=http://localhost:8123 CH_USER=default CH_PASSWORD=… \
-//!     cargo test -p api verified_source
+//!     cargo test -p api contracts::verification
 
 use axum::body;
 use axum::http::StatusCode;
@@ -14,11 +14,12 @@ use wiremock::matchers::{method, path as url_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::runtime_enrichment::source_verification::SourceVerificationFetcher;
 use crate::runtime_enrichment::{self, RuntimeEnrichment};
 
 /// A real testnet contract id — the handlers validate the StrKey.
 const CONTRACT: &str = "CD37GB5NIHBI5EGUNIJXEHDNVDDG23HJAVSJTAKSMDQQVKJMBSK6E5EW";
-const DB: &str = "api_test_0639_verified_source";
+const DB: &str = "api_test_0639_verification";
 
 fn state(
     ch: clickhouse::Client,
@@ -59,85 +60,13 @@ async fn no_verifier_service_is_unavailable_before_any_query() {
     // Unconnected client: reaching the database would fail the test.
     let st = state(clickhouse::Client::default(), None);
 
-    let resp = get_verification(State(st.clone()), Path(CONTRACT.to_owned())).await;
+    let resp = get_verification(State(st), Path(CONTRACT.to_owned())).await;
     let (status, cache, body) = json_of(resp).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(cache.as_deref(), Some("public, max-age=300"));
     assert_eq!(body["status"], "unavailable");
     assert_eq!(body["contract_id"], CONTRACT);
     assert!(body["wasm_hash"].is_null(), "{body}");
-
-    let resp = get_verified_source(State(st), Path(CONTRACT.to_owned())).await;
-    let (status, _, body) = json_of(resp).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(
-        body["message"]
-            .as_str()
-            .unwrap()
-            .contains("not available on this network"),
-        "{body}"
-    );
-}
-
-#[test]
-fn the_response_must_fit_a_lambda_response() {
-    assert!(fits_lambda_response(&vec![b'x'; MAX_RESPONSE_BYTES]));
-    assert!(!fits_lambda_response(&vec![b'x'; MAX_RESPONSE_BYTES + 1]));
-    assert!(fits_lambda_response(b""));
-    // Each `"` and `\` is escaped again inside the proxy response.
-    assert_eq!(proxy_body_len(br#"{"a":"\n"}"#), 15);
-    assert!(!fits_lambda_response(&vec![
-        b'"';
-        MAX_RESPONSE_BYTES / 2 + 1
-    ]));
-}
-
-fn files_body(content: String) -> VerifiedSourceResponse {
-    VerifiedSourceResponse {
-        contract_id: CONTRACT.into(),
-        wasm_hash: "aa".repeat(32),
-        archive_sha256: "bb".repeat(32),
-        files: vec![VerifiedSourceFile {
-            path: "source/src/lib.rs".into(),
-            size: content.len() as u64,
-            content: Some(content),
-        }],
-    }
-}
-
-#[tokio::test]
-async fn files_are_served_as_json_with_the_long_tier() {
-    let (status, cache, body) =
-        json_of(files_response(CONTRACT, &files_body("#![no_std]\n".into()))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(cache.as_deref(), Some("public, max-age=300"));
-    assert_eq!(body["files"][0]["path"], "source/src/lib.rs");
-    assert_eq!(body["files"][0]["content"], "#![no_std]\n");
-}
-
-#[tokio::test]
-async fn files_too_big_for_a_lambda_response_are_refused() {
-    let (status, _, body) = json_of(files_response(
-        CONTRACT,
-        &files_body("x".repeat(MAX_RESPONSE_BYTES)),
-    ))
-    .await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(body["code"], "source_archive_invalid");
-}
-
-#[tokio::test]
-async fn a_failed_download_is_the_service_not_the_archive() {
-    use crate::runtime_enrichment::source_verification::VerificationError;
-    let (status, _, body) = json_of(archive_error(
-        CONTRACT,
-        ArchiveError::Download(VerificationError::Status(503)),
-    ))
-    .await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(body["code"], "source_verification_failed");
-    let (_, _, body) = json_of(archive_error(CONTRACT, ArchiveError::TooLarge)).await;
-    assert_eq!(body["code"], "source_archive_invalid");
 }
 
 #[tokio::test]
@@ -184,7 +113,6 @@ fn any_verifiers_copy_of_the_archive_will_do() {
     assert_eq!(published.url, "https://results.staging.example/a.tar.gz");
     // As published: the case of the hex is the verifier's.
     assert_eq!(published.sha256, "EC".repeat(32));
-    assert_eq!(published.format, "tar.gz");
     // The recipe beside it comes from the same verifier.
     assert_eq!(publisher.verifier.url, "https://results.staging.example");
 }
@@ -199,7 +127,7 @@ fn an_archive_without_its_sha256_is_an_error() {
     )];
     assert!(matches!(
         archive_of(&records),
-        Err(ArchiveError::Corrupt(_))
+        Err(ArchiveError::MissingSha256(_))
     ));
 }
 
@@ -213,43 +141,6 @@ fn a_mismatched_verifiers_copy_is_never_offered() {
     )];
     assert!(archive_of(&records).unwrap().is_none());
     assert!(archive_of(&[]).unwrap().is_none());
-}
-
-#[tokio::test]
-async fn files_are_downloaded_checked_and_unpacked() {
-    use sha2::{Digest, Sha256};
-    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    let mut tar = tar::Builder::new(gz);
-    let body = b"#![no_std]\n";
-    let mut header = tar::Header::new_gnu();
-    header.set_size(body.len() as u64);
-    header.set_mode(0o644);
-    tar.append_data(&mut header, "source/src/lib.rs", &body[..])
-        .unwrap();
-    let bytes = tar.into_inner().unwrap().finish().unwrap();
-
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(url_path("/sources/a.tar.gz"))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
-        .mount(&server)
-        .await;
-    let fetcher = source_verification::new_fetcher(&server.uri()).unwrap();
-    let mut published = VerifiedSourceArchive {
-        url: format!("{}/sources/a.tar.gz", server.uri()),
-        sha256: hex::encode(Sha256::digest(&bytes)),
-        format: "tar.gz".into(),
-    };
-    let files = fetch_files(&fetcher, &published).await.unwrap();
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "source/src/lib.rs");
-    assert_eq!(files[0].text.as_deref(), Some("#![no_std]\n"));
-
-    published.sha256 = "00".repeat(32);
-    assert!(matches!(
-        fetch_files(&fetcher, &published).await,
-        Err(ArchiveError::ShaMismatch { .. })
-    ));
 }
 
 fn hash() -> String {
@@ -292,7 +183,7 @@ async fn query_api(agreement: &str, records: Vec<Value>) -> MockServer {
 #[tokio::test]
 async fn verification_reads_the_contract_hash_and_the_aggregator() {
     let Some(base) = crate::common::ch::test_client_from_env() else {
-        eprintln!("CH_URL unset — skipping verified-source handler check");
+        eprintln!("CH_URL unset — skipping verification handler check");
         return;
     };
     base.query(&format!("DROP DATABASE IF EXISTS {DB}"))
@@ -338,7 +229,6 @@ async fn verification_reads_the_contract_hash_and_the_aggregator() {
     assert_eq!(body["checked_at"], "2026-10-14T13:30:48.961Z");
     assert_eq!(body["verifiers"][0]["name"], "SCVS Staging Verifier");
     assert_eq!(body["source"]["url"], archive);
-    assert_eq!(body["source"]["format"], "zip");
     assert_eq!(body["build"]["package"], "dvn");
     assert_eq!(body["build"]["manifest_path"], "workers/dvn/Cargo.toml");
     assert_eq!(
@@ -346,18 +236,14 @@ async fn verification_reads_the_contract_hash_and_the_aggregator() {
         "https://results.staging.example/reports/r.json"
     );
 
-    // ---- verified, nothing published: no source, and no files endpoint ----
+    // ---- verified, nothing published: no source ----
     let server = query_api("unanimous_verified", vec![record("verified", None)]).await;
     let st = state(ch.clone(), fetcher_for(&server));
-    let (_, _, body) =
-        json_of(get_verification(State(st.clone()), Path(CONTRACT.to_owned())).await).await;
+    let (_, _, body) = json_of(get_verification(State(st), Path(CONTRACT.to_owned())).await).await;
     assert_eq!(body["status"], "verified_private");
     assert_eq!(body["source"], Value::Null);
-    let (status, _, _) =
-        json_of(get_verified_source(State(st), Path(CONTRACT.to_owned())).await).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // ---- submitted source that did not verify is not served ----
+    // ---- submitted source that did not verify is not offered ----
     for agreement in ["single", "disputed"] {
         let records = if agreement == "single" {
             vec![record("mismatched", Some(archive))]
@@ -370,7 +256,7 @@ async fn verification_reads_the_contract_hash_and_the_aggregator() {
         let server = query_api(agreement, records).await;
         let st = state(ch.clone(), fetcher_for(&server));
         let (_, _, body) =
-            json_of(get_verification(State(st.clone()), Path(CONTRACT.to_owned())).await).await;
+            json_of(get_verification(State(st), Path(CONTRACT.to_owned())).await).await;
         assert_ne!(body["status"], "verified", "{agreement}: {body}");
         assert_eq!(
             body["source"],
@@ -382,12 +268,9 @@ async fn verification_reads_the_contract_hash_and_the_aggregator() {
             Value::Null,
             "{agreement}: no recipe for unverified code"
         );
-        let (status, _, _) =
-            json_of(get_verified_source(State(st), Path(CONTRACT.to_owned())).await).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{agreement}");
     }
 
-    // ---- an archive off the verifier's host is refused, not fetched ----
+    // ---- an archive off the verifier's host is refused, not offered ----
     let server = query_api(
         "single",
         vec![record(
@@ -398,7 +281,7 @@ async fn verification_reads_the_contract_hash_and_the_aggregator() {
     .await;
     let st = state(ch.clone(), fetcher_for(&server));
     let (status, _, body) =
-        json_of(get_verified_source(State(st), Path(CONTRACT.to_owned())).await).await;
+        json_of(get_verification(State(st), Path(CONTRACT.to_owned())).await).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body["code"], "source_archive_invalid");
 

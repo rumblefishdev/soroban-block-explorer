@@ -7,7 +7,7 @@
 
 A production-grade, Soroban-first block explorer for the Stellar network. The system
 prioritizes **human-readable transaction display** and first-class Soroban smart contract
-support. The frontend communicates exclusively with a custom Rust/axum REST API (per ADR 0005), which sources
+support. The frontend reads explorer data only from a custom Rust/axum REST API (per ADR 0005), which sources
 chain data from the block explorer's own ClickHouse store — populated by a Galexie-based
 ingestion pipeline that processes `LedgerCloseMeta` XDR directly from the Stellar network.
 
@@ -608,11 +608,12 @@ which production holds at zero tasks as the rollback path.
 
 **External services consumed (read-only):**
 
-| External service                             | Purpose                                          | Failure impact                                                 |
-| -------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------- |
-| Stellar network peers (Galexie Captive Core) | Live ledger data source                          | Critical — mitigated by connecting to multiple peers           |
-| Stellar public history archives              | Historical backfill (one-time)                   | Non-critical after backfill completes                          |
-| Source verification Query API (testnet only) | Verified source on the contract page (task 0639) | Non-critical — the Source code tab is hidden, the error logged |
+| External service                              | Purpose                                          | Failure impact                                                                        |
+| --------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Stellar network peers (Galexie Captive Core)  | Live ledger data source                          | Critical — mitigated by connecting to multiple peers                                  |
+| Stellar public history archives               | Historical backfill (one-time)                   | Non-critical after backfill completes                                                 |
+| Source verification Query API                 | Verified source on the contract page (task 0639) | Non-critical — the Verified Code tab shows the error, also logged                     |
+| Verifier's archive host (read by the browser) | Files of the verified source (task 0688)         | Non-critical — the tab shows an error with "Try again"; nothing is logged on our side |
 
 No external APIs (Horizon, Soroswap, Aquarius, Soroban RPC) are required for core
 functionality. All data flows from the canonical ledger.

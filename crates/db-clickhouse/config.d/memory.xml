@@ -9,27 +9,31 @@
 
   ## Sizing rationale
 
-  Usable RAM:       125.7 GiB
-  Reserved for OS:   ~16 GiB  (kernel, fs cache, Borg, fail2ban)
-  Caddy:             0.25 GiB (its mem_limit)
-  Galexie:             16 GiB  (docker-compose.galexie.yml)
-  stellar-x402:      ~3.2 GiB  (its 8 containers' limits, 2026-12-11;
-                               ~2.5–3 GiB more with its mainnet, ADR 0016)
-  Left for CH:        ~90 GiB  (~87 GiB with x402's mainnet)
+  Container limits (`mem_limit`) on the box, task 0687 (2026-12-15):
+
+  Usable RAM:         125.7 GiB
+  ClickHouse:            92 GiB  (docker-compose.prod.yml)
+  Galexie:               16 GiB  (docker-compose.galexie.yml)
+  stellar-x402:        ~3.4 GiB  (its 9 containers' limits, 2026-12-15;
+                                  ~2.5–3 GiB more with its mainnet, ADR 0016)
+  Caddy:               0.25 GiB
+  Sum with x402's mainnet: ~114.7 GiB
+  Left for the host:    ~11 GiB  (kernel, dockerd, Borg, fail2ban; outside
+                                  containers ~3 GiB was in use, 2026-12-15)
 
   `max_server_memory_usage` is set to 85 GiB (was 100 GiB until task 0687)
-  as a hard ceiling — below what is left, so the OOM killer is not
-  reachable from steady-state CH activity. The container's
-  `mem_limit: 108g` predates Galexie on the box and is larger than what
-  is left; it comes down at a planned restart (task 0687, step 5).
+  as a hard ceiling, 7 GiB under the container's `mem_limit: 92g` (it was
+  100 under 108), so the OOM killer is not reachable from steady-state CH
+  activity. Measured use is far below: anonymous memory 2.7 GiB on
+  2026-12-15; the rest of the cgroup's ~97 GiB was page cache.
 
   ## Why `max_server_memory_usage_to_ram_ratio` is pinned to 1.0
 
   CH applies the smaller of the absolute byte value and the
   ratio × detected-RAM (or cgroup limit, where applicable).
-  Default ratio is 0.9. With the Compose-side `mem_limit: 108g`,
-  the default cap would compute as 0.9 × 108 ≈ 97 GiB and silently
-  pre-empt the intended 100 GiB absolute. Pinning the ratio to
+  Default ratio is 0.9. With the Compose-side `mem_limit: 92g`,
+  the default cap would compute as 0.9 × 92 ≈ 83 GiB and silently
+  pre-empt the intended 85 GiB absolute. Pinning the ratio to
   1.0 makes the absolute byte value the single binding constraint
   regardless of the cgroup limit.
 

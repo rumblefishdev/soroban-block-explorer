@@ -82,8 +82,9 @@ The frontend is not responsible for:
 
 ## 3. Context and Responsibilities
 
-The frontend sits at the edge of the system and communicates exclusively with the custom
-REST API (axum). It never reads from the blockchain directly.
+The frontend sits at the edge of the system and reads explorer data only from the custom
+REST API (axum). It never reads from the blockchain directly. The browser also calls third
+parties itself for NFT images, Stellar federation addresses and verified source archives.
 
 Responsibility boundaries:
 
@@ -302,24 +303,24 @@ Navigation rules:
 
 ### 6.1 Route Inventory
 
-| Route                    | Page            | Primary API Endpoint(s)                                                                                                       |
-| ------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `/`                      | Home            | `GET /network/stats`, `GET /transactions?limit=10`, `GET /ledgers?limit=10`                                                   |
-| `/transactions`          | Transactions    | `GET /transactions`                                                                                                           |
-| `/transactions/:hash`    | Transaction     | `GET /transactions/:hash`                                                                                                     |
-| `/ledgers`               | Ledgers         | `GET /ledgers`                                                                                                                |
-| `/ledgers/:sequence`     | Ledger          | `GET /ledgers/:sequence`                                                                                                      |
-| `/accounts/:accountId`   | Account         | `GET /accounts/:account_id`, `GET /accounts/:account_id/transactions`                                                         |
-| `/assets`                | Assets          | `GET /assets`                                                                                                                 |
-| `/assets/:id`            | Asset           | `GET /assets/:id`, `GET /assets/:id/transactions`                                                                             |
-| `/contracts/:contractId` | Contract        | `GET /contracts/:contract_id` (+ `/interface`, `/decompiled`, `/verification`, `/verified-source`, `/invocations`, `/events`) |
-| `/nfts`                  | NFTs            | `GET /nfts`                                                                                                                   |
-| `/nfts/:id`              | NFT             | `GET /nfts/:id`                                                                                                               |
-| `/liquidity-pools`       | Liquidity Pools | `GET /liquidity-pools`                                                                                                        |
-| `/liquidity-pools/:id`   | Liquidity Pool  | `GET /liquidity-pools/:id`                                                                                                    |
-| `/search?q=`             | Search Results  | `GET /search`                                                                                                                 |
-| `/privacy-policy`        | Privacy Policy  | none (static text)                                                                                                            |
-| `/api`                   | APIs (hub)      | none (static links to the product portals)                                                                                    |
+| Route                    | Page            | Primary API Endpoint(s)                                                                                   |
+| ------------------------ | --------------- | --------------------------------------------------------------------------------------------------------- |
+| `/`                      | Home            | `GET /network/stats`, `GET /transactions?limit=10`, `GET /ledgers?limit=10`                               |
+| `/transactions`          | Transactions    | `GET /transactions`                                                                                       |
+| `/transactions/:hash`    | Transaction     | `GET /transactions/:hash`                                                                                 |
+| `/ledgers`               | Ledgers         | `GET /ledgers`                                                                                            |
+| `/ledgers/:sequence`     | Ledger          | `GET /ledgers/:sequence`                                                                                  |
+| `/accounts/:accountId`   | Account         | `GET /accounts/:account_id`, `GET /accounts/:account_id/transactions`                                     |
+| `/assets`                | Assets          | `GET /assets`                                                                                             |
+| `/assets/:id`            | Asset           | `GET /assets/:id`, `GET /assets/:id/transactions`                                                         |
+| `/contracts/:contractId` | Contract        | `GET /contracts/:contract_id` (+ `/interface`, `/decompiled`, `/verification`, `/invocations`, `/events`) |
+| `/nfts`                  | NFTs            | `GET /nfts`                                                                                               |
+| `/nfts/:id`              | NFT             | `GET /nfts/:id`                                                                                           |
+| `/liquidity-pools`       | Liquidity Pools | `GET /liquidity-pools`                                                                                    |
+| `/liquidity-pools/:id`   | Liquidity Pool  | `GET /liquidity-pools/:id`                                                                                |
+| `/search?q=`             | Search Results  | `GET /search`                                                                                             |
+| `/privacy-policy`        | Privacy Policy  | none (static text)                                                                                        |
+| `/api`                   | APIs (hub)      | none (static links to the product portals)                                                                |
 
 Each route should be implemented as a dedicated page module with:
 
@@ -788,13 +789,20 @@ Contract details and interface.
   soroban-ret, marked experimental with an amber dot; present for every contract with a WASM
 - Verified Code tab and header chip (task 0639) - source code an independent verifier
   rebuilt to the exact on-chain WASM, read through the BlockSmith Query API
-  (`/verification`, asked with the page; `/verified-source`, fetched when the tab
-  opens). Present only for `verified` (file tree beside the code viewer, the built
-  package's `src/lib.rs` open first, the open file in `?file=`, a collapsed build recipe,
+  (`/verification`, asked with the page). When the tab opens, the browser itself
+  downloads the archive from the verifier's host (`sourceArchive.ts`, task 0688): no
+  redirects, no referrer, sha256 compared with the published one, then a tar, gzipped or not (`modern-tar`), or
+  a zip (`fflate`), told apart by its first bytes, unpacked. A progress bar shows the bytes received. The build recipe shows at once. A failed
+  download is the error state with "Try again"; a wrong sha256 or an archive that cannot be
+  unpacked says so, without it. Never a partial list. There is no size cap and no
+  time limit, and leaving the tab stops the download. Present only for `verified` (file tree beside the code viewer, the built
+  package's library file open first, found by the package name in `Cargo.toml` and the recipe's manifest path, with a
+  warning when several folders or none match, the open file in `?file=`, a collapsed build recipe,
   a download link) and `verified_private` ("the source code is not published"); every
   other answer — `mismatched`, `disputed`, `unverified`, `none`, `unavailable` (a
-  network without a verifier service), a 404, an error — shows no tab and no chip. Everything the verifier and the archive publish is shown as published: recipe values verbatim in frames, lists one element per frame, full file paths, and invisible or direction-changing characters written out as `⟨U+…⟩` with a warning above the code (Copy keeps the original). Built from the Decompilation tab's parts;
-  the attribution names the verifiers from the API. Testnet only today
+  network without a verifier service), a 404 — shows no tab and no chip. A failed lookup keeps the tab, without
+  its emerald dot and with the error and "Try again" inside: a missing tab would read as "not verified". Everything the verifier and the archive publish is shown as published: recipe values verbatim in frames, lists one element per frame, full file paths, and invisible or direction-changing characters written out as `⟨U+…⟩` with a warning above the code (Copy keeps the original). Built from the Decompilation tab's parts;
+  the attribution names the verifiers from the API. On both networks (task 0688)
 - Invocations tab - recent invocations table (transaction hash, caller — an account or a
   contract in one `caller` field, each linked (tasks 0487, 0600) — status,
   ledger, timestamp). The appearance index carries no per-call function name — call

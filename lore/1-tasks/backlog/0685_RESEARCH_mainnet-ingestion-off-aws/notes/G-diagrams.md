@@ -79,7 +79,7 @@ flowchart TB
   NET((Stellar mainnet))
   subgraph HZ["ch-prod-01"]
     G["Galexie mainnet"]
-    F[("NEW: S3-compatible store, ~30 days of files")]
+    F[("NEW: S3-compatible store, 14 days of files")]
     I1["MOVED: explorer indexer"]
     I2["MOVED: prices ledger processor"]
     E["MOVED: enrichment worker"]
