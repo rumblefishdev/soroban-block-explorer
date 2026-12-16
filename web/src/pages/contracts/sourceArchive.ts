@@ -14,6 +14,17 @@ export type SourceFile = {
 export type DownloadProgress = { received: number; total: number };
 
 /**
+ * An archive that arrived but cannot be shown: reading it again gives the
+ * same result. Its message is for the visitor.
+ */
+export class SourceArchiveError extends Error {}
+
+export const ARCHIVE_NOT_VERIFIED =
+  'The downloaded file is not the one the verifier checked: its sha256 is different. Its code is not shown. The "Download source" button gives this same file.';
+export const ARCHIVE_UNREADABLE =
+  'This browser could not unpack the archive. Its sha256 matches the published one, so you can download it and unpack it yourself.';
+
+/**
  * Reads a verified source archive in the browser (task 0688): download,
  * compare the sha256 with the published one, unpack. Any step that fails is
  * an error.
@@ -68,9 +79,7 @@ export async function checkSha256(
     actual += byte.toString(16).padStart(2, '0');
   }
   if (actual !== expectedHex.toLowerCase()) {
-    throw new Error(
-      `The source archive's sha256 ${actual} does not match the published ${expectedHex}`
-    );
+    throw new SourceArchiveError(ARCHIVE_NOT_VERIFIED);
   }
 }
 
@@ -86,15 +95,21 @@ export async function unpack(
     String.fromCharCode(...bytes.subarray(from, to));
   const blob = new Blob([bytes]);
   let files: SourceFile[];
-  if (text(0, 2) === '\x1f\x8b') {
-    const gunzip = new DecompressionStream('gzip');
-    files = await unpackTarball(blob.stream().pipeThrough(gunzip));
-  } else if (['PK\x03\x04', 'PK\x05\x06', 'PK\x07\x08'].includes(text(0, 4))) {
-    files = unpackZip(bytes);
-  } else if (text(257, 262) === 'ustar') {
-    files = await unpackTarball(blob.stream());
-  } else {
-    throw new Error('The source archive is of an unknown format');
+  try {
+    if (text(0, 2) === '\x1f\x8b') {
+      const gunzip = new DecompressionStream('gzip');
+      files = await unpackTarball(blob.stream().pipeThrough(gunzip));
+    } else if (
+      ['PK\x03\x04', 'PK\x05\x06', 'PK\x07\x08'].includes(text(0, 4))
+    ) {
+      files = unpackZip(bytes);
+    } else if (text(257, 262) === 'ustar') {
+      files = await unpackTarball(blob.stream());
+    } else {
+      throw new Error('The source archive is of an unknown format');
+    }
+  } catch (cause) {
+    throw new SourceArchiveError(ARCHIVE_UNREADABLE, { cause });
   }
   return files.sort((a, b) => (a.path < b.path ? -1 : 1));
 }

@@ -792,8 +792,9 @@ Contract details and interface.
   (`/verification`, asked with the page). When the tab opens, the browser itself
   downloads the archive from the verifier's host (`sourceArchive.ts`, task 0688): no
   redirects, no referrer, sha256 compared with the published one, then a tar, gzipped or not (`modern-tar`), or
-  a zip (`fflate`), told apart by its first bytes, unpacked. A progress bar shows the bytes received. The build recipe shows at once. Any failed step is
-  the error state with "Try again", never a partial list. There is no size cap and no
+  a zip (`fflate`), told apart by its first bytes, unpacked. A progress bar shows the bytes received. The build recipe shows at once. A failed
+  download is the error state with "Try again"; a wrong sha256 or an archive that cannot be
+  unpacked says so, without it. Never a partial list. There is no size cap and no
   time limit, and leaving the tab stops the download. Present only for `verified` (file tree beside the code viewer, the built
   package's `src/lib.rs` open first, the open file in `?file=`, a collapsed build recipe,
   a download link) and `verified_private` ("the source code is not published"); every

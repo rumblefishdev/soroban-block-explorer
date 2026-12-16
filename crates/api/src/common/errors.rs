@@ -108,7 +108,7 @@ pub const DECOMPILE_FAILED: &str = "decompile_failed";
 pub const SOURCE_VERIFICATION_FAILED: &str = "source_verification_failed";
 
 /// The published source archive cannot be offered: a host other than the
-/// verifier's, an unknown format, or no published sha256.
+/// verifier's, or no published sha256.
 pub const SOURCE_ARCHIVE_INVALID: &str = "source_archive_invalid";
 
 /// `q` query parameter on `/v1/search` failed shape validation: missing,
