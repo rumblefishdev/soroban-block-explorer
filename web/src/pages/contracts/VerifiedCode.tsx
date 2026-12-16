@@ -415,7 +415,6 @@ function PublishedSource({
   return (
     <>
       <StatsLine files={data} />
-      {build != null && <BuildRecipeBox build={build} sha256={source.sha256} />}
       <SourceBrowser files={data} packageName={build?.package} />
     </>
   );
@@ -449,6 +448,12 @@ export function VerifiedCode({
             Verified source — rebuilding this source reproduces the on-chain
             WASM <code>{shortHash(verification.wasm_hash)}</code> byte for byte.
           </Alert>
+          {verification.build != null && (
+            <BuildRecipeBox
+              build={verification.build}
+              sha256={verification.source.sha256}
+            />
+          )}
           <PublishedSource
             key={verification.source.sha256}
             source={verification.source}

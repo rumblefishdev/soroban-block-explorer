@@ -92,10 +92,22 @@ const upgraded = verification({
 
 const MIB = 1024 * 1024;
 
-/** A read that stays in mid-download; `progress` reports bytes to the tab. */
+/**
+ * A read that stays in mid-download until `finish` or `fail`; `progress`
+ * reports bytes to the tab.
+ */
 function pendingRead() {
-  archive.readSourceArchive.mockReturnValueOnce(new Promise(() => undefined));
+  let resolveRead: (read: SourceFile[]) => void = () => undefined;
+  let rejectRead: (error: Error) => void = () => undefined;
+  archive.readSourceArchive.mockReturnValueOnce(
+    new Promise((resolve, reject) => {
+      resolveRead = resolve;
+      rejectRead = reject;
+    })
+  );
   return {
+    finish: () => act(async () => resolveRead(files)),
+    fail: () => act(async () => rejectRead(new Error('boom'))),
     progress: (p: DownloadProgress) =>
       act(() => archive.readSourceArchive.mock.lastCall?.[2](p)),
   };
@@ -223,6 +235,74 @@ describe('VerifiedCode tab', () => {
     expect(
       screen.getByRole('link', { name: /Full verification report/ })
     ).toBeInTheDocument();
+  });
+
+  it('opens the build recipe before the first bytes arrive', async () => {
+    pendingRead();
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+
+    const recipe = screen.getByRole('button', { name: /Build recipe/ });
+    expect(screen.queryByText('Cargo manifest')).toBeNull();
+    await userEvent.click(recipe);
+    expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
+    expect(screen.getByText('Source archive sha256')).toBeInTheDocument();
+    expect(screen.queryByText(LIB_RS)).toBeNull();
+  });
+
+  it('opens the build recipe while the progress bar shows', async () => {
+    const { progress } = pendingRead();
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+    progress({ received: 12 * MIB, total: 50 * MIB });
+    await screen.findByRole('progressbar');
+
+    await userEvent.click(screen.getByRole('button', { name: /Build recipe/ }));
+    expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
+    expect(screen.getByText('Source archive sha256')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+  });
+
+  it('keeps a build recipe opened during the download open after the files load', async () => {
+    const { progress, finish } = pendingRead();
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+    await userEvent.click(screen.getByRole('button', { name: /Build recipe/ }));
+
+    progress({ received: 12 * MIB, total: 50 * MIB });
+    await screen.findByRole('progressbar');
+    expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
+
+    await finish();
+    expect(await screen.findByText(LIB_RS)).toBeInTheDocument();
+    expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
+  });
+
+  it('opens the build recipe after a failed download', async () => {
+    archive.readSourceArchive.mockRejectedValueOnce(new Error('boom'));
+    renderWithProviders(<VerifiedCode verification={verification()} />);
+    await screen.findByRole('button', { name: 'Try again' });
+
+    await userEvent.click(screen.getByRole('button', { name: /Build recipe/ }));
+    expect(screen.getByText('Cargo manifest')).toBeInTheDocument();
+    expect(screen.getByText('Source archive sha256')).toBeInTheDocument();
+  });
+
+  it('shows no build recipe at any moment when none is published', async () => {
+    const { progress, fail } = pendingRead();
+    renderWithProviders(
+      <VerifiedCode verification={verification({ build: null })} />
+    );
+    expect(screen.queryByText(/Build recipe/)).toBeNull();
+
+    progress({ received: 12 * MIB, total: 50 * MIB });
+    await screen.findByRole('progressbar');
+    expect(screen.queryByText(/Build recipe/)).toBeNull();
+
+    await fail();
+    const tryAgain = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByText(/Build recipe/)).toBeNull();
+
+    await userEvent.click(tryAgain);
+    await screen.findByText(LIB_RS);
+    expect(screen.queryByText(/Build recipe/)).toBeNull();
   });
 
   it('shows every recipe value exactly as published', async () => {
