@@ -201,8 +201,8 @@ The backend serves data from the block explorer's own database, adding:
   - **`runtime_enrichment::source_verification`** — reads a verifier
     aggregator's Query API for the contract page's Verified Code tab
     (task 0639). Configured per network by
-    `SOURCE_VERIFICATION_API_URL` (testnet only today; the service runs on a
-    staging host); unset, the client does not exist. 2 s connect, 5 s per
+    `SOURCE_VERIFICATION_API_URL` (both networks read the same service,
+    task 0688); unset, the client does not exist. 2 s connect, 5 s per
     call, body capped at 1 MB, no redirects. It never downloads a source
     archive: it only names one, on the verifier's own host. Failures are
     errors the handler reports, not empty results.
@@ -542,7 +542,7 @@ The aggregate is reduced to one `status` — `verified` (source published),
 `unverified` or `none` — plus every verifier's own answer, the shown record's archive
 (`url`, `sha256`, `format`) and its build recipe (SEP-58 `bldimg` / `bldopt`, package,
 manifest path, report link). `source` and `build` are given only for the verified states — submitted source that did not reproduce the on-chain code is never offered. The status comes from the verifiers' own answers (any `verified` with a published archive → `verified`, without one → `verified_private`, `verified` and `mismatched` together → `disputed`); the aggregator's `agreement` is descriptive by its SEP and not read. An answer with a verifier listed as unavailable is a 500 unless the code was verified or disputed: an outage is never reported as `none` or `mismatched`. Every verifier keeps its own copy of the same archive (one `source_sha256`); the first usable copy of any verifier is taken — a known format on that verifier's own host (a domain, not an IP literal) — with the recipe of the same verifier; when copies exist but none is usable, a 500 `source_archive_invalid`. The API never downloads the archive: the browser does, checks its sha256 and unpacks it (task 0688), because a Lambda response is limited to 6 MB and published archives unpack to 66 MB. On a network without a verifier service
-(`SOURCE_VERIFICATION_API_URL` unset — mainnet today) it answers 200 with `status:
+(`SOURCE_VERIFICATION_API_URL` unset, as in a local run) it answers 200 with `status:
 "unavailable"` and null `wasm_hash` / `checked_at`, asking neither the database nor the
 service, under the `LONG` cache header (it changes only with a deploy). 404 for an unknown
 contract and for one without WASM; 500 `source_verification_failed` when the service cannot

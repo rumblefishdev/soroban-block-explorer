@@ -8,8 +8,8 @@
 //! the published source archive the page may download.
 //!
 //! Configuration, not code: the client exists only when
-//! `SOURCE_VERIFICATION_API_URL` is set (testnet today — the service runs on
-//! a staging host). Nothing is stored; responses are cacheable by header.
+//! `SOURCE_VERIFICATION_API_URL` is set (both networks read the same
+//! service). Nothing is stored; responses are cacheable by header.
 //! Every failure is an error the handler reports; an unknown per-verifier
 //! `status` is logged and counts as neither verified nor mismatched.
 
@@ -30,7 +30,7 @@ const MAX_AGGREGATE_BYTES: usize = 1024 * 1024;
 const USER_AGENT: &str = concat!("soroban-block-explorer/", env!("CARGO_PKG_VERSION"));
 
 /// Env var naming the Query API base, e.g.
-/// `https://staging.sv.blocksmith.co/api/query/v1`.
+/// `https://sv.blocksmith.co/api/query/v1`.
 pub const API_URL_ENV: &str = "SOURCE_VERIFICATION_API_URL";
 
 #[derive(Debug, thiserror::Error)]

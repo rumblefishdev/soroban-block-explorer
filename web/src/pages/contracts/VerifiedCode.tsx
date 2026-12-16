@@ -33,7 +33,7 @@ import type {
   VerifiedSourceArchive,
 } from '@rumblefish/api-types';
 
-const BLOCKSMITH_URL = 'https://staging.sv.blocksmith.co/api/query/v1/docs';
+const BLOCKSMITH_URL = 'https://sv.blocksmith.co';
 
 /** A verification the tab exists for: always about a hash. */
 export type ShownVerification = SourceVerificationResponse & {

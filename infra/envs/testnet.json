@@ -26,7 +26,7 @@
     "https://soroban-rpc.testnet.stellar.gateway.fm",
     "https://rpc.ankr.com/stellar_testnet_soroban"
   ],
-  "sourceVerificationApiUrl": "https://staging.sv.blocksmith.co/api/query/v1",
+  "sourceVerificationApiUrl": "https://sv.blocksmith.co/api/query/v1",
   "ecsLogRetentionDays": 90,
   "galexieStopTimeout": 120,
   "ecsExecEnabled": false,
