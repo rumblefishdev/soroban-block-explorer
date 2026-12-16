@@ -415,7 +415,7 @@ function PublishedSource({
   return (
     <>
       <StatsLine files={data} />
-      <SourceBrowser files={data} manifestPath={build?.manifest_path} />
+      <SourceBrowser files={data} packageName={build?.package} />
     </>
   );
 }
