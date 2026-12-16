@@ -1,5 +1,5 @@
-//! Contracts API module: detail, interface, decompiled and verified source,
-//! invocations, events.
+//! Contracts API module: detail, interface, decompiled source, source
+//! verification, invocations, events.
 //!
 //! The SQL behind each endpoint is in `queries` (invocations in
 //! `queries/list_invocations.rs`). Pagination, error envelopes, cursor codec,
@@ -25,7 +25,6 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::get_interface))
         .routes(routes!(handlers::get_decompiled))
         .routes(routes!(verification::get_verification))
-        .routes(routes!(verification::get_verified_source))
         .routes(routes!(handlers::list_invocations))
         .routes(routes!(handlers::list_events))
 }
