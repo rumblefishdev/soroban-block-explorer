@@ -96,28 +96,17 @@ function sortTree(node: Node) {
   for (const child of node.children) sortTree(child);
 }
 
-/** The file to open first: the built package's `src/lib.rs` (one archive
- *  can hold several contracts), then any `src/lib.rs`, any `.rs`, the first. */
+/** The file to open first: the built package's (one archive can hold
+ *  several contracts), then any `src/lib.rs`, any `.rs`, the first. */
 export function defaultFile(
   files: SourceFile[],
-  packageName: string | null | undefined
+  built: SourceFile | undefined
 ): SourceFile | undefined {
+  if (built) return built;
   // Matched at a folder boundary: `src/lib.rs` must not match `xsrc/lib.rs`.
-  const under = (path: string, tail: string) =>
-    path === tail || path.endsWith(`/${tail}`);
-  // The folder can be named differently from the package, so the package is
-  // found by the name its own manifest gives it.
-  const manifest = files.find(
-    (f) =>
-      under(f.path, 'Cargo.toml') &&
-      f.content?.includes(`name = "${packageName}"`)
+  const lib = files.find(
+    (f) => f.path === 'src/lib.rs' || f.path.endsWith('/src/lib.rs')
   );
-  if (manifest) {
-    const libPath = manifest.path.replace(/Cargo\.toml$/, 'src/lib.rs');
-    const built = files.find((f) => f.path === libPath);
-    if (built) return built;
-  }
-  const lib = files.find((f) => under(f.path, 'src/lib.rs'));
   if (lib) return lib;
   const rust = files.find((f) => f.path.endsWith('.rs'));
   if (rust) return rust;
@@ -334,16 +323,14 @@ function TreeRow({
  */
 export function SourceBrowser({
   files,
-  packageName,
+  built,
 }: {
   files: SourceFile[];
-  packageName: string | null | undefined;
+  /** The built package's file; unset when it is not known. */
+  built: SourceFile | undefined;
 }) {
   const [params, setParams] = useSearchParams();
-  const first = useMemo(
-    () => defaultFile(files, packageName),
-    [files, packageName]
-  );
+  const first = useMemo(() => defaultFile(files, built), [files, built]);
   const file = files.find((f) => f.path === params.get('file')) ?? first;
   const [filter, setFilter] = useState('');
   const codeRef = useRef<HTMLDivElement>(null);

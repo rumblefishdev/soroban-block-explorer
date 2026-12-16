@@ -796,7 +796,8 @@ Contract details and interface.
   download is the error state with "Try again"; a wrong sha256 or an archive that cannot be
   unpacked says so, without it. Never a partial list. There is no size cap and no
   time limit, and leaving the tab stops the download. Present only for `verified` (file tree beside the code viewer, the built
-  package's `src/lib.rs` open first, the open file in `?file=`, a collapsed build recipe,
+  package's library file open first, found by the package name in `Cargo.toml` and the recipe's manifest path, with a
+  warning when several folders or none match, the open file in `?file=`, a collapsed build recipe,
   a download link) and `verified_private` ("the source code is not published"); every
   other answer — `mismatched`, `disputed`, `unverified`, `none`, `unavailable` (a
   network without a verifier service), a 404, an error — shows no tab and no chip. Everything the verifier and the archive publish is shown as published: recipe values verbatim in frames, lists one element per frame, full file paths, and invisible or direction-changing characters written out as `⟨U+…⟩` with a warning above the code (Copy keeps the original). Built from the Decompilation tab's parts;

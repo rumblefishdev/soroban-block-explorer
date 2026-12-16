@@ -20,10 +20,11 @@ import {
   TransientErrorState,
 } from '@rumblefish/soroban-block-explorer-ui';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import { DisclosureRow } from '../detail/DisclosureRow.js';
 
+import { builtLibs } from './builtPackage.js';
 import { revealHidden } from './hiddenCharacters.js';
 import { SourceArchiveError, readSourceArchive } from './sourceArchive.js';
 import { SourceBrowser } from './SourceBrowser.js';
@@ -427,7 +428,39 @@ function PublishedSource({
   return (
     <>
       <StatsLine files={data} />
-      <SourceBrowser files={data} packageName={build?.package} />
+      <ArchiveFiles files={data} build={build} />
+    </>
+  );
+}
+
+/** The files, with a note when it is not certain which of them were built. */
+function ArchiveFiles({
+  files,
+  build,
+}: {
+  files: SourceFile[];
+  build: BuildRecipe | null | undefined;
+}) {
+  const libs = useMemo(
+    () => builtLibs(files, build?.package, build?.manifest_path),
+    [files, build?.package, build?.manifest_path]
+  );
+  return (
+    <>
+      {libs.length === 0 && (
+        <Alert severity="warning">
+          The built package could not be found in this archive. The file opened
+          first may not be part of it.
+        </Alert>
+      )}
+      {libs.length > 1 && (
+        <Alert severity="warning">
+          The verifier does not say which of these files it built:{' '}
+          {libs.map((lib) => revealHidden(lib.path)).join(', ')}. The first one
+          is open.
+        </Alert>
+      )}
+      <SourceBrowser files={files} built={libs[0]} />
     </>
   );
 }

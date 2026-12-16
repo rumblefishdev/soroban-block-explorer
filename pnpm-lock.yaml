@@ -44,6 +44,9 @@ importers:
       react-router-dom:
         specifier: ^7.13.2
         version: 7.17.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      smol-toml:
+        specifier: 1.6.1
+        version: 1.6.1
     devDependencies:
       '@eslint/js':
         specifier: ^9.8.0
