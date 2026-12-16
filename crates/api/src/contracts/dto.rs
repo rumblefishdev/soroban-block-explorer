@@ -307,8 +307,6 @@ pub struct VerifiedSourceArchive {
     pub url: String,
     /// Lowercase hex sha256 the archive must hash to.
     pub sha256: String,
-    /// `tar.gz` or `zip`.
-    pub format: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

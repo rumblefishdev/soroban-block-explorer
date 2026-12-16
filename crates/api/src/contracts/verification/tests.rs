@@ -113,7 +113,6 @@ fn any_verifiers_copy_of_the_archive_will_do() {
     assert_eq!(published.url, "https://results.staging.example/a.tar.gz");
     // As published: the case of the hex is the verifier's.
     assert_eq!(published.sha256, "EC".repeat(32));
-    assert_eq!(published.format, "tar.gz");
     // The recipe beside it comes from the same verifier.
     assert_eq!(publisher.verifier.url, "https://results.staging.example");
 }
@@ -230,7 +229,6 @@ async fn verification_reads_the_contract_hash_and_the_aggregator() {
     assert_eq!(body["checked_at"], "2026-10-14T13:30:48.961Z");
     assert_eq!(body["verifiers"][0]["name"], "SCVS Staging Verifier");
     assert_eq!(body["source"]["url"], archive);
-    assert_eq!(body["source"]["format"], "zip");
     assert_eq!(body["build"]["package"], "dvn");
     assert_eq!(body["build"]["manifest_path"], "workers/dvn/Cargo.toml");
     assert_eq!(

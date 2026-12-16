@@ -1,18 +1,6 @@
 use super::*;
 
 #[test]
-fn format_comes_from_the_extension() {
-    let base = "https://results.example/sources/ab";
-    assert_eq!(format_of(&format!("{base}.tar.gz")).unwrap(), "tar.gz");
-    assert_eq!(format_of(&format!("{base}.tgz")).unwrap(), "tar.gz");
-    assert_eq!(format_of(&format!("{base}.zip")).unwrap(), "zip");
-    assert!(matches!(
-        format_of(&format!("{base}.rar")),
-        Err(ArchiveError::UnknownFormat(_))
-    ));
-}
-
-#[test]
 fn archive_must_be_https_on_the_verifier_host() {
     let verifier = "https://results.staging.example";
     check_host("https://results.staging.example/sources/a.zip", verifier).unwrap();
@@ -66,16 +54,13 @@ fn pick_takes_the_first_usable_mirror() {
     };
     let mirrors = links(&[
         "https://mirror.example/a.zip",
-        "https://results.staging.example/a.tar.zst",
-        "https://results.staging.example/a.tar.gz",
+        // The address can end in anything; the browser reads the format.
+        "https://results.staging.example/a.tar",
         "https://results.staging.example/b.zip",
     ]);
     assert_eq!(
         pick(&mirrors, verifier).unwrap(),
-        Some((
-            "https://results.staging.example/a.tar.gz".to_string(),
-            "tar.gz"
-        ))
+        Some("https://results.staging.example/a.tar".to_string())
     );
     assert_eq!(pick(&[], verifier).unwrap(), None);
     assert!(pick(&links(&["https://mirror.example/a.zip"]), verifier).is_err());

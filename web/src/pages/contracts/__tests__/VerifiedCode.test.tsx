@@ -56,7 +56,6 @@ function verification(
       url: 'https://results.staging.example/sources/ecf4bc7d.tar.gz',
       sha256:
         'ecf4bc7db300358330af9bc1a272267f1c870a849b68db0f768bcea4b6078533',
-      format: 'tar.gz',
     },
     build: {
       package: 'verified-demo',
@@ -86,7 +85,6 @@ const upgraded = verification({
   source: {
     url: 'https://results.staging.example/sources/2419cbfd.tar.gz',
     sha256: '2419cbfd2f1af27b3668b1fac2c468dedfb9927c12cb3c8a65b32213f8665b70',
-    format: 'tar.gz',
   },
 });
 
@@ -185,7 +183,7 @@ describe('VerifiedCode tab', () => {
     renderWithProviders(<VerifiedCode verification={verification()} />);
 
     expect(
-      screen.getByRole('link', { name: /Download source \.tar\.gz/ })
+      screen.getByRole('link', { name: 'Download source' })
     ).toHaveAttribute(
       'href',
       'https://results.staging.example/sources/ecf4bc7d.tar.gz'
@@ -196,7 +194,7 @@ describe('VerifiedCode tab', () => {
     renderWithProviders(
       <VerifiedCode
         verification={verification({
-          source: { url: 'javascript:alert(1)', sha256: 'aa', format: 'zip' },
+          source: { url: 'javascript:alert(1)', sha256: 'aa' },
         })}
       />
     );

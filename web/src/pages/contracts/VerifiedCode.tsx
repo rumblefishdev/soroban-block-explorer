@@ -150,7 +150,7 @@ function Toolbar({
           href={download}
           rel="noopener noreferrer"
         >
-          Download source .{source.format}
+          Download source
         </Button>
       )}
     </Stack>
