@@ -9,8 +9,7 @@ import type {
 /**
  * Reads a verified source archive in the browser (task 0688), in the same
  * steps as the server's `source_verification/archive.rs`: download, compare
- * the sha256 with the published one, unpack. Any miss is an error, never a
- * partial list.
+ * the sha256 with the published one, unpack. Any step that fails is an error.
  */
 export async function readSourceArchive(
   source: VerifiedSourceArchive
@@ -21,7 +20,9 @@ export async function readSourceArchive(
 }
 
 export async function download(url: string): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await fetch(url);
+  // The API checked that this address is on the verifier's host; a redirect
+  // could lead off it.
+  const response = await fetch(url, { redirect: 'error' });
   if (!response.ok) {
     throw new Error(`The source archive answered HTTP ${response.status}`);
   }
@@ -44,8 +45,7 @@ export async function checkSha256(
   }
 }
 
-/** Every regular file, sorted by path. Directories, links and other entry
- *  types carry no source and are skipped. */
+/** The files, sorted by path. Directories carry no source and are skipped. */
 export async function unpack(
   bytes: Uint8Array<ArrayBuffer>,
   format: string
@@ -74,8 +74,8 @@ async function unpackTarGz(
   const entries = await unpackTar(tar, { strict: true });
   const files: VerifiedSourceFile[] = [];
   for (const { header, data } of entries) {
+    // Links and tar metadata are not source; only a file always has `data`.
     if (header.type === 'file') {
-      // Only folders and links come without `data`.
       files.push(sourceFile(header.name, data as Uint8Array));
     }
   }

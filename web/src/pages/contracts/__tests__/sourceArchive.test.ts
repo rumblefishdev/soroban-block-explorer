@@ -5,6 +5,8 @@
 // file-count cap (the browser has none), and picking the link, its host and its
 // format (they stay on the server).
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 import { gzipSync, zipSync } from 'fflate';
 import { packTar } from 'modern-tar';
@@ -101,12 +103,13 @@ describe('unpack', () => {
     const bytes = await tarGz([
       ['source/src/lib.rs', utf8('#![no_std]\n')],
       ['source/Cargo.toml', utf8('[package]\n')],
-      ['source/src/test.rs', utf8('x\n')],
+      ['source/build.rs', utf8('x\n')],
     ]);
     expect(await unpack(bytes, 'tar.gz')).toEqual([
+      // Byte order, as on the server: capitals come first.
       { path: 'source/Cargo.toml', size: 10, content: '[package]\n' },
+      { path: 'source/build.rs', size: 2, content: 'x\n' },
       { path: 'source/src/lib.rs', size: 11, content: '#![no_std]\n' },
-      { path: 'source/src/test.rs', size: 2, content: 'x\n' },
     ]);
   });
 
@@ -166,7 +169,7 @@ describe('unpack', () => {
   });
 
   it('a zip path listed twice keeps one copy', async () => {
-    // Three published zips list each file 2-6 times, identical copies. An
+    // Published zips have listed one file up to six times, identical copies. An
     // object cannot hold a name twice, so the second name is rewritten in the
     // finished bytes (same length; names are not checksummed).
     const twoFiles = zip({
@@ -265,6 +268,24 @@ describe('download', () => {
     serve(404, null);
     await expect(download(ARCHIVE_URL)).rejects.toThrow('404');
   });
+
+  it('a redirect is an error', async () => {
+    // A real server: a stubbed `fetch` would follow no redirect anyway.
+    const server = createServer((request, response) => {
+      if (request.url === '/moved.zip') {
+        response.writeHead(302, { location: '/archive.zip' });
+      }
+      response.end('PK archive bytes');
+    });
+    await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      expect(await download(`${origin}/archive.zip`)).toHaveLength(16);
+      await expect(download(`${origin}/moved.zip`)).rejects.toThrow();
+    } finally {
+      server.close();
+    }
+  });
 });
 
 describe('readSourceArchive', () => {
@@ -276,6 +297,15 @@ describe('readSourceArchive', () => {
       await readSourceArchive({ url: ARCHIVE_URL, sha256, format: 'tar.gz' })
     ).toEqual([{ path: 'source/a.rs', size: 2, content: 'x\n' }]);
     expect(String(fetchStub.mock.calls[0][0])).toBe(ARCHIVE_URL);
+  });
+
+  it('reads a zip by its published format', async () => {
+    const bytes = zip({ 'source/a.rs': utf8('x\n') });
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    serve(200, bytes);
+    expect(
+      await readSourceArchive({ url: ARCHIVE_URL, sha256, format: 'zip' })
+    ).toEqual([{ path: 'source/a.rs', size: 2, content: 'x\n' }]);
   });
 
   it('rejects when the hash does not match', async () => {
