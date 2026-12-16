@@ -1,9 +1,8 @@
 // @vitest-environment node
 // (jsdom's Blob has no stream(), which every browser has.)
 //
-// Port of the server's archive tests. Left out on purpose: every size and
-// file-count cap (the browser has none), and picking the link, its host and its
-// format (they stay on the server).
+// No size or file-count cap to test: the browser has none. Picking the link,
+// its host and its format is tested on the server.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -142,7 +141,7 @@ describe('unpack', () => {
       ['source/build.rs', utf8('x\n')],
     ]);
     expect(await unpack(bytes, 'tar.gz')).toEqual([
-      // Byte order, as on the server: capitals come first.
+      // Byte order: capitals come first.
       { path: 'source/Cargo.toml', size: 10, content: '[package]\n' },
       { path: 'source/build.rs', size: 2, content: 'x\n' },
       { path: 'source/src/lib.rs', size: 11, content: '#![no_std]\n' },
