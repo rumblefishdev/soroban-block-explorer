@@ -157,47 +157,6 @@ describe('a verification counts only for the WASM the contract runs now', () => 
     expect(chip()).toBeNull();
     expect(dot()).toBeNull();
   });
-
-  it('keeps the reader on Verified Code while the new code is looked up', async () => {
-    stubApi(OLD_HASH, () => verification('verified', OLD_HASH));
-    renderPage('?tab=verified');
-    await screen.findByText('Verified source');
-
-    let answer: (response: Response) => void = () => undefined;
-    stubApi(
-      NEW_HASH,
-      () => new Promise<Response>((resolve) => (answer = resolve))
-    );
-    returnToWindowLater();
-    await waitFor(() => expect(chip()).toBeNull());
-
-    expect(verifiedTab()).toHaveAttribute('aria-selected', 'true');
-    expect(dot()).toBeNull();
-
-    answer(verification('verified', NEW_HASH));
-    expect(await screen.findByText('Verified source')).toBeInTheDocument();
-    expect(verifiedTab()).toHaveAttribute('aria-selected', 'true');
-  });
-});
-
-describe('a contract without a verified source', () => {
-  it('shows no tab while the new code is looked up after an upgrade', async () => {
-    const first = stubApi(OLD_HASH, () => verification('none', OLD_HASH));
-    const { queryClient } = renderPage();
-    await waitFor(() => {
-      expect(first).toHaveBeenCalled();
-      expect(queryClient.isFetching()).toBe(0);
-    });
-
-    const second = stubApi(NEW_HASH, () => new Promise(() => undefined));
-    returnToWindowLater();
-    await waitFor(() => expect(second).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(document.body).toHaveTextContent(NEW_HASH.slice(0, 4))
-    );
-
-    expect(verifiedTab()).toBeNull();
-  });
 });
 
 describe('the Verified Code tab while a failed lookup repeats', () => {

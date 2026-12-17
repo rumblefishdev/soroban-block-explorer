@@ -61,8 +61,7 @@ export default function ContractDetailPage() {
   // a failed one shows its error in the tab (task 0688).
   const verification = useContractVerification(
     contractId,
-    // While the next contract loads, the detail is still the previous one's.
-    contract.isPlaceholderData ? null : contract.data?.wasm_hash
+    valid && contract.data?.wasm_hash != null
   );
   // Both answers are cached for a minute, so right after an upgrade this one
   // can still be about the old code.
