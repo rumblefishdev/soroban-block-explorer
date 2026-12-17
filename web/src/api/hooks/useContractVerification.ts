@@ -11,19 +11,12 @@ import { detailPolicy } from '../polling.js';
  * 404 no such contract or no WASM: both are answers, not failures; the
  * global policy does not retry a 4xx.
  */
-export const useContractVerification = (
-  contractId: string,
-  wasmHash: string | null | undefined
-) => {
-  const options = getVerificationOptions({ path: { contract_id: contractId } });
-  return useQuery({
-    ...options,
-    // An answer is about one WASM: after an upgrade it is a new question.
-    queryKey: [{ ...options.queryKey[0], tags: [wasmHash ?? ''] }],
+export const useContractVerification = (contractId: string, enabled: boolean) =>
+  useQuery({
+    ...getVerificationOptions({ path: { contract_id: contractId } }),
     ...detailPolicy,
-    enabled: wasmHash != null,
+    enabled: enabled && contractId.length > 0,
     // A verification belongs to one contract: never show the previous
     // contract's answer while the next one loads.
     placeholderData: undefined,
   });
-};
