@@ -233,6 +233,15 @@ The previous cert remains valid until its own expiry — Caddy
 accepts any non-expired CA-signed cert. For immediate cut-over
 revocation, see below.
 
+The box's AWS identities (`galexie-box-production`,
+`indexer-box-production`) are not rotated with that script: it would make a
+new key on the laptop. Sign the box's CSR again
+([Signing a CSR made on the box](#signing-a-csr-made-on-the-box); run the
+role's tag first if `out/<CN>/` has no CSR), then run the tag again to install
+the certificate. The `ingestion` role warns when its certificate ends within
+30 days. A session lasts 12 h, so the service loses AWS within 12 h of the
+end date.
+
 ### Revocation
 
 There is no CRL / OCSP infrastructure (deliberately out of scope

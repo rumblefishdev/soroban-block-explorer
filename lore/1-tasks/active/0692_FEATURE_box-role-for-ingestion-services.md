@@ -96,7 +96,7 @@ decides otherwise.
 ## Acceptance Criteria
 
 - [x] The role exists, scoped to the namespace, the one queue and the bucket
-      (in code: `infra/src/__tests__/indexer-box.test.ts`; in AWS after the
+      (in code: `infra/src/lib/stacks/__tests__/indexer-box-stack.test.ts`; in AWS after the
       deploy)
 - [ ] A test datum and message from the box arrive; a missing key is a 404
       (after the deploy and the CSR signing)
@@ -125,5 +125,13 @@ decides otherwise.
 - `infra-hetzner/ca/README.md`: "Signing a CSR made on the box" (the roles
   pointed at a runbook not on develop), box identities in revocation and CA
   rotation.
+- From the review of #817, in the `ingestion` role: the key's hash comes from
+  the key and a CSR for another key is made again; a pipeline that fails is
+  an error (`pipefail`); a certificate from `out/` never replaces a newer one
+  on the box; a warning 30 days before the end date. A full run also skips
+  the role while `inventory.ini` holds the example's `REPLACE_WITH_` values.
+- For the image (0693) and its container (0694): `credential-process` runs
+  inside the container, which needs `/bin/sh`, `sed`, GNU `date`, glibc for
+  the mounted `aws_signing_helper`, and root to read the key.
 - After merge: deploy the stack, ARNs into `inventory.ini`, `--tags ingestion`
   (CSR), sign, `--tags ingestion` again, then the test of step 3.

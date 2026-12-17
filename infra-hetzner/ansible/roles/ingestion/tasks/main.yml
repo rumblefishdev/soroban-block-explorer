@@ -48,19 +48,26 @@
 - name: CSR for the CA holder, for the key on the box
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       key={{ indexer_box_etc }}/{{ indexer_box_cn }}.key
       csr={{ indexer_box_etc }}/{{ indexer_box_cn }}.csr
       hash() { openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1; }
       [ -f "$csr" ] && [ "$(openssl req -in "$csr" -noout -pubkey | hash)" = "$(openssl pkey -in "$key" -pubout | hash)" ] && exit 0
       openssl req -new -key "$key" -subj /CN={{ indexer_box_cn }} -out "$csr" && echo made
+    executable: /bin/bash
   register: indexer_csr
   changed_when: "'made' in indexer_csr.stdout"
 
 # The key's hash, the one a certificate must carry; also what the CA holder
-# compares with the CSR they are given. From the key, not the CSR.
+# compares with the CSR they are given. From the key, not the CSR. Empty
+# only in --check on a box with no key yet. pipefail: without it a key that
+# cannot be read gives the hash of nothing, not an error.
 - name: Hash of the box's public key
   ansible.builtin.shell:
-    cmd: openssl pkey -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.key -pubout -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+    cmd: >-
+      [ -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.key ] || exit 0; set -o pipefail;
+      openssl pkey -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.key -pubout -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+    executable: /bin/bash
   register: indexer_key_hash
   changed_when: false
   check_mode: false
@@ -71,9 +78,19 @@
 - name: Hash of the key in the certificate on the box
   ansible.builtin.shell:
     cmd: >-
-      [ -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt ] || exit 0;
+      [ -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt ] || exit 0; set -o pipefail;
       openssl x509 -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+    executable: /bin/bash
   register: indexer_crt_on_box_hash
+  changed_when: false
+  check_mode: false
+
+- name: End date of the certificate on the box
+  ansible.builtin.shell:
+    cmd: >-
+      [ -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt ] || exit 0;
+      openssl x509 -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt -noout -enddate | cut -d= -f2
+  register: indexer_crt_on_box_end
   changed_when: false
   check_mode: false
 
@@ -83,13 +100,17 @@
 - name: Find the signed certificate for the box's key
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       found=
       for c in "{{ indexer_box_cert_src }}"/{{ indexer_box_cn }}.*.crt; do
         [ -e "$c" ] || continue
-        h=$(openssl x509 -in "$c" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
+        h=$(openssl x509 -in "$c" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1) || continue
         [ "$h" = "{{ indexer_key_hash.stdout }}" ] && found=$c
       done
-      printf '%s' "$found"
+      [ -n "$found" ] || exit 0
+      printf '%s\n' "$found"
+      openssl x509 -in "$found" -noout -enddate | cut -d= -f2
+    executable: /bin/bash
   delegate_to: localhost
   become: false
   register: indexer_crt_found
@@ -98,8 +119,9 @@
 
 - name: Which certificate to use
   ansible.builtin.set_fact:
-    indexer_box_crt: '{{ indexer_crt_found.stdout }}'
-    indexer_crt_on_box_ok: '{{ indexer_crt_on_box_hash.stdout == indexer_key_hash.stdout }}'
+    indexer_box_crt: "{{ indexer_crt_found.stdout_lines[0] | default('') }}"
+    indexer_box_crt_end: "{{ indexer_crt_found.stdout_lines[1] | default('') }}"
+    indexer_crt_on_box_ok: "{{ indexer_key_hash.stdout != '' and indexer_crt_on_box_hash.stdout == indexer_key_hash.stdout }}"
 
 - name: Fetch the CSR into the CA checkout's out/ directory
   ansible.builtin.fetch:
@@ -129,7 +151,32 @@
         owner: root
         group: root
         mode: '0644'
-      when: indexer_box_crt != ''
+      # Never an older one over a newer: out/ is git-ignored, so another
+      # laptop may hold only last year's. openssl prints "Dec  7 12:00:00
+      # 2027 GMT" on both sides.
+      when: >-
+        indexer_box_crt != '' and (not (indexer_crt_on_box_ok | bool)
+        or (indexer_box_crt_end | to_datetime('%b %d %H:%M:%S %Y %Z'))
+        > (indexer_crt_on_box_end.stdout | to_datetime('%b %d %H:%M:%S %Y %Z')))
+
+    # A session lasts 12 h, so the indexer stops within 12 h of the end date.
+    - name: Does the certificate on the box end within 30 days
+      ansible.builtin.shell:
+        cmd: >-
+          [ ! -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt ] ||
+          openssl x509 -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt -noout -checkend 2592000
+      register: indexer_crt_checkend
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Warn that the certificate ends soon
+      ansible.builtin.debug:
+        msg: >-
+          {{ indexer_box_cn }}.crt on the box ends within 30 days. Sign its CSR
+          again (infra-hetzner/ca/README.md, "Per-client rotation"), then run
+          --tags ingestion again.
+      when: indexer_crt_checkend.rc != 0
 
     # The helper signs each new session with the key (templates/indexer-aws-config.j2).
     - name: The indexer's credential_process, Expiration reported 5 min early

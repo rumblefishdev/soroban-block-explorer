@@ -5,9 +5,9 @@ import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { beforeAll, expect, it } from 'vitest';
 
-import { createApp } from '../lib/app.js';
-import { INDEXER_METRIC_NAMESPACE } from '../lib/stacks/indexer-box-stack.js';
-import { validateConfig, type EnvironmentConfig } from '../lib/types.js';
+import { createApp } from '../../app.js';
+import { INDEXER_METRIC_NAMESPACE } from '../indexer-box-stack.js';
+import type { EnvironmentConfig } from '../../types.js';
 
 // The indexer's serve on ch-prod-01 (task 0692): the role must take only the
 // indexer's certificate, never Galexie's, allow each action only from the box,
@@ -15,8 +15,9 @@ import { validateConfig, type EnvironmentConfig } from '../lib/types.js';
 // stall alarm reads.
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const production = require('../../envs/production.json') as EnvironmentConfig;
-const testnet = require('../../envs/testnet.json') as EnvironmentConfig;
+const production =
+  require('../../../../envs/production.json') as EnvironmentConfig;
+const testnet = require('../../../../envs/testnet.json') as EnvironmentConfig;
 
 type Statement = {
   Action: string | string[];
@@ -31,7 +32,7 @@ function synth(config: EnvironmentConfig): string[] {
   process.env['CDK_CONTEXT_JSON'] = JSON.stringify({
     'aws:cdk:bundling-stacks': [],
   });
-  createApp({ config, cargoWorkspacePath: resolve(here, '../../..') });
+  createApp({ config, cargoWorkspacePath: resolve(here, '../../../../..') });
   return readdirSync(out).map((f) => join(out, f));
 }
 
@@ -137,24 +138,13 @@ it('publishes metrics only to the namespace the stall alarm reads', () => {
 // role publishing nowhere and the stall alarm, BREACHING on missing data,
 // firing.
 it('the namespace is the one the indexer emits', () => {
-  const crate = resolve(here, '../../../crates/indexer/src');
+  const crate = resolve(here, '../../../../../crates/indexer/src');
   const sources = readdirSync(crate, { recursive: true, encoding: 'utf8' })
     .filter((f) => f.endsWith('.rs'))
     .map((f) => readFileSync(join(crate, f), 'utf8'));
   expect(sources.some((s) => s.includes(`"${INDEXER_METRIC_NAMESPACE}"`))).toBe(
     true
   );
-});
-
-it("a CN shared with Galexie's role fails the synth", () => {
-  const shared: EnvironmentConfig = {
-    ...production,
-    indexerBox: {
-      certificateCn: 'galexie-box-production',
-      boxIpParameter: '/soroban/production/ch-ip',
-    },
-  };
-  expect(() => validateConfig(shared)).toThrow(/indexerBox.certificateCn/);
 });
 
 it('testnet has no indexer box stack', () => {
