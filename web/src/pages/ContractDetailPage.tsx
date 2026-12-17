@@ -208,7 +208,9 @@ export default function ContractDetailPage() {
         />
         <Stack
           direction="row"
-          spacing={1.5}
+          useFlexGap
+          columnGap={1.5}
+          rowGap={1}
           alignItems="center"
           sx={{ flexWrap: 'wrap' }}
         >
