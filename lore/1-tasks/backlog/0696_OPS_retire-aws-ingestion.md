@@ -6,12 +6,20 @@ status: backlog
 related_adr: ['0006', '0047', '0062']
 related_tasks: ['0685', '0689', '0691', '0694', '0695']
 tags: [priority-medium, effort-medium, layer-infra, ingestion, cost]
-links: []
+links:
+  - https://github.com/rumblefishdev/stellar-prices-api/tree/develop/lore/1-tasks/backlog/0367_FEATURE_ledger-processor-runs-without-the-explorer-bucket
+  - https://github.com/rumblefishdev/stellar-prices-api/pull/460
 history:
   - date: '2026-12-16'
     status: backlog
     who: stkrolikiewicz
     note: 'Filed from 0685 stage 2 build plan, task 8.'
+  - date: '2026-12-17'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      Waits for stellar-prices-api 0367 step 1f (with its 3b), agreed in the
+      review of stellar-prices-api#460.
 ---
 
 # OPS: retire AWS ingestion
@@ -25,7 +33,14 @@ lifecycle (0689) empties it (plan step 5).
 ## Current state
 
 - Next: needs every other stage 2 task, and stellar-prices-api off the
-  bucket (its 0367; its processor service only if it moves to the box).
+  bucket: its 0367 step 1f, deployed. Its processor moves to the box with
+  Galexie (0691), and 1f retires its Lambda path a week after that cutover.
+- **Nothing here starts before that 1f is deployed.** Until then the prices
+  stacks subscribe a queue to the ingest topic and read five
+  `/platform/{env}/*` SSM parameters at deploy: the bucket's name and ARN,
+  the topic's ARN, `ch-domain` and the network passphrase. Remove the topic
+  or a parameter first and their Compute and EventBridge deploys fail, and
+  CloudFormation cannot delete their subscription.
 - In force: from here a rollback means copying the box store back to a
   bucket.
 
@@ -40,6 +55,9 @@ lifecycle (0689) empties it (plan step 5).
 ## Acceptance Criteria
 
 - [ ] A week on the box without a rollback before the first removal
+- [ ] Before the first removal: stellar-prices-api 0367 step 1f is deployed,
+      and no prices template reads a `/platform/{env}/*` parameter or
+      subscribes to the ingest topic
 - [ ] Lambda, SNS and SQS gone; `cdk diff` clean
 - [ ] Bucket deleted after it emptied
 - [ ] ADRs 0006, 0047, 0062 amended
