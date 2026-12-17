@@ -43,16 +43,24 @@
     cmd: umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out {{ indexer_box_etc }}/{{ indexer_box_cn }}.key
     creates: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.key'
 
-- name: CSR for the CA holder
-  ansible.builtin.command:
-    cmd: openssl req -new -key {{ indexer_box_etc }}/{{ indexer_box_cn }}.key -subj /CN={{ indexer_box_cn }} -out {{ indexer_box_etc }}/{{ indexer_box_cn }}.csr
-    creates: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.csr'
+# Made again when it is not for the key on the box: after a replaced key the
+# old CSR would stay, and with it the old certificate would still count.
+- name: CSR for the CA holder, for the key on the box
+  ansible.builtin.shell:
+    cmd: |
+      key={{ indexer_box_etc }}/{{ indexer_box_cn }}.key
+      csr={{ indexer_box_etc }}/{{ indexer_box_cn }}.csr
+      hash() { openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1; }
+      [ -f "$csr" ] && [ "$(openssl req -in "$csr" -noout -pubkey | hash)" = "$(openssl pkey -in "$key" -pubout | hash)" ] && exit 0
+      openssl req -new -key "$key" -subj /CN={{ indexer_box_cn }} -out "$csr" && echo made
+  register: indexer_csr
+  changed_when: "'made' in indexer_csr.stdout"
 
 # The key's hash, the one a certificate must carry; also what the CA holder
-# compares with the CSR they are given.
+# compares with the CSR they are given. From the key, not the CSR.
 - name: Hash of the box's public key
   ansible.builtin.shell:
-    cmd: openssl req -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.csr -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+    cmd: openssl pkey -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.key -pubout -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
   register: indexer_key_hash
   changed_when: false
   check_mode: false
