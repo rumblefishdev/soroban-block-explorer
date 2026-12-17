@@ -141,6 +141,9 @@ Notes:
   Phase 2 write-time filtering is scaffolded but task 0118 remains blocked.
 - Indexer prints `IngestionLagSeconds` as an EMF line on stdout; CloudWatch
   Logs turns it into the metric (task 0673).
+- `crates/indexer` also builds `serve`: the same `reconcile()` in a loop, as a
+  long-lived process that talks plain HTTP to ClickHouse and sends the lag
+  metric with `PutMetricData` (task 0693). Not deployed.
 - Partition creation / pruning handled by `db-partition-mgmt` on an EventBridge
   schedule — see [`partition-pruning-runbook.md`](../partition-pruning-runbook.md).
 

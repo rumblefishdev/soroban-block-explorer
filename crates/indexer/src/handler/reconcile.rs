@@ -6,9 +6,9 @@ use aws_sdk_s3::Client as S3Client;
 use aws_sdk_s3::error::DisplayErrorContext;
 use domain::ClassificationCache;
 use std::time::{Duration, Instant};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
-use super::ingestion_lag::emit_ingestion_lag;
+use super::ingestion_lag::LagSink;
 use super::persist_retry::persist_with_retry;
 use super::{HandlerError, enrichment_publish, lake_pacing, process};
 
@@ -46,15 +46,41 @@ pub struct HandlerState {
     /// Present only when reading the public data lake (task 0553): the lake
     /// sends no events, so the indexer queues its own next wake-up.
     pub pacer: Option<lake_pacing::Pacer>,
+    /// Where each stored ledger's `IngestionLagSeconds` goes: an EMF line in
+    /// the Lambda, per-minute statistics in `serve`.
+    pub lag: LagSink,
+    /// Set to `true` to end a reconcile after the file it is on (`serve`, on
+    /// SIGTERM). A file's enrichment candidates are published after its
+    /// ledgers are stored, so a process killed in between never queues them.
+    /// The Lambda never sets it.
+    pub stop: tokio::sync::watch::Receiver<bool>,
 }
 
 /// Wall-time budget per invocation. A reconcile stops its contiguous run once
 /// this elapses, leaving headroom under the Lambda timeout (600 s) for the
 /// in-flight ledger (worst observed ~1.6 s) plus the final ack. Remaining
-/// ledgers are picked up by the next doorbell — there are far more doorbells
+/// ledgers are picked up by the next reconcile — the Lambda gets far more doorbells
 /// (one per S3 file) than the handful of deadline-stops a backlog needs, so
 /// the queue self-drains in order without re-enqueuing.
 const RECONCILE_DEADLINE: Duration = Duration::from_secs(540);
+
+/// The longest one step may take: the cursor query, the HEAD, or one file from
+/// download to enrichment publish (worst observed ~1.6 s). None of the S3,
+/// ClickHouse and SQS clients limits a request, so without this one that
+/// never answers holds the reconcile until the Lambda timeout, or `serve`'s.
+/// A step cut here is a kill mid-ledger: the `ledgers` row is written last,
+/// so the retry repeats the ledger.
+pub const FILE_TIMEOUT: Duration = Duration::from_secs(120);
+
+async fn within<T>(
+    limit: Duration,
+    what: &'static str,
+    step: impl Future<Output = Result<T, HandlerError>>,
+) -> Result<T, HandlerError> {
+    tokio::time::timeout(limit, step)
+        .await
+        .unwrap_or(Err(HandlerError::Timeout(what, limit.as_secs())))
+}
 
 /// What one reconcile did: how many ledgers it stored, and the newest stored
 /// ledger after it (0 while the table is empty). Mainnet ignores it; reading
@@ -69,9 +95,9 @@ pub struct Reconciled {
 /// empty database reading the lake: from the first closed ledger), in strict
 /// ascending order, until either:
 ///   * the next ledger is **not yet on S3** (a gap) — return Ok and wait for a
-///     future doorbell (this is the ordering barrier), or
+///     later reconcile (this is the ordering barrier), or
 ///   * the **time budget** (`RECONCILE_DEADLINE`) is reached — return Ok;
-///     the next doorbell resumes from the new (higher) `max`.
+///     the next reconcile resumes from the new (higher) `max`.
 ///
 /// Returns Err only on a hard CH/S3 failure, which fails the doorbell so SQS
 /// redelivers it. Already-persisted ledgers stay committed (the `ledgers` row
@@ -79,12 +105,15 @@ pub struct Reconciled {
 pub async fn reconcile(state: &HandlerState) -> Result<Reconciled, HandlerError> {
     let start = Instant::now();
 
-    let max_seq: i64 = state
-        .ch_client
-        .query("SELECT max(sequence) FROM ledgers")
-        .fetch_one()
-        .await
-        .map_err(|e| HandlerError::ClickHouse(db_clickhouse::SchemaError::Query(e)))?;
+    let max_seq: i64 = within(FILE_TIMEOUT, "the cursor query", async {
+        state
+            .ch_client
+            .query("SELECT max(sequence) FROM ledgers")
+            .fetch_one()
+            .await
+            .map_err(|e| HandlerError::ClickHouse(db_clickhouse::SchemaError::Query(e)))
+    })
+    .await?;
 
     let Some(mut next) = first_ledger_to_read(max_seq, &state.bucket) else {
         warn!("ledgers table is empty (max=0) — no cursor to advance from; no-op");
@@ -102,14 +131,25 @@ pub async fn reconcile(state: &HandlerState) -> Result<Reconciled, HandlerError>
         if start.elapsed() >= RECONCILE_DEADLINE {
             info!(
                 next,
-                persisted, "reconcile hit time budget — stopping; next doorbell resumes"
+                persisted, "reconcile hit time budget — stopping; the next reconcile resumes"
             );
             return Ok(Reconciled { persisted, newest });
         }
 
+        if *state.stop.borrow() {
+            info!(next, persisted, "reconcile asked to stop — stopping");
+            return Ok(Reconciled { persisted, newest });
+        }
+
         let key = ledger_s3_key(&state.key_prefix, next);
-        if !s3_object_exists(&state.s3_client, &state.bucket, &key).await? {
-            // `next` is not on S3 yet — stop. A future doorbell (when the file
+        let exists = within(
+            FILE_TIMEOUT,
+            "the S3 HEAD",
+            s3_object_exists(&state.s3_client, &state.bucket, &key),
+        )
+        .await?;
+        if !exists {
+            // `next` is not on S3 yet — stop. A later reconcile (when the file
             // lands) resumes here. This gate is what guarantees no gaps.
             if persisted == 0 && max_seq <= 0 {
                 // A network's first ledger is never late: an empty lake
@@ -120,7 +160,7 @@ pub async fn reconcile(state: &HandlerState) -> Result<Reconciled, HandlerError>
                     "empty database and its first ledger is not in the lake — wrong folder?"
                 );
             } else if persisted == 0 {
-                info!(next, "no new contiguous ledger on S3 — nothing to do");
+                debug!(next, "no new contiguous ledger on S3 — nothing to do");
             } else {
                 info!(next, persisted, "reached gap on S3 — contiguous run done");
             }
@@ -128,7 +168,12 @@ pub async fn reconcile(state: &HandlerState) -> Result<Reconciled, HandlerError>
         }
 
         info!(ledger = next, key = key.as_str(), "processing ledger");
-        process_s3_object(state, &state.bucket, &key).await?;
+        within(
+            FILE_TIMEOUT,
+            "a ledger file",
+            process_s3_object(state, &state.bucket, &key),
+        )
+        .await?;
         persisted += 1;
         newest = next;
         next += 1;
@@ -240,7 +285,7 @@ async fn process_s3_object(
             &state.classification_cache,
         )
         .await?;
-        emit_ingestion_lag(ledger_closed_at);
+        state.lag.record(ledger_closed_at);
 
         // Mint = the token_uri-set event → the enrichment candidate. Non-mint
         // re-appearances (transfers) are already enriched or backfill's job.

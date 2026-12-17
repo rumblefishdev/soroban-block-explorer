@@ -1001,7 +1001,7 @@ The deployed alarms (production; authoritative definitions in
 `infra/src/lib/stacks/cloudwatch-stack.ts` and `ingestion-alarms.ts`):
 
 - Ingestion stall — the newest indexed ledger over 60 s old for 3 minutes
-  (custom `IngestionLagSeconds`, an EMF line from the indexer, task 0673), missing data treated as breaching. The one
+  (custom `IngestionLagSeconds`, an EMF line from the indexer Lambda, task 0673; the `serve` binary sends it with `PutMetricData`, task 0693), missing data treated as breaching. The one
   ingestion alarm in both environments (task 0674): it sees Galexie stopping
   (a full disk or memory included, tasks 0673 and 0674),
   the indexer paused or failing and a ledger missing on S3. The doorbell-rate
