@@ -20,7 +20,8 @@ use aws_sdk_sqs::Client as SqsClient;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use super::{HandlerError, HandlerState, Reconciled, reconcile};
+use super::HandlerError;
+use super::reconcile::{HandlerState, Reconciled, reconcile};
 
 const INGEST_QUEUE_URL_ENV: &str = "INGEST_QUEUE_URL";
 /// Stellar closes a ledger about every 5 s.

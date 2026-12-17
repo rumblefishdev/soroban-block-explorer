@@ -62,7 +62,7 @@ pub async fn current_head_opt(state: &AppState) -> Option<i64> {
 /// the `ORDER BY (sequence)` key (see module docs for why this, not `max()`).
 /// Returns `0` for an empty `ledgers` table (zero rows → `None`). The bare
 /// scalar decode mirrors the indexer's head probe
-/// (`crates/indexer/src/handler/mod.rs`).
+/// (`crates/indexer/src/handler/reconcile.rs`).
 pub async fn latest_sequence_ch(
     client: &clickhouse::Client,
 ) -> Result<i64, clickhouse::error::Error> {

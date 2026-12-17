@@ -105,7 +105,7 @@ Task 0241 Part A merged the following before this runbook fires:
   PG persist tree is feature-gated behind `pg-persist` (consumed only
   by `backfill-runner` / `backfill-bench`); the production Lambda
   binary builds with default features and contains no PG code.
-- `crates/indexer/src/handler/mod.rs::process_s3_object` — per-ledger
+- `crates/indexer/src/handler/reconcile.rs::process_s3_object` — per-ledger
   loop calling `db_clickhouse::persist::persist_ledger_clickhouse`
   (the same one-shot wrapper backfill's `Sink::persist_ledger`
   fallback uses). Per-ledger commit isolation: ledger N fail does

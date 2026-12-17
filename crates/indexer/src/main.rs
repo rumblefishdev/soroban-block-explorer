@@ -111,7 +111,7 @@ async fn main() -> Result<(), Error> {
         (S3Client::new(&aws_config), String::new(), None)
     };
 
-    let state = handler::HandlerState {
+    let state = handler::reconcile::HandlerState {
         s3_client,
         bucket,
         key_prefix,

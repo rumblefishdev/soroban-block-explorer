@@ -307,7 +307,7 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    almost always infra turbulence; availability beats a marginal retry
    cost on an unrecognised permanent error (3 wasted retries → same DLQ
    terminal state). See `is_retryable_bad_response` /
-   `CH_PERMANENT_CODES` in `crates/indexer/src/handler/mod.rs`
+   `CH_PERMANENT_CODES` in `crates/indexer/src/handler/persist_retry.rs`
 5. print `IngestionLagSeconds` as one EMF line on stdout after each
    ledger's commit; CloudWatch Logs turns it into the custom metric, with
    no API call (task 0673)
