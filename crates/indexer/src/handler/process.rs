@@ -3,8 +3,8 @@
 //! Pure parse half — [`parse_ledger`] runs every extract stage and
 //! returns the slices in [`ParseOutput`]. No I/O, no DB.
 //!
-//! Persist half is driven directly from the Lambda handler in
-//! [`super`] via `db_clickhouse::persist::persist_ledger_clickhouse`
+//! Persist half is driven from [`super::reconcile::reconcile`] via
+//! `db_clickhouse::persist::persist_ledger_clickhouse`
 //! — the same one-shot wrapper the runner's `Sink::persist_ledger`
 //! fallback uses (open `PartitionWriter` → write_ledger → commit per
 //! ledger).

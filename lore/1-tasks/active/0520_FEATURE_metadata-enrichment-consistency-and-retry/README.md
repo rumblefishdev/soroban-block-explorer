@@ -16,7 +16,7 @@ tags:
   ]
 links:
   - 'https://github.com/rumblefishdev/soroban-block-explorer/issues/684'
-  - crates/indexer/src/handler/mod.rs
+  - crates/indexer/src/handler/reconcile.rs
   - crates/indexer/src/handler/enrichment_publish.rs
   - crates/db-clickhouse/src/persist/stage.rs
   - crates/enrichment-shared/src/enrich_and_persist/nft_token_uri.rs

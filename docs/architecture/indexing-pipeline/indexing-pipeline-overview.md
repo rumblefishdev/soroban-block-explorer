@@ -307,10 +307,11 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    almost always infra turbulence; availability beats a marginal retry
    cost on an unrecognised permanent error (3 wasted retries → same DLQ
    terminal state). See `is_retryable_bad_response` /
-   `CH_PERMANENT_CODES` in `crates/indexer/src/handler/mod.rs`
+   `CH_PERMANENT_CODES` in `crates/indexer/src/handler/persist_retry.rs`
 5. print `IngestionLagSeconds` as one EMF line on stdout after each
    ledger's commit; CloudWatch Logs turns it into the custom metric, with
-   no API call (task 0673)
+   no API call (task 0673). The service binary sends the same series itself
+   (§5.2.1)
 6. **enrichment SQS publish is stubbed** (task 0241) — re-enablement
    awaits the paired CH-aware rewrite of producer + `enrichment-worker`
    write path. See [`enrichment.md`](./enrichment.md) for the design intent
@@ -380,6 +381,55 @@ Postgres (task 0244); its ordering rationale is preserved in
 [ADR 0027](../../../lore/2-adrs/0027_post-surrogate-schema-and-endpoint-realizability.md).
 The schema design rationale it relied on (BYTEA hashes, surrogate IDs, etc.)
 carries forward to the ClickHouse schema per ADRs 0024 / 0026 / 0029 / 0030 / 0031.
+
+#### 5.2.1 The same loop as a service (`serve`)
+
+`crates/indexer` builds a second binary, `serve` (`src/bin/serve.rs`,
+`indexer::serve`), for running the indexer as a long-lived process beside
+ClickHouse (task 0693). Production runs the Lambda; `serve` is not deployed.
+
+It calls the same `reconcile()` in a loop, so every step above is the same code:
+a reconcile that stored ledgers is followed at once, one that found nothing by a
+1 s wait, a failed one by an `error!` carrying `alarm = "indexer_failure"` and a
+`cause` (`s3`, `parse`, `clickhouse`, `timeout`) and a wait of 5 s that doubles
+with each failure in a row, up to 60 s. Nothing wakes it: it finds
+the next file by asking S3 for the key after the newest `ledgers` row. It keeps
+no state of its own.
+
+Two limits on time, the first in `reconcile()` and so in the Lambda too:
+
+- **One step**: the cursor query, the HEAD, or one file from download to
+  enrichment publish, may take 120 s (`FILE_TIMEOUT`). Past it the reconcile
+  fails with `cause = "timeout"`. The clients set no limit of their own, so a
+  request that never answers would otherwise hold the loop.
+- **One reconcile** in `serve` is abandoned after 720 s, as the Lambda's
+  function timeout did. A backstop: each step has its own limit.
+
+**Stopping.** A kill before a ledger's `ledgers` row leaves the ledger to be
+written again by the next start. A file's enrichment candidates are published
+after that row, so a kill in between would lose them: `serve` therefore takes
+SIGTERM, finishes the file it is on and exits. Only SIGKILL can lose them.
+
+What differs from the Lambda:
+
+- **ClickHouse** — plain HTTP to `CLICKHOUSE_URL` with a user and password
+  (`db_clickhouse::Config::from_env`), no mTLS bundle and no Secrets Manager.
+  `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and
+  `CLICKHOUSE_DATABASE` must be set; there are no defaults.
+- **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`
+  and `ENRICHMENT_QUEUE_URL` are required too, and it exits without them. It reads our own bucket only and refuses the public data lake
+  or a `PUBLIC_ARCHIVE_PREFIX`. `LEDGER_S3_ENDPOINT` points it at another
+  S3-compatible store, which then needs its own keys in
+  `LEDGER_S3_ACCESS_KEY_ID` and `LEDGER_S3_SECRET_ACCESS_KEY`: the AWS
+  identity still signs the SQS and CloudWatch calls.
+- **`IngestionLagSeconds`** — a process outside Lambda has no EMF, so it sends
+  the metric with `PutMetricData`: every 15 s, what each minute recorded since
+  the last send as a count, sum, minimum and maximum, under the same namespace
+  and `Environment` dimension. CloudWatch adds the parts of a minute, and the
+  stall alarm reads the maximum, so it sees the same series. A stretch with no
+  ledger sends nothing (the alarm treats missing data as breaching); a call
+  that is refused or unanswered after 10 s is sent again with the next one, for
+  up to two hours of minutes.
 
 ### 5.3 Write Target
 
