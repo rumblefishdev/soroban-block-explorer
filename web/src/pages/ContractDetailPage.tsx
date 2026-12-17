@@ -61,15 +61,14 @@ export default function ContractDetailPage() {
   // a failed one shows its error in the tab (task 0688).
   const verification = useContractVerification(
     contractId,
-    valid && contract.data?.wasm_hash != null
+    // While the next contract loads, the detail is still the previous one's.
+    contract.isPlaceholderData ? null : contract.data?.wasm_hash
   );
-  // After an upgrade the last answer is still about the old code, until the
-  // lookup for the new one succeeds.
-  const aboutOldCode =
-    verification.data != null &&
-    verification.data.wasm_hash !== contract.data?.wasm_hash;
+  // Both answers are cached for a minute, so right after an upgrade this one
+  // can still be about the old code.
   const verified =
-    isShownVerification(verification.data) && !aboutOldCode
+    isShownVerification(verification.data) &&
+    verification.data.wasm_hash === contract.data?.wasm_hash
       ? verification.data
       : null;
 
@@ -111,11 +110,11 @@ export default function ContractDetailPage() {
   // rendering an empty pane.
   const hasWasm = contract.data?.wasm_hash != null;
   // A deep link to Verified Code waits for the answer instead of falling
-  // back to Interface and jumping when it lands. A lookup that runs again
-  // after a failure or an upgrade keeps the tab.
+  // back to Interface and jumping when it lands. Pending again after a first
+  // answer means that the lookup failed and runs once more: the tab stays.
   const verificationPending =
     hasWasm &&
-    (verification.isPending || (aboutOldCode && verification.isFetching)) &&
+    verification.isPending &&
     (activeKey === 'verified' || verification.isFetched);
   // A failed answer (other than a 404: no such contract or no WASM) keeps the
   // tab, with the error and Retry: a missing tab reads as "not verified".

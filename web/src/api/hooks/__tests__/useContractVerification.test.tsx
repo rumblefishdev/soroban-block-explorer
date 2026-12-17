@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 const answers = vi.hoisted(() => new Map<string, Promise<unknown>>());
 vi.mock('@rumblefish/api-types', () => ({
   getVerificationOptions: ({ path }: { path: { contract_id: string } }) => ({
-    queryKey: ['verification', path.contract_id],
+    queryKey: [{ _id: 'verification', path }],
     queryFn: () => answers.get(path.contract_id),
   }),
 }));
@@ -29,7 +29,7 @@ describe('useContractVerification', () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
     const { result, rerender } = renderHook(
-      ({ id }) => useContractVerification(id, true),
+      ({ id }) => useContractVerification(id, 'aa'),
       { wrapper, initialProps: { id: A } }
     );
     await waitFor(() =>
@@ -44,12 +44,12 @@ describe('useContractVerification', () => {
     expect(result.current.isPending).toBe(true);
   });
 
-  it('asks nothing until enabled', () => {
+  it('asks nothing about a contract without WASM', () => {
     const client = new QueryClient();
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
-    const { result } = renderHook(() => useContractVerification(A, false), {
+    const { result } = renderHook(() => useContractVerification(A, null), {
       wrapper,
     });
     expect(result.current.fetchStatus).toBe('idle');

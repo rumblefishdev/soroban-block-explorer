@@ -289,7 +289,7 @@ describe('ContractDetailPage source verification (task 0639)', () => {
 
     expect(hookMocks.useContractVerification).toHaveBeenCalledWith(
       CONTRACT,
-      false
+      null
     );
   });
 

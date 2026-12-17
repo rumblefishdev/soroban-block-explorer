@@ -180,6 +180,26 @@ describe('a verification counts only for the WASM the contract runs now', () => 
   });
 });
 
+describe('a contract without a verified source', () => {
+  it('shows no tab while the new code is looked up after an upgrade', async () => {
+    const first = stubApi(OLD_HASH, () => verification('none', OLD_HASH));
+    const { queryClient } = renderPage();
+    await waitFor(() => {
+      expect(first).toHaveBeenCalled();
+      expect(queryClient.isFetching()).toBe(0);
+    });
+
+    const second = stubApi(NEW_HASH, () => new Promise(() => undefined));
+    returnToWindowLater();
+    await waitFor(() => expect(second).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(document.body).toHaveTextContent(NEW_HASH.slice(0, 4))
+    );
+
+    expect(verifiedTab()).toBeNull();
+  });
+});
+
 describe('the Verified Code tab while a failed lookup repeats', () => {
   /** Fails the first lookup, then holds the repeated one open. */
   async function repeatAfterFailure(search = '') {
