@@ -65,9 +65,11 @@ export default function ContractDetailPage() {
   );
   // After an upgrade the last answer is still about the old code, until the
   // lookup for the new one succeeds.
+  const aboutOldCode =
+    verification.data != null &&
+    verification.data.wasm_hash !== contract.data?.wasm_hash;
   const verified =
-    isShownVerification(verification.data) &&
-    verification.data.wasm_hash === contract.data?.wasm_hash
+    isShownVerification(verification.data) && !aboutOldCode
       ? verification.data
       : null;
 
@@ -109,11 +111,11 @@ export default function ContractDetailPage() {
   // rendering an empty pane.
   const hasWasm = contract.data?.wasm_hash != null;
   // A deep link to Verified Code waits for the answer instead of falling
-  // back to Interface and jumping when it lands. Pending again after a first
-  // answer means that the lookup failed and runs once more: the tab stays.
+  // back to Interface and jumping when it lands. A lookup that runs again
+  // after a failure or an upgrade keeps the tab.
   const verificationPending =
     hasWasm &&
-    verification.isPending &&
+    (verification.isPending || (aboutOldCode && verification.isFetching)) &&
     (activeKey === 'verified' || verification.isFetched);
   // A failed answer (other than a 404: no such contract or no WASM) keeps the
   // tab, with the error and Retry: a missing tab reads as "not verified".

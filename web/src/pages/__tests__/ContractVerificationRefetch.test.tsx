@@ -157,6 +157,27 @@ describe('a verification counts only for the WASM the contract runs now', () => 
     expect(chip()).toBeNull();
     expect(dot()).toBeNull();
   });
+
+  it('keeps the reader on Verified Code while the new code is looked up', async () => {
+    stubApi(OLD_HASH, () => verification('verified', OLD_HASH));
+    renderPage('?tab=verified');
+    await screen.findByText('Verified source');
+
+    let answer: (response: Response) => void = () => undefined;
+    stubApi(
+      NEW_HASH,
+      () => new Promise<Response>((resolve) => (answer = resolve))
+    );
+    returnToWindowLater();
+    await waitFor(() => expect(chip()).toBeNull());
+
+    expect(verifiedTab()).toHaveAttribute('aria-selected', 'true');
+    expect(dot()).toBeNull();
+
+    answer(verification('verified', NEW_HASH));
+    expect(await screen.findByText('Verified source')).toBeInTheDocument();
+    expect(verifiedTab()).toHaveAttribute('aria-selected', 'true');
+  });
 });
 
 describe('the Verified Code tab while a failed lookup repeats', () => {
