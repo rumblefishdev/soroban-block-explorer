@@ -800,8 +800,9 @@ Contract details and interface.
   warning when several folders or none match, the open file in `?file=`, a collapsed build recipe,
   a download link) and `verified_private` ("the source code is not published"); every
   other answer — `mismatched`, `disputed`, `unverified`, `none`, `unavailable` (a
-  network without a verifier service), a 404 — shows no tab and no chip. A failed lookup keeps the tab, without
-  its emerald dot and with the error and "Try again" inside: a missing tab would read as "not verified". Everything the verifier and the archive publish is shown as published: recipe values verbatim in frames, lists one element per frame, full file paths, and invisible or direction-changing characters written out as `⟨U+…⟩` with a warning above the code (Copy keeps the original). Built from the Decompilation tab's parts;
+  network without a verifier service), a 404 — shows no tab and no chip. A failed lookup keeps the tab, also while it
+  is repeated, without its emerald dot and with the error and "Try again" inside: a missing tab would read as "not verified".
+  An answer about another WASM hash than the contract's current one (an upgrade since) counts as no answer (task 0697). Everything the verifier and the archive publish is shown as published: recipe values verbatim in frames, lists one element per frame, full file paths, and invisible or direction-changing characters written out as `⟨U+…⟩` with a warning above the code (Copy keeps the original). Built from the Decompilation tab's parts;
   the attribution names the verifiers from the API. On both networks (task 0688)
 - Invocations tab - recent invocations table (transaction hash, caller — an account or a
   contract in one `caller` field, each linked (tasks 0487, 0600) — status,
