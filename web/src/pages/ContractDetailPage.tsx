@@ -34,6 +34,7 @@ import {
   isShownVerification,
   verifiedByNames,
 } from './contracts/VerifiedCode.js';
+import { VerifySourceLink } from './contracts/VerifySourceLink.js';
 import { PageBreadcrumb } from './detail/PageBreadcrumb.js';
 
 const BREADCRUMB_TRUNCATION = { prefix: 4, suffix: 4 } as const;
@@ -65,11 +66,11 @@ export default function ContractDetailPage() {
   );
   // The contract and its verification are cached apart, so after an upgrade
   // the two can be about different code for a few minutes.
-  const verified =
-    isShownVerification(verification.data) &&
-    verification.data.wasm_hash === contract.data?.wasm_hash
+  const answer =
+    verification.data?.wasm_hash === contract.data?.wasm_hash
       ? verification.data
-      : null;
+      : undefined;
+  const verified = isShownVerification(answer) ? answer : null;
 
   if (!valid) {
     // A `W…` (a contract with a sub-account id, CAP-0084) has its contract's
@@ -206,7 +207,9 @@ export default function ContractDetailPage() {
         />
         <Stack
           direction="row"
-          spacing={1.5}
+          useFlexGap
+          columnGap={1.5}
+          rowGap={1}
           alignItems="center"
           sx={{ flexWrap: 'wrap' }}
         >
@@ -271,7 +274,21 @@ export default function ContractDetailPage() {
         {/* Truncated under-title identity (full id stays in the summary
             card below); the special identifier component carries the copy
             affordance. */}
-        <IdentifierWithCopy value={contractId} type="contract" linked={false} />
+        <Box
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            columnGap: 2,
+          }}
+        >
+          <IdentifierWithCopy
+            value={contractId}
+            type="contract"
+            linked={false}
+          />
+          {answer?.status === 'none' && <VerifySourceLink />}
+        </Box>
       </Box>
 
       <SectionErrorBoundary sectionName="contract-summary">
