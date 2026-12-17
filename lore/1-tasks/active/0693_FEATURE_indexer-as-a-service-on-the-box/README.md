@@ -6,7 +6,10 @@ status: active
 related_adr: ['0054']
 related_tasks: ['0685', '0691', '0692', '0694']
 tags: [priority-high, effort-large, layer-backend, ingestion]
-links: []
+links:
+  - https://github.com/rumblefishdev/soroban-block-explorer/pull/803
+  - https://github.com/rumblefishdev/soroban-block-explorer/pull/814
+  - https://github.com/rumblefishdev/soroban-block-explorer/pull/821
 history:
   - date: '2026-12-16'
     status: backlog
@@ -16,6 +19,13 @@ history:
     status: active
     who: stkrolikiewicz
     note: 'Started with PR a), after the stage 2 order became readers first (#802).'
+  - date: '2026-12-17'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      PR a) (#803) and PR b) (#814, landed on develop by #821) merged. `serve`
+      stored the same rows as production over four ranges, into a local
+      ClickHouse. Left: PR c), the image.
 ---
 
 # FEATURE: explorer indexer as a service
@@ -28,12 +38,18 @@ logic stays; what changes is the loop around it, the endpoints and the image.
 
 ## Current state
 
-- Next: PR a) in review: `reconcile` in `handler/reconcile.rs` (now `pub`),
-  its retry envelope in `handler/persist_retry.rs`, the lag metric in
-  `handler/ingestion_lag.rs`; `handler/mod.rs` keeps the Lambda's doorbell.
-  Then PR b) needs 0692's role for S3 and metrics.
+- Done: PR a) and PR b) are on `develop`. `serve` is built, not deployed.
+- Next: PR c), the x86_64 image. The registry and the CI that builds it are
+  still open for the team (plan § Open for the team).
+- Then 0694 runs it on the box. Left for that first run, with 0692's role: a
+  real `PutMetricData`, and how `*-ingestion-stall` reads a series that
+  arrives in 15 s parts.
 - In force: one runner at a time — two would race the cursor (why the Lambda
-  has reserved concurrency 1).
+  has reserved concurrency 1). `serve` does not check it: the cutover (0694)
+  stops the Lambda first.
+- In force: PR b) changed the Lambda too. In `reconcile()` the cursor query,
+  the HEAD and each file may take 120 s (`FILE_TIMEOUT`); it reaches
+  production with the next release.
 
 ## Context
 
@@ -62,8 +78,17 @@ Three PRs, split by risk:
 
 - [x] PR a) is a pure move; tests unchanged (42 before and after)
 - [ ] `serve` against S3 and production ClickHouse indexes the same rows as
-      the Lambda over the same range (read-only check first)
+      the Lambda over the same range (read-only check first). The read-only
+      check is done, see Implementation Notes; against production ClickHouse
+      it runs at the cutover (0694).
 - [ ] An x86_64 image is built by CI and pinned by digest
-- [ ] **Docs updated** — `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`
-- [ ] **API types regenerated** — N/A unless `Cargo.lock` changes; then run
-      `pnpm nx run @rumblefish/api-types:generate`
+- [x] **Docs updated** — `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`
+      (§5.2.1), `docs/architecture/infrastructure/infrastructure-overview.md`,
+      `lore/3-wiki/project/architecture-snapshot-rust-backend.md`
+- [x] **API types regenerated** — `Cargo.lock` changed (`aws-sdk-cloudwatch`);
+      the regeneration gave no diff.
+
+## Implementation Notes
+
+What PR a) and PR b) built, the read-only check and its limits, the decisions
+and what the reviews left: `notes/S-serve-as-built.md`.
