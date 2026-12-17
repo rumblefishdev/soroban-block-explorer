@@ -1,0 +1,15 @@
+---
+# The explorer indexer's identity on ch-prod-01 (task 0692); 0694 adds its
+# container. Set in inventory.ini, from the outputs of the CDK stack
+# Explorer-production-IndexerBox:
+#   indexer_box_trust_anchor_arn, indexer_box_profile_arn, indexer_box_role_arn
+# Its own certificate, never Galexie's: Galexie's container mounts its key,
+# and the CN is what keeps each from taking the other's role.
+indexer_box_cn: indexer-box-production
+# The CA checkout's out/<CN>: the CSR lands here, the signed <CN>.<date>.crt
+# is read from here (the issuance record, git-ignored).
+indexer_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ indexer_box_cn }}'
+# For the indexer's container to mount read-only: the client certificate and
+# key, and aws-config, whose credential_process signs with them.
+indexer_box_etc: /etc/indexer-box
+indexer_box_region: eu-central-1

@@ -295,6 +295,32 @@ multi-region failover plan.
   (otherwise every call gets 403), never a prefix in the ledger bucket, whose
   notification fires for every `.xdr.zst` key whatever its prefix
 
+**Indexer identity on the box (task 0692)**
+
+- the AWS identity the indexer's `serve` will run with on `ch-prod-01`
+  (0694 adds its container; until then the indexer is the Lambda below):
+  the CDK stack `Explorer-production-IndexerBox`
+  (`infra/src/lib/stacks/indexer-box-stack.ts`), its own trust anchor on
+  `infra-hetzner/ca/ca.crt`, a profile with 12 h sessions, and the role
+  `production-indexer-box`, trusted only for the certificate CN
+  `indexer-box-production` through that anchor
+- its own certificate, never Galexie's: Galexie's container mounts its own
+  key, and the CN is what keeps each from taking the other's role
+  (Galexie's has `s3:PutObject`; the indexer's publishes the lag that the
+  stall alarm reads)
+- the policy allows, each only from the box's IP (as Galexie's):
+  `s3:GetObject` (also HEAD) and `s3:ListBucket` on the ledger bucket, read
+  only (without `ListBucket` a HEAD on a missing key answers 403, and the
+  indexer polling the tip takes that as an error); `sqs:SendMessage` on
+  `production-enrichment` (also `SendMessageBatch`); `cloudwatch:PutMetricData`
+  with the condition `cloudwatch:namespace` = `SorobanBlockExplorer/Indexer`,
+  the namespace `production-ingestion-stall` reads. No KMS: the queue is
+  SSE-SQS and the bucket SSE-S3
+- on the box, the Ansible role `ingestion` (`site.yml --tags ingestion`)
+  makes the key in `/etc/indexer-box` (root `0700`), fetches the CSR for the
+  CA holder, and once it is signed installs the certificate, `aws-config` and
+  the same `credential-process` script as Galexie's
+
 **ECS Galexie service (rollback)**
 
 - the Ingestion stack still defines the ECS Fargate service
@@ -693,7 +719,8 @@ from a CSR whose key is generated on the box (the `galexie` Ansible
 role fetches the CSR and stops; once the CA holder has signed it, a
 second `--tags galexie` run installs the certificate); it serves
 IAM Roles Anywhere only (§5.1) and needs no entry in
-`CLICKHOUSE_CN_USER_MAP`.
+`CLICKHOUSE_CN_USER_MAP`. The indexer's `indexer-box-production` is made
+the same way by the `ingestion` role (task 0692), for the same use.
 
 **Relationship to the AWS sections above:** §§3–5.5 describe the
 current topology, including production Galexie on `ch-prod-01`.
@@ -760,7 +787,9 @@ Stored material:
 
 Production Galexie's AWS credential is not stored there: it is an IAM
 Roles Anywhere private key generated on `ch-prod-01` (root, `0600`) that
-never leaves the box, exchanged for sessions of at most 12 h (§5.1).
+never leaves the box, exchanged for sessions of at most 12 h (§5.1). The
+indexer's identity on the box (`/etc/indexer-box`, task 0692) is the same
+kind.
 
 Browser-delivered frontend bundles do not contain API keys or other shared secrets.
 

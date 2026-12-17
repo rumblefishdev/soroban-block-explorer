@@ -95,8 +95,35 @@ decides otherwise.
 
 ## Acceptance Criteria
 
-- [ ] The role exists, scoped to the namespace, the one queue and the bucket
+- [x] The role exists, scoped to the namespace, the one queue and the bucket
+      (in code: `infra/src/__tests__/indexer-box.test.ts`; in AWS after the
+      deploy)
 - [ ] A test datum and message from the box arrive; a missing key is a 404
-- [ ] **Docs updated** — `docs/architecture/infrastructure/infrastructure-overview.md`
-- [ ] **API types regenerated** — N/A — nothing under `crates/api/**`,
+      (after the deploy and the CSR signing)
+- [x] **Docs updated** — `docs/architecture/infrastructure/infrastructure-overview.md`
+      (§5.1, §5.6, secrets), `docs/deployment.md` (IP change redeploys both box
+      stacks), `docs/architecture/security/clickhouse-rbac.md` (CN list)
+- [x] **API types regenerated** — N/A — nothing under `crates/api/**`,
       `Cargo.{toml,lock}` or `libs/api-types/**`.
+
+## Implementation Notes
+
+- `infra/src/lib/stacks/indexer-box-stack.ts`: anchor, role, profile, tags,
+  three outputs. `GalexieBox` unchanged: its `cdk diff` against production
+  shows only `CDKMetadata`.
+- `infra/src/lib/box-roles.ts`: `BoxRoleConfig` and its validation, moved out
+  of `types.ts` (824 lines, over the limit; now 809). A CN shared by the two
+  box roles fails the synth.
+- `infra/envs/production.json`: `indexerBox`; testnet has none.
+- `infra-hetzner/ansible/roles/ingestion`: Galexie's identity steps with the
+  indexer's variables, and three changes found in review (each a flaw
+  Galexie's role still has): a full `site.yml` run skips the role until
+  `inventory.ini` has its ARNs; no `end_host` while the CSR waits, since it
+  drops the handlers earlier roles queued; a certificate is installed only
+  if it carries the box's key, so a key made again fetches a new CSR instead
+  of installing the old certificate.
+- `infra-hetzner/ca/README.md`: "Signing a CSR made on the box" (the roles
+  pointed at a runbook not on develop), box identities in revocation and CA
+  rotation.
+- After merge: deploy the stack, ARNs into `inventory.ini`, `--tags ingestion`
+  (CSR), sign, `--tags ingestion` again, then the test of step 3.

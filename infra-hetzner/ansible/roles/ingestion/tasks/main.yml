@@ -1,0 +1,141 @@
+---
+# The explorer indexer's identity on ch-prod-01 (task 0692): its client
+# certificate and the credential_process that signs IAM Roles Anywhere
+# sessions with it, for the role in Explorer-production-IndexerBox. 0694 adds
+# the indexer's container here. Run: ansible-playbook ... --tags ingestion,
+# with the inventory's indexer block (inventory.ini.example).
+#
+# The same steps as role galexie's identity, with the indexer's own key.
+
+- name: Check the Roles Anywhere ARNs from Explorer-production-IndexerBox
+  ansible.builtin.assert:
+    that:
+      - indexer_box_trust_anchor_arn is defined and indexer_box_profile_arn is defined and indexer_box_role_arn is defined
+      - indexer_box_trust_anchor_arn is match('^arn:aws:rolesanywhere:' ~ indexer_box_region ~ ':[0-9]{12}:trust-anchor/[0-9a-f-]{36}$')
+      - indexer_box_profile_arn is match('^arn:aws:rolesanywhere:' ~ indexer_box_region ~ ':[0-9]{12}:profile/[0-9a-f-]{36}$')
+      - indexer_box_role_arn is match('^arn:aws:iam::[0-9]{12}:role/production-indexer-box$')
+    fail_msg: Copy TrustAnchorArn, ProfileArn and RoleArn from the stack's outputs into inventory.ini.
+
+- name: Check the signing helper is installed (stellar-x402's playbook)
+  ansible.builtin.stat:
+    path: /usr/local/bin/aws_signing_helper
+  register: signing_helper
+
+- name: Fail if the signing helper is missing
+  ansible.builtin.assert:
+    that: signing_helper.stat.executable | default(false)
+    fail_msg: /usr/local/bin/aws_signing_helper is missing; stellar-x402's playbook installs it.
+
+- name: Directory for the box's client certificate
+  ansible.builtin.file:
+    path: '{{ indexer_box_etc }}'
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# The key is made on the box and never leaves it; the CA holder signs its
+# CSR (infra-hetzner/ca/README.md, "Signing a CSR made on the box"), as for
+# x402's CloudWatch agent. issue-client-cert.sh would make the key on a
+# laptop, and does not run on macOS.
+- name: Client private key, made on the box
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out {{ indexer_box_etc }}/{{ indexer_box_cn }}.key
+    creates: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.key'
+
+- name: CSR for the CA holder
+  ansible.builtin.command:
+    cmd: openssl req -new -key {{ indexer_box_etc }}/{{ indexer_box_cn }}.key -subj /CN={{ indexer_box_cn }} -out {{ indexer_box_etc }}/{{ indexer_box_cn }}.csr
+    creates: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.csr'
+
+# The key's hash, the one a certificate must carry; also what the CA holder
+# compares with the CSR they are given.
+- name: Hash of the box's public key
+  ansible.builtin.shell:
+    cmd: openssl req -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.csr -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+  register: indexer_key_hash
+  changed_when: false
+  check_mode: false
+
+# A certificate counts only if it carries this key: after the key is made
+# again (a rebuilt box, a replaced key) the old one would install cleanly and
+# every session would fail.
+- name: Hash of the key in the certificate on the box
+  ansible.builtin.shell:
+    cmd: >-
+      [ -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt ] || exit 0;
+      openssl x509 -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+  register: indexer_crt_on_box_hash
+  changed_when: false
+  check_mode: false
+
+# The signed certificate lives in the CA checkout's out/ (git-ignored), so
+# only the laptop that issued it has it; the box keeps its own copy. The
+# newest one for this key, or none.
+- name: Find the signed certificate for the box's key
+  ansible.builtin.shell:
+    cmd: |
+      found=
+      for c in "{{ indexer_box_cert_src }}"/{{ indexer_box_cn }}.*.crt; do
+        [ -e "$c" ] || continue
+        h=$(openssl x509 -in "$c" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
+        [ "$h" = "{{ indexer_key_hash.stdout }}" ] && found=$c
+      done
+      printf '%s' "$found"
+  delegate_to: localhost
+  become: false
+  register: indexer_crt_found
+  changed_when: false
+  check_mode: false
+
+- name: Which certificate to use
+  ansible.builtin.set_fact:
+    indexer_box_crt: '{{ indexer_crt_found.stdout }}'
+    indexer_crt_on_box_ok: '{{ indexer_crt_on_box_hash.stdout == indexer_key_hash.stdout }}'
+
+- name: Fetch the CSR into the CA checkout's out/ directory
+  ansible.builtin.fetch:
+    src: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.csr'
+    dest: '{{ indexer_box_cert_src }}/{{ indexer_box_cn }}.{{ ansible_date_time.date }}.csr'
+    flat: true
+  when: indexer_box_crt == '' and not (indexer_crt_on_box_ok | bool)
+
+# No end_host: it would drop the handlers earlier roles queued (a Caddy
+# reload, a compose restart). The steps below wait for the certificate.
+- name: Wait for the CSR to be signed
+  ansible.builtin.debug:
+    msg: >-
+      No certificate for the box's key in {{ indexer_box_cert_src }} or on the
+      box. Sign {{ indexer_box_cn }}.{{ ansible_date_time.date }}.csr (key hash
+      on the box: {{ indexer_key_hash.stdout }}) as in infra-hetzner/ca/README.md,
+      "Signing a CSR made on the box", then run --tags ingestion again.
+  when: indexer_box_crt == '' and not (indexer_crt_on_box_ok | bool)
+
+- name: Certificate and credentials
+  when: indexer_box_crt != '' or (indexer_crt_on_box_ok | bool)
+  block:
+    - name: Client certificate (public)
+      ansible.builtin.copy:
+        src: '{{ indexer_box_crt }}'
+        dest: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.crt'
+        owner: root
+        group: root
+        mode: '0644'
+      when: indexer_box_crt != ''
+
+    # The helper signs each new session with the key (templates/indexer-aws-config.j2).
+    - name: The indexer's credential_process, Expiration reported 5 min early
+      ansible.builtin.template:
+        src: indexer-credential-process.j2
+        dest: '{{ indexer_box_etc }}/credential-process'
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: The indexer's AWS config (credential_process)
+      ansible.builtin.template:
+        src: indexer-aws-config.j2
+        dest: '{{ indexer_box_etc }}/aws-config'
+        owner: root
+        group: root
+        mode: '0644'

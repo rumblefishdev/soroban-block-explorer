@@ -40,7 +40,7 @@
     mode: '0700'
 
 # The key is made on the box and never leaves it; the CA holder signs its
-# CSR (docs/runbooks/internal-ca-and-certificates.md, "Sign a CSR"), as for
+# CSR (infra-hetzner/ca/README.md, "Signing a CSR made on the box"), as for
 # x402's CloudWatch agent. issue-client-cert.sh would make the key on a
 # laptop, and does not run on macOS.
 - name: Client private key, made on the box
@@ -85,7 +85,7 @@
     msg: >-
       No signed certificate in {{ galexie_box_cert_src }}. Sign
       {{ galexie_box_cn }}.{{ ansible_date_time.date }}.csr (key hash on the box:
-      {{ galexie_csr_hash.stdout }}) as in the CA runbook's "Sign a CSR", then
+      {{ galexie_csr_hash.stdout }}) as in infra-hetzner/ca/README.md, "Signing a CSR made on the box", then
       run --tags galexie again.
   when: galexie_box_crt == '' and not galexie_box_crt_on_box.stat.exists
 

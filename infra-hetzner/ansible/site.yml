@@ -23,6 +23,7 @@
 #                       authorised_keys + first-run validation
 #   --tags galexie      Galexie (task 0687)
 #   --tags versitygw    box store for raw ledger files (task 0690)
+#   --tags ingestion    the indexer's AWS identity (task 0692)
 #
 # `--check --diff` is supported on every task; use it before
 # applying real changes.
@@ -201,6 +202,12 @@
     # until 0691 moves Galexie's writes to it.
     - role: versitygw
       tags: [versitygw]
+    # The indexer's IAM Roles Anywhere identity (task 0692); 0694 adds its
+    # container. A full run skips it until inventory.ini has its ARNs (the
+    # stack's outputs); --tags ingestion without them fails on the check.
+    - role: ingestion
+      tags: [ingestion]
+      when: indexer_box_role_arn is defined or 'ingestion' in ansible_run_tags
 
 - name: Hetzner Storage Box — authorise Borg key + first-run validation
   # Controller-side, but every task delegates to the box: the box
