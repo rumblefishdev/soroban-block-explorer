@@ -55,6 +55,19 @@ export function languageOf(path: string): CodeLanguage {
   if (path.endsWith('.json')) return 'json';
   if (path.endsWith('.md')) return 'markdown';
   if (path.endsWith('Makefile')) return 'makefile';
+  if (path.endsWith('.go')) return 'go';
+  if (path.endsWith('.ts') || path.endsWith('.mts')) return 'typescript';
+  if (path.endsWith('.tsx')) return 'tsx';
+  if (/\.[cm]?js$/.test(path)) return 'javascript';
+  if (/\.ya?ml$/.test(path)) return 'yaml';
+  if (path.endsWith('.sql')) return 'sql';
+  if (path.endsWith('.py')) return 'python';
+  if (path.endsWith('.sol')) return 'solidity';
+  if (/\.(svg|html|xml)$/.test(path)) return 'markup';
+  if (path.endsWith('.css')) return 'css';
+  if (path.endsWith('Dockerfile')) return 'docker';
+  // No shell: after "$(cd "$(dirname "$0")" && pwd)", common in scripts, Prism
+  // takes code for strings and strings for code to the end of the file.
   return 'none';
 }
 
