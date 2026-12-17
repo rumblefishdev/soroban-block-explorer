@@ -310,7 +310,8 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    `CH_PERMANENT_CODES` in `crates/indexer/src/handler/persist_retry.rs`
 5. print `IngestionLagSeconds` as one EMF line on stdout after each
    ledger's commit; CloudWatch Logs turns it into the custom metric, with
-   no API call (task 0673)
+   no API call (task 0673). The service binary sends the same series itself
+   (§5.2.1)
 6. **enrichment SQS publish is stubbed** (task 0241) — re-enablement
    awaits the paired CH-aware rewrite of producer + `enrichment-worker`
    write path. See [`enrichment.md`](./enrichment.md) for the design intent
@@ -380,6 +381,41 @@ Postgres (task 0244); its ordering rationale is preserved in
 [ADR 0027](../../../lore/2-adrs/0027_post-surrogate-schema-and-endpoint-realizability.md).
 The schema design rationale it relied on (BYTEA hashes, surrogate IDs, etc.)
 carries forward to the ClickHouse schema per ADRs 0024 / 0026 / 0029 / 0030 / 0031.
+
+#### 5.2.1 The same loop as a service (`serve`)
+
+`crates/indexer` builds a second binary, `serve` (`src/bin/serve.rs`,
+`indexer::serve`), for running the indexer as a long-lived process beside
+ClickHouse (task 0693). Production runs the Lambda; `serve` is not deployed.
+
+It calls the same `reconcile()` in a loop, so every step above is the same code:
+a reconcile that stored ledgers is followed at once, one that found nothing by a
+1 s wait, a failed one by an `error!` carrying `alarm = "indexer_failure"` and a
+`cause` (`s3`, `parse`, `clickhouse`) and a 5 s wait. A reconcile that has not
+finished after 600 s is abandoned and retried the same way (`cause = "timeout"`),
+as the Lambda's function timeout did. Nothing wakes it: it finds
+the next file by asking S3 for the key after the newest `ledgers` row. It keeps
+no state of its own and handles no signal — a kill at any point leaves a ledger
+without its `ledgers` row, which the next start writes again.
+
+What differs from the Lambda:
+
+- **ClickHouse** — plain HTTP to `CLICKHOUSE_URL` with a user and password
+  (`db_clickhouse::Config::from_env`), no mTLS bundle and no Secrets Manager.
+  `CLICKHOUSE_DATABASE` must be set; there is no default.
+- **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`,
+  `CLICKHOUSE_DATABASE` and `ENRICHMENT_QUEUE_URL` are required and it exits
+  without them. It reads our own bucket only and refuses the public data lake
+  or a `PUBLIC_ARCHIVE_PREFIX`. `LEDGER_S3_ENDPOINT` points it at another
+  S3-compatible store.
+- **`IngestionLagSeconds`** — a process outside Lambda has no EMF, so it sends
+  the metric with `PutMetricData`: every 15 s, what each minute recorded since
+  the last send as a count, sum, minimum and maximum, under the same namespace
+  and `Environment` dimension. CloudWatch adds the parts of a minute, and the
+  stall alarm reads the maximum, so it sees the same series. A stretch with no
+  ledger sends nothing (the alarm treats missing data as breaching); a call
+  that is refused or unanswered after 10 s is sent again with the next one, for
+  up to two hours of minutes.
 
 ### 5.3 Write Target
 

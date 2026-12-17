@@ -8,7 +8,7 @@ use domain::ClassificationCache;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
-use super::ingestion_lag::emit_ingestion_lag;
+use super::ingestion_lag::LagSink;
 use super::persist_retry::persist_with_retry;
 use super::{HandlerError, enrichment_publish, lake_pacing, process};
 
@@ -46,6 +46,9 @@ pub struct HandlerState {
     /// Present only when reading the public data lake (task 0553): the lake
     /// sends no events, so the indexer queues its own next wake-up.
     pub pacer: Option<lake_pacing::Pacer>,
+    /// Where each stored ledger's `IngestionLagSeconds` goes: an EMF line in
+    /// the Lambda, per-minute statistics in `serve`.
+    pub lag: LagSink,
 }
 
 /// Wall-time budget per invocation. A reconcile stops its contiguous run once
@@ -240,7 +243,7 @@ async fn process_s3_object(
             &state.classification_cache,
         )
         .await?;
-        emit_ingestion_lag(ledger_closed_at);
+        state.lag.record(ledger_closed_at);
 
         // Mint = the token_uri-set event → the enrichment candidate. Non-mint
         // re-appearances (transfers) are already enriched or backfill's job.

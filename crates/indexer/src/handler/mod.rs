@@ -22,7 +22,7 @@
 //! The indexer drives ClickHouse only and contains no PG / sqlx code.
 
 pub mod enrichment_publish;
-mod ingestion_lag;
+pub mod ingestion_lag;
 pub mod lake_pacing;
 mod persist_retry;
 pub mod process;
@@ -90,6 +90,18 @@ pub enum HandlerError {
     ClickHouse(#[from] db_clickhouse::SchemaError),
 }
 
+impl HandlerError {
+    /// Which of the three reconcile failure modes this is, for the `cause`
+    /// field next to `alarm = "indexer_failure"`.
+    pub fn cause(&self) -> &'static str {
+        match self {
+            HandlerError::S3Download(_) => "s3",
+            HandlerError::Parse(_) => "parse",
+            HandlerError::ClickHouse(_) => "clickhouse",
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Lambda entry point — SQS "doorbell" sequencer (task 0241)
 // ---------------------------------------------------------------------------
@@ -135,14 +147,9 @@ pub async fn handler(
             // declared-vs-emitted infra test enforces the pair).
             // `cause` exists because all three reconcile failure modes emit
             // this one alarm field: it says which one paged (lore-0455 review).
-            let cause = match &e {
-                HandlerError::S3Download(_) => "s3",
-                HandlerError::Parse(_) => "parse",
-                HandlerError::ClickHouse(_) => "clickhouse",
-            };
             error!(
                 alarm = "indexer_failure",
-                cause,
+                cause = e.cause(),
                 message_id = %msg.message_id,
                 error = %e,
                 "reconcile failed — will redeliver doorbell"

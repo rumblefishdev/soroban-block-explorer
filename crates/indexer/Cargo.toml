@@ -2,7 +2,7 @@
 name = "indexer"
 version = "0.1.0"
 edition = "2024"
-description = "Ledger Processor Lambda for the Soroban block explorer"
+description = "Ledger processor for the Soroban block explorer: a Lambda and a service"
 
 [lib]
 name = "indexer"
@@ -11,6 +11,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "indexer"
 path = "src/main.rs"
+
+[[bin]]
+name = "serve"
+path = "src/bin/serve.rs"
 
 [dependencies]
 xdr-parser = { path = "../xdr-parser" }
@@ -25,6 +29,7 @@ lambda_runtime = { workspace = true }
 aws-config = { workspace = true }
 aws-sdk-s3 = { workspace = true }
 aws-sdk-sqs = { workspace = true }
+aws-sdk-cloudwatch = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
