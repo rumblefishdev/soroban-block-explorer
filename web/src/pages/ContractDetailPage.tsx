@@ -34,6 +34,7 @@ import {
   isShownVerification,
   verifiedByNames,
 } from './contracts/VerifiedCode.js';
+import { VerifySourceLink } from './contracts/VerifySourceLink.js';
 import { PageBreadcrumb } from './detail/PageBreadcrumb.js';
 
 const BREADCRUMB_TRUNCATION = { prefix: 4, suffix: 4 } as const;
@@ -272,7 +273,21 @@ export default function ContractDetailPage() {
         {/* Truncated under-title identity (full id stays in the summary
             card below); the special identifier component carries the copy
             affordance. */}
-        <IdentifierWithCopy value={contractId} type="contract" linked={false} />
+        <Box
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            columnGap: 2,
+          }}
+        >
+          <IdentifierWithCopy
+            value={contractId}
+            type="contract"
+            linked={false}
+          />
+          {verification.data?.status === 'none' && <VerifySourceLink />}
+        </Box>
       </Box>
 
       <SectionErrorBoundary sectionName="contract-summary">
