@@ -64,8 +64,8 @@ export default function ContractDetailPage() {
     contractId,
     valid && contract.data?.wasm_hash != null
   );
-  // The contract and its verification are cached apart, so after an upgrade
-  // the two can be about different code for a few minutes.
+  // The contract and its verification are cached apart: after an upgrade the
+  // two can be about different code until the page asks for both again.
   const answer =
     verification.data?.wasm_hash === contract.data?.wasm_hash
       ? verification.data
@@ -109,9 +109,10 @@ export default function ContractDetailPage() {
   // `?tab=code` URL on such a contract falls back to Interface rather than
   // rendering an empty pane.
   const hasWasm = contract.data?.wasm_hash != null;
-  // A deep link to Verified Code waits for the answer instead of falling
-  // back to Interface and jumping when it lands. Pending again after a first
-  // answer means that the lookup failed and runs once more: the tab stays.
+  // The tab is there before the answer in two cases. A deep link to it waits,
+  // instead of falling back to Interface and jumping when the answer lands.
+  // A lookup that failed and now runs again (pending, but fetched before)
+  // keeps the tab the reader has already seen.
   const verificationPending =
     hasWasm &&
     verification.isPending &&
