@@ -175,8 +175,9 @@ by the production convention, it would read and write mainnet data.
 
 The same CA also signs `galexie-box-production`, the certificate production
 Galexie on `ch-prod-01` presents to IAM Roles Anywhere for its S3 credentials
-(its key is generated on the box and never leaves it). It is an AWS identity,
-not a ClickHouse one, and needs no entry in the map.
+(its key is generated on the box and never leaves it), and
+`indexer-box-production`, the indexer's on the same box (task 0692). Both are
+AWS identities, not ClickHouse ones, and need no entry in the map.
 
 > `lambda-partition-<env>` and `lambda-migration-<env>` were retired in task
 > 0241: the partition + migration Lambdas were removed, and their CH users

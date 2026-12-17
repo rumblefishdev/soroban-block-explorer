@@ -186,6 +186,34 @@ ClickHouse user in `CLICKHOUSE_CN_USER_MAP`, see
 `docs/architecture/security/clickhouse-rbac.md`, "Adding a new
 service / dev cert".
 
+### Signing a CSR made on the box
+
+The box's AWS identities (`galexie-box-production`, `indexer-box-production`,
+IAM Roles Anywhere) keep their key on `ch-prod-01`: the Ansible role
+(`galexie`, `ingestion`) makes it, fetches the CSR into
+`out/<CN>/<CN>.<date>.csr`, prints the key's hash and stops.
+`issue-client-cert.sh` cannot sign it, since it always makes a new key. With
+the CA key in tmpfs as above:
+
+```bash
+cd infra-hetzner/ca/
+CN=<CN>; CSR=out/$CN/$CN.<date>.csr
+openssl req -in "$CSR" -noout -verify -subject   # exactly subject=CN=<CN>
+openssl req -in "$CSR" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r
+# ^ must equal the hash the playbook printed from the box
+printf '%s\n' 'basicConstraints = critical,CA:FALSE' 'keyUsage = critical,digitalSignature,keyEncipherment' \
+  'extendedKeyUsage = clientAuth' 'subjectKeyIdentifier = hash' 'authorityKeyIdentifier = keyid,issuer' \
+  > /dev/shm/soroban-ca/client.ext
+h=$(openssl rand -hex 16); s=0x$(printf '%02x' $(( 0x${h:0:2} & 0x7F )))${h:2}
+openssl x509 -req -in "$CSR" -CA ca.crt -CAkey /dev/shm/soroban-ca/ca.key -set_serial "$s" \
+  -days 365 -extfile /dev/shm/soroban-ca/client.ext -out "${CSR%.csr}.crt"
+openssl verify -CAfile ca.crt "${CSR%.csr}.crt"
+```
+
+The extensions are `issue-client-cert.sh`'s (Roles Anywhere needs `CA:FALSE`
+and `digitalSignature`). Then run the role's tag again: it installs the
+certificate and writes `credential-process`.
+
 ## Rotation
 
 ### Per-client rotation (annual)
@@ -204,6 +232,15 @@ must then be redelivered through the same channel as the original
 The previous cert remains valid until its own expiry — Caddy
 accepts any non-expired CA-signed cert. For immediate cut-over
 revocation, see below.
+
+The box's AWS identities (`galexie-box-production`,
+`indexer-box-production`) are not rotated with that script: it would make a
+new key on the laptop. Sign the box's CSR again
+([Signing a CSR made on the box](#signing-a-csr-made-on-the-box); run the
+role's tag first if `out/<CN>/` has no CSR), then run the tag again to install
+the certificate. The `ingestion` role warns when its certificate ends within
+30 days. A session lasts 12 h, so the service loses AWS within 12 h of the
+end date.
 
 ### Revocation
 
@@ -224,6 +261,11 @@ For lost laptops:
   (e.g. `alice-laptop-2`) to avoid a name collision in audit
   logs.
 - Add the new CN to `allowed_client_cns` and re-run `--tags app`.
+
+The box's AWS identities are not in that allowlist. To cut one off, disable
+its Roles Anywhere profile (`aws rolesanywhere disable-profile`) and revoke the
+role's active sessions (IAM console, the role, "Revoke active sessions"); a
+session lasts up to 12 h and works only from the box's IP.
 
 This is a proactive-allowlist model rather than an exclude
 blocklist: a brand-new cert with a fresh CN is denied by default
@@ -249,6 +291,10 @@ and is a planned, scheduled operation. Procedure:
 5. Distribute new certs to all consumers (AWS SM, dev laptops).
 6. Deploy the new `ca.crt` to Caddy:
    `ansible-playbook ... --tags mtls_ca,caddy`.
+   Redeploy `Explorer-production-GalexieBox` and
+   `Explorer-production-IndexerBox` too: their Roles Anywhere trust anchors
+   hold `ca.crt` from the synth, and until then the box's new certificates
+   get no AWS session.
 7. Verify a synthetic mTLS canary works.
 8. After a soak period, delete the old CA entries.
 

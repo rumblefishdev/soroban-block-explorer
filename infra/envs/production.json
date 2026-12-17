@@ -35,6 +35,10 @@
     "certificateCn": "galexie-box-production",
     "boxIpParameter": "/soroban/production/ch-ip"
   },
+  "indexerBox": {
+    "certificateCn": "indexer-box-production",
+    "boxIpParameter": "/soroban/production/ch-ip"
+  },
   "apiGatewayThrottleRate": 50,
   "apiGatewayThrottleBurst": 100,
   "loadTesting": false,

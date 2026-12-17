@@ -1,3 +1,4 @@
+import { boxRoleErrors, type BoxRoleConfig } from './box-roles.js';
 import { x402Errors, type X402Config } from './x402.js';
 
 /**
@@ -107,16 +108,10 @@ export interface EnvironmentConfig {
   readonly galexieImageTag: string;
   /** Whether to create the backfill task definition. Not every environment needs backfill. */
   readonly galexieBackfillEnabled: boolean;
-  /**
-   * Galexie on ch-prod-01 (task 0687): the IAM Roles Anywhere role the box's
-   * Galexie writes `<env>-stellar-ledger-data` with. Unset = no stack.
-   */
-  readonly galexieBox?: {
-    /** CN of the box's client certificate, signed by `infra-hetzner/ca`. */
-    readonly certificateCn: string;
-    /** SSM parameter holding the box's IP; every allowed call must come from it. */
-    readonly boxIpParameter: string;
-  };
+  /** Galexie on ch-prod-01 (task 0687): its role. Unset = no stack. */
+  readonly galexieBox?: BoxRoleConfig;
+  /** The indexer's `serve` on ch-prod-01 (task 0692). Unset = no stack. */
+  readonly indexerBox?: BoxRoleConfig;
 
   // API Gateway (consumed by ApiGatewayStack)
 
@@ -628,17 +623,7 @@ export function validateConfig(config: EnvironmentConfig): void {
   if (config.pricesPortalOnLegacyHost && !config.legacyDomainName) {
     errors.push(`pricesPortalOnLegacyHost needs legacyDomainName.`);
   }
-  if (config.galexieBox) {
-    const box = config.galexieBox;
-    if (!/^\/[A-Za-z0-9_.\-/]+$/.test(box.boxIpParameter)) {
-      errors.push(
-        `galexieBox.boxIpParameter must be an SSM parameter name starting with "/", not the IP.`
-      );
-    }
-    if (!box.certificateCn.trim()) {
-      errors.push(`galexieBox.certificateCn is empty.`);
-    }
-  }
+  errors.push(...boxRoleErrors(config));
   if (config.apiHub) {
     const hub = config.apiHub;
     // An SSM parameter's full name. A host or a URL here is the value the
