@@ -67,11 +67,11 @@ export default function ContractDetailPage() {
   );
   // Both answers are cached for a minute, so right after an upgrade this one
   // can still be about the old code.
-  const verified =
-    isShownVerification(verification.data) &&
-    verification.data.wasm_hash === contract.data?.wasm_hash
+  const answer =
+    verification.data?.wasm_hash === contract.data?.wasm_hash
       ? verification.data
-      : null;
+      : undefined;
+  const verified = isShownVerification(answer) ? answer : null;
 
   if (!valid) {
     // A `W…` (a contract with a sub-account id, CAP-0084) has its contract's
@@ -288,7 +288,7 @@ export default function ContractDetailPage() {
             type="contract"
             linked={false}
           />
-          {verification.data?.status === 'none' && <VerifySourceLink />}
+          {answer?.status === 'none' && <VerifySourceLink />}
         </Box>
       </Box>
 

@@ -36,10 +36,10 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function verification(status: VerificationStatus): Response {
+function verification(status: VerificationStatus, wasmHash = HASH): Response {
   const body: SourceVerificationResponse = {
     contract_id: CONTRACT,
-    wasm_hash: HASH,
+    wasm_hash: wasmHash,
     status,
     checked_at: '2026-10-14T13:30:48.961Z',
     verifiers: [],
@@ -147,6 +147,19 @@ describe('the "Verify source code" link', () => {
     const { queryClient } = renderPage(null, () => verification('none'));
     await findTabs();
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    expect(screen.queryByText(LINK_TEXT)).toBeNull();
+  });
+
+  it('is absent when the answer is about the code before an upgrade', async () => {
+    const { lookup, queryClient } = renderPage(HASH, () =>
+      verification('none', 'bb'.repeat(32))
+    );
+    await findTabs();
+    await waitFor(() => {
+      expect(lookup).toHaveBeenCalled();
+      expect(queryClient.isFetching()).toBe(0);
+    });
 
     expect(screen.queryByText(LINK_TEXT)).toBeNull();
   });
