@@ -103,3 +103,28 @@ async fn a_failed_download_logs_why_it_failed() {
         .unwrap_err();
     assert!(err.to_string().to_lowercase().contains("refused"), "{err}");
 }
+
+// -------------------------------------------------------------------
+// within — a step that never answers is an error, not a held reconcile
+// -------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_step_that_never_answers_is_a_timeout_error() {
+    let never = std::future::pending::<Result<(), HandlerError>>();
+    let err = within(Duration::from_millis(10), "the S3 HEAD", never)
+        .await
+        .unwrap_err();
+    assert_eq!(err.cause(), "timeout");
+    assert_eq!(err.to_string(), "the S3 HEAD did not finish in 0 s");
+}
+
+#[tokio::test]
+async fn a_step_that_answers_in_time_keeps_its_result() {
+    let ok = within(Duration::from_secs(5), "the S3 HEAD", async { Ok(7) }).await;
+    assert_eq!(ok.unwrap(), 7);
+    let failed = within(Duration::from_secs(5), "the S3 HEAD", async {
+        Err::<(), _>(HandlerError::S3Download("refused".into()))
+    })
+    .await;
+    assert_eq!(failed.unwrap_err().cause(), "s3");
+}

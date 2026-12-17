@@ -22,7 +22,7 @@
 //! The indexer drives ClickHouse only and contains no PG / sqlx code.
 
 pub mod enrichment_publish;
-mod ingestion_lag;
+pub mod ingestion_lag;
 pub mod lake_pacing;
 mod persist_retry;
 pub mod process;
@@ -88,6 +88,23 @@ pub enum HandlerError {
     Parse(#[from] xdr_parser::ParseError),
     #[error("ClickHouse write failed: {0}")]
     ClickHouse(#[from] db_clickhouse::SchemaError),
+    /// One step of a reconcile did not finish in its time limit
+    /// (`reconcile::FILE_TIMEOUT`): a request that never answers.
+    #[error("{0} did not finish in {1} s")]
+    Timeout(&'static str, u64),
+}
+
+impl HandlerError {
+    /// Which of the reconcile failure modes this is, for the `cause`
+    /// field next to `alarm = "indexer_failure"`.
+    pub fn cause(&self) -> &'static str {
+        match self {
+            HandlerError::S3Download(_) => "s3",
+            HandlerError::Parse(_) => "parse",
+            HandlerError::ClickHouse(_) => "clickhouse",
+            HandlerError::Timeout(..) => "timeout",
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -135,14 +152,9 @@ pub async fn handler(
             // declared-vs-emitted infra test enforces the pair).
             // `cause` exists because all three reconcile failure modes emit
             // this one alarm field: it says which one paged (lore-0455 review).
-            let cause = match &e {
-                HandlerError::S3Download(_) => "s3",
-                HandlerError::Parse(_) => "parse",
-                HandlerError::ClickHouse(_) => "clickhouse",
-            };
             error!(
                 alarm = "indexer_failure",
-                cause,
+                cause = e.cause(),
                 message_id = %msg.message_id,
                 error = %e,
                 "reconcile failed — will redeliver doorbell"

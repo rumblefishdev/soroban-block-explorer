@@ -120,6 +120,9 @@ async fn main() -> Result<(), Error> {
         // Task 0283 live G9 — fresh per cold start; warms across invocations.
         classification_cache: domain::ClassificationCache::new(),
         pacer,
+        lag: handler::ingestion_lag::LagSink::Emf,
+        // Never set: the sender is dropped, the value stays `false`.
+        stop: tokio::sync::watch::channel(false).1,
     };
 
     info!("indexer ready — starting Lambda runtime");
