@@ -365,7 +365,9 @@ lock. Without a payment they answer `402` with the terms; an answer with nothing
 in it is an error that is not settled (`404 no_data`, `503 heavy_unavailable`).
 They are not in the OpenAPI document: a buyer reads the terms from the `402`
 and the stellar-x402 catalog. They exist only with `X402_PAY_TO` set for the
-network the deployment indexes.
+network the deployment indexes. With `X402_API_KEY` set, the facilitator's
+`/verify` and `/settle` get it as `Authorization: Bearer`; unset or empty, they
+get no key.
 
 ### 6.4 Resource Details
 

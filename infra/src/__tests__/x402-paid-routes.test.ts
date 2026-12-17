@@ -136,6 +136,23 @@ describe('paid routes under /x402/', () => {
     });
   });
 
+  it('gives the Lambda the facilitator key by reference, only when its secret is named', () => {
+    const x402 = testnet.x402;
+    if (!x402) throw new Error('testnet.json sells nothing');
+    const env = (apiKeySecretName?: string) =>
+      apiLambdaEnv(
+        stack({ ...testnet, x402: { ...x402, apiKeySecretName } }, 'Compute')
+      );
+    expect(env()).not.toHaveProperty('X402_API_KEY');
+    expect(env('soroban/testnet/x402/api-key')).toHaveProperty(
+      'X402_API_KEY',
+      '{{resolve:secretsmanager:soroban/testnet/x402/api-key:SecretString:::}}'
+    );
+    expect(() =>
+      validateConfig({ ...testnet, x402: { ...x402, apiKeySecretName: ' ' } })
+    ).toThrow(/x402\.apiKeySecretName must be a secret's name/);
+  });
+
   it('production sells nothing', () => {
     expect(production.x402).toBeUndefined();
     expect(pathParts(stack(production, 'ApiGateway'))).not.toContain('x402');

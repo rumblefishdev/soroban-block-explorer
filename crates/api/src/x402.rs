@@ -43,7 +43,7 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::{StatusCode, Uri};
+use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::{MethodRouter, get};
 use serde_json::json;
@@ -69,7 +69,7 @@ const FACILITATOR_TIMEOUT: Duration = Duration::from_secs(25);
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The paid routes' settings.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Settings {
     /// The Stellar account that is paid. The service holds no key for it.
     pub pay_to: String,
@@ -78,6 +78,23 @@ pub struct Settings {
     pub facilitator_url: String,
     /// USD for one request, as a decimal.
     pub price_usd: String,
+    /// Sent to the facilitator's `/verify` and `/settle` as
+    /// `Authorization: Bearer`. `None` = no such header. A secret: from
+    /// `X402_API_KEY`, set by the Lambda from Secrets Manager.
+    pub api_key: Option<String>,
+}
+
+/// Says whether an API key is set, never the key: debug output ends up in logs.
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("pay_to", &self.pay_to)
+            .field("network", &self.network)
+            .field("facilitator_url", &self.facilitator_url)
+            .field("price_usd", &self.price_usd)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl Settings {
@@ -92,6 +109,7 @@ impl Settings {
             &var("STELLAR_NETWORK_PASSPHRASE"),
             &var("X402_FACILITATOR_URL"),
             &var("X402_PRICE_USD"),
+            &var("X402_API_KEY"),
         ) {
             Ok(settings) => settings,
             Err(error) => {
@@ -101,13 +119,14 @@ impl Settings {
         }
     }
 
-    /// [`Self::from_env`] over its five values; an empty one is unset.
+    /// [`Self::from_env`] over its six values; an empty one is unset.
     fn read(
         pay_to: &str,
         network: &str,
         passphrase: &str,
         facilitator_url: &str,
         price_usd: &str,
+        api_key: &str,
     ) -> Result<Option<Self>, String> {
         let or = |value: &str, default: &str| match value.trim() {
             "" => default.to_owned(),
@@ -131,11 +150,20 @@ impl Settings {
                 "X402_NETWORK is {network} and this deployment indexes {indexed}"
             ));
         }
+        let api_key = match api_key.trim() {
+            "" => None,
+            // Every payment would fail on it; the key itself is not logged.
+            key if HeaderValue::from_str(key).is_err() => {
+                return Err("X402_API_KEY cannot be sent in a header".to_owned());
+            }
+            key => Some(key.to_owned()),
+        };
         Ok(Some(Self {
             pay_to: pay_to.trim().to_owned(),
             network,
             facilitator_url: or(facilitator_url, "https://x402-facilitator.sorobanscan.com"),
             price_usd: or(price_usd, "0.001"),
+            api_key,
         }))
     }
 }
@@ -167,8 +195,11 @@ fn routes(
     base_url: &str,
     state: AppState,
 ) -> Result<[(&'static str, MethodRouter); 3], Error> {
-    let facilitator =
+    let mut facilitator =
         Facilitator::new(&settings.facilitator_url)?.with_timeout(FACILITATOR_TIMEOUT);
+    if let Some(key) = &settings.api_key {
+        facilitator = facilitator.with_api_key(key);
+    }
     // The 402 and the catalog's listing name each route by the public address.
     let gate = PaymentGate::lazy(facilitator)
         .base_url(base_url)

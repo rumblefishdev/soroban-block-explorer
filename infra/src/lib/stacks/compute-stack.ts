@@ -294,7 +294,7 @@ export class ComputeStack extends cdk.Stack {
         // Secret re-resolution lever (task 0277). The secret env vars below are
         // CloudFormation `{{resolve:secretsmanager:...}}` dynamic references —
         // CFN only re-resolves them when the TEMPLATE changes. After rotating a
-        // secret VALUE (api-keys, turnstile, edge, jwt) in Secrets Manager,
+        // secret VALUE (api-keys, turnstile, edge, jwt, x402) in Secrets Manager,
         // BUMP this string and redeploy so the Lambda picks up the new value;
         // otherwise `cdk deploy` reports "no changes" and keeps the stale env.
         SECRETS_REVISION: '2',
@@ -321,13 +321,19 @@ export class ComputeStack extends cdk.Stack {
         SOROBAN_RPC_URLS: config.sorobanRpcUrls.join(','),
         // The paid routes under `/x402/v1/` (task 0682). Without
         // `X402_PAY_TO` the Lambda mounts none of them. An address, a network
-        // name and a price: nothing here is a secret, and the service holds no
-        // key for the account.
+        // name and a price are no secrets, and the service holds no key for the
+        // account. The facilitator's API key is one: a dynamic reference, only
+        // when the config names its secret.
         ...(config.x402
           ? {
               X402_PAY_TO: config.x402.payTo,
               X402_NETWORK: config.x402.network,
               X402_PRICE_USD: config.x402.priceUsd,
+              ...(config.x402.apiKeySecretName && {
+                X402_API_KEY: cdk.SecretValue.secretsManager(
+                  config.x402.apiKeySecretName
+                ).unsafeUnwrap(),
+              }),
             }
           : {}),
         // Verified-source lookups for the contract page (task 0639), only on
