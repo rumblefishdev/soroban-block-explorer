@@ -30,10 +30,10 @@ const RETRY_PAUSE_MAX: Duration = Duration::from_secs(60);
 /// seeds it, and each look logs a warning.
 const EMPTY_TABLE_POLL: Duration = Duration::from_secs(60);
 
-/// The longest one reconcile may take: its own 540 s budget plus a ledger. The
-/// Lambda's function timeout did this; without it a request that never
-/// answers would hold the loop for good.
-const RECONCILE_TIMEOUT: Duration = Duration::from_secs(600);
+/// The longest one reconcile may take: its own 540 s budget plus one file at
+/// its limit (`reconcile::FILE_TIMEOUT`) and a margin. The Lambda's function
+/// timeout did this. Each step has its own limit, so this is a backstop.
+const RECONCILE_TIMEOUT: Duration = Duration::from_secs(720);
 
 /// How often recorded lag is sent. The stall alarm reads one-minute periods,
 /// so a datapoint must not arrive a minute late.
@@ -43,16 +43,23 @@ const LAG_SEND_EVERY: Duration = Duration::from_secs(15);
 /// answers cannot hold back the next ones.
 const LAG_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Reconcile forever. A failure is logged and retried from the cursor; it
-/// never ends the process, and nothing is skipped: a ledger that cannot be
-/// stored holds the cursor until `*-ingestion-stall` pages, as in the Lambda.
+/// Reconcile until `state.stop` is set. A failure is logged and retried from
+/// the cursor; it never ends the process, and nothing is skipped: a ledger
+/// that cannot be stored holds the cursor until `*-ingestion-stall` pages, as
+/// in the Lambda.
 ///
-/// No signal handling: a ledger's `ledgers` row is written last, so a process
-/// killed mid-ledger repeats that ledger on restart. The container runs with
-/// an init as PID 1 so that SIGTERM ends it at once.
-pub async fn run(state: &HandlerState) -> ! {
+/// A stop is taken between files, never inside one. A ledger's `ledgers` row
+/// is written last, so a process killed before it repeats the ledger; but a
+/// file's enrichment candidates are published after that row, and a kill in
+/// between loses them. So SIGTERM sets `stop`, and SIGKILL stays the only
+/// way to lose them.
+pub async fn run(state: &HandlerState) {
+    let mut stop = state.stop.clone();
     let mut failures_in_a_row = 0u32;
     loop {
+        if *stop.borrow() {
+            return;
+        }
         // Dropping a reconcile mid-ledger is a kill mid-ledger: safe, as above.
         let outcome = tokio::time::timeout(RECONCILE_TIMEOUT, reconcile(state)).await;
         // `alarm` and `cause` as the Lambda's handler logs them, so the line
@@ -82,7 +89,11 @@ pub async fn run(state: &HandlerState) -> ! {
                 retry_pause(failures_in_a_row)
             }
         };
-        tokio::time::sleep(pause).await;
+        tokio::select! {
+            () = tokio::time::sleep(pause) => {}
+            // `Err` is a dropped sender that never asked: keep sleeping.
+            Ok(_) = stop.wait_for(|asked| *asked) => return,
+        }
     }
 }
 

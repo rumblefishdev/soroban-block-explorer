@@ -7,18 +7,24 @@
 //! - `ENV_NAME` — the `Environment` dimension of `IngestionLagSeconds`.
 //! - `STELLAR_NETWORK_PASSPHRASE` — mainnet's.
 //! - `BUCKET_NAME` — the ledger bucket; `LEDGER_S3_ENDPOINT` (optional) names
-//!   an S3-compatible store to read it from instead of AWS (path-style).
+//!   an S3-compatible store to read it from instead of AWS (path-style). With
+//!   it, `LEDGER_S3_ACCESS_KEY_ID` and `LEDGER_S3_SECRET_ACCESS_KEY` are
+//!   required: that store has its own keys, and the AWS identity below still
+//!   signs the SQS and CloudWatch calls.
 //! - `ENRICHMENT_QUEUE_URL` — where enrichment candidates go.
 //! - `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
 //!   `CLICKHOUSE_DATABASE` — plain HTTP: the service reaches ClickHouse on the
 //!   box's own network, not through Caddy.
 //! - AWS region and credentials from the SDK's default chain.
+//!
+//! SIGTERM ends it after the file it is on (`serve::run`).
 
 use aws_sdk_s3::Client as S3Client;
 use indexer::handler::enrichment_publish::Publisher;
 use indexer::handler::ingestion_lag::{LagSink, MinuteLag};
 use indexer::handler::reconcile::HandlerState;
 use indexer::{handler, serve};
+use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
 
 #[tokio::main]
@@ -56,8 +62,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .filter(|e| !e.is_empty());
     if let Some(endpoint) = &ledger_endpoint {
-        s3_config = s3_config.endpoint_url(endpoint).force_path_style(true);
+        s3_config = s3_config
+            .endpoint_url(endpoint)
+            .force_path_style(true)
+            .credentials_provider(aws_sdk_s3::config::Credentials::new(
+                required("LEDGER_S3_ACCESS_KEY_ID")?,
+                required("LEDGER_S3_SECRET_ACCESS_KEY")?,
+                None,
+                None,
+                "LEDGER_S3_ACCESS_KEY_ID",
+            ));
     }
+
+    let (ask_to_stop, stop) = tokio::sync::watch::channel(false);
+    let mut sigterm = signal(SignalKind::terminate())?;
+    tokio::spawn(async move {
+        sigterm.recv().await;
+        info!("SIGTERM — stopping after the current file");
+        // The receiver lives in `state`; a failed send means it is gone.
+        let _ = ask_to_stop.send(true);
+    });
 
     let lag = MinuteLag::default();
     let state = HandlerState {
@@ -72,6 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         classification_cache: domain::ClassificationCache::new(),
         pacer: None,
         lag: LagSink::Minutes(lag.clone()),
+        stop,
     };
 
     info!(
@@ -89,11 +114,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         env_name,
         lag,
     ));
-    // Neither returns. The sender can only end by panicking; then the process
-    // ends too, rather than index on with a silent alarm.
+    // The sender can only end by panicking; then the process ends too, rather
+    // than index on with a silent alarm. `run` returns only when asked to stop.
     tokio::select! {
         ended = lag_sender => Err(format!("the lag sender ended: {ended:?}").into()),
-        never = serve::run(&state) => never,
+        () = serve::run(&state) => {
+            info!("indexer serve — stopped");
+            Ok(())
+        }
     }
 }
 

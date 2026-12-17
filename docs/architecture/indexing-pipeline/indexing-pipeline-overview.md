@@ -391,13 +391,24 @@ ClickHouse (task 0693). Production runs the Lambda; `serve` is not deployed.
 It calls the same `reconcile()` in a loop, so every step above is the same code:
 a reconcile that stored ledgers is followed at once, one that found nothing by a
 1 s wait, a failed one by an `error!` carrying `alarm = "indexer_failure"` and a
-`cause` (`s3`, `parse`, `clickhouse`) and a wait of 5 s that doubles with each
-failure in a row, up to 60 s. A reconcile that has not
-finished after 600 s is abandoned and retried the same way (`cause = "timeout"`),
-as the Lambda's function timeout did. Nothing wakes it: it finds
+`cause` (`s3`, `parse`, `clickhouse`, `timeout`) and a wait of 5 s that doubles
+with each failure in a row, up to 60 s. Nothing wakes it: it finds
 the next file by asking S3 for the key after the newest `ledgers` row. It keeps
-no state of its own and handles no signal — a kill at any point leaves a ledger
-without its `ledgers` row, which the next start writes again.
+no state of its own.
+
+Two limits on time, the first in `reconcile()` and so in the Lambda too:
+
+- **One step**: the cursor query, the HEAD, or one file from download to
+  enrichment publish, may take 120 s (`FILE_TIMEOUT`). Past it the reconcile
+  fails with `cause = "timeout"`. The clients set no limit of their own, so a
+  request that never answers would otherwise hold the loop.
+- **One reconcile** in `serve` is abandoned after 720 s, as the Lambda's
+  function timeout did. A backstop: each step has its own limit.
+
+**Stopping.** A kill before a ledger's `ledgers` row leaves the ledger to be
+written again by the next start. A file's enrichment candidates are published
+after that row, so a kill in between would lose them: `serve` therefore takes
+SIGTERM, finishes the file it is on and exits. Only SIGKILL can lose them.
 
 What differs from the Lambda:
 
@@ -408,7 +419,9 @@ What differs from the Lambda:
 - **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`
   and `ENRICHMENT_QUEUE_URL` are required too, and it exits without them. It reads our own bucket only and refuses the public data lake
   or a `PUBLIC_ARCHIVE_PREFIX`. `LEDGER_S3_ENDPOINT` points it at another
-  S3-compatible store.
+  S3-compatible store, which then needs its own keys in
+  `LEDGER_S3_ACCESS_KEY_ID` and `LEDGER_S3_SECRET_ACCESS_KEY`: the AWS
+  identity still signs the SQS and CloudWatch calls.
 - **`IngestionLagSeconds`** — a process outside Lambda has no EMF, so it sends
   the metric with `PutMetricData`: every 15 s, what each minute recorded since
   the last send as a count, sum, minimum and maximum, under the same namespace

@@ -121,6 +121,8 @@ async fn main() -> Result<(), Error> {
         classification_cache: domain::ClassificationCache::new(),
         pacer,
         lag: handler::ingestion_lag::LagSink::Emf,
+        // Never set: the sender is dropped, the value stays `false`.
+        stop: tokio::sync::watch::channel(false).1,
     };
 
     info!("indexer ready — starting Lambda runtime");

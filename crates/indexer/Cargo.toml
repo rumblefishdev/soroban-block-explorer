@@ -22,7 +22,7 @@ domain = { path = "../domain" }
 db-clickhouse = { path = "../db-clickhouse", features = ["aws-mtls"] }
 enrichment-shared = { path = "../enrichment-shared" }
 clickhouse = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["signal", "sync", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 lambda_runtime = { workspace = true }

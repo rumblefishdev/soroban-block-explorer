@@ -88,16 +88,21 @@ pub enum HandlerError {
     Parse(#[from] xdr_parser::ParseError),
     #[error("ClickHouse write failed: {0}")]
     ClickHouse(#[from] db_clickhouse::SchemaError),
+    /// One step of a reconcile did not finish in its time limit
+    /// (`reconcile::FILE_TIMEOUT`): a request that never answers.
+    #[error("{0} did not finish in {1} s")]
+    Timeout(&'static str, u64),
 }
 
 impl HandlerError {
-    /// Which of the three reconcile failure modes this is, for the `cause`
+    /// Which of the reconcile failure modes this is, for the `cause`
     /// field next to `alarm = "indexer_failure"`.
     pub fn cause(&self) -> &'static str {
         match self {
             HandlerError::S3Download(_) => "s3",
             HandlerError::Parse(_) => "parse",
             HandlerError::ClickHouse(_) => "clickhouse",
+            HandlerError::Timeout(..) => "timeout",
         }
     }
 }
