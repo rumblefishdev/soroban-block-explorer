@@ -51,7 +51,8 @@ function verification(status: VerificationStatus, wasmHash = HASH): Response {
 
 function renderPage(
   wasmHash: string | null,
-  verificationReply: () => Response | Promise<Response>
+  verificationReply: () => Response | Promise<Response>,
+  extra: Partial<ContractDetailResponse> = {}
 ) {
   const detail: ContractDetailResponse = {
     contract_id: CONTRACT,
@@ -68,6 +69,7 @@ function renderPage(
       recent_unique_callers: 0,
       stats_window: '7 days',
     },
+    ...extra,
   };
   const lookup = vi.fn(verificationReply);
   vi.stubGlobal('fetch', async (request: Request) => {
@@ -108,6 +110,18 @@ describe('the "Verify source code" link', () => {
     await userEvent.hover(link);
     expect(await screen.findByRole('tooltip')).toHaveTextContent(DESCRIPTION);
     expect(link).toHaveAccessibleDescription(DESCRIPTION);
+  });
+
+  it('is there when another contract sets the code', async () => {
+    renderPage(HASH, () => verification('none'), {
+      executable_owner: CONTRACT,
+      executable_tag: 'amm.vault',
+    });
+
+    await screen.findByText('Externally managed');
+    expect(
+      await screen.findByRole('link', { name: LINK_TEXT })
+    ).toBeInTheDocument();
   });
 
   it('stays on every tab', async () => {
