@@ -184,7 +184,8 @@ describe('ContractDetailPage externally managed executable (task 0548)', () => {
 });
 
 // Task 0639 — a verified result adds the Verified Code tab and a header chip;
-// every other answer (mismatched, disputed, none, an error) shows nothing.
+// every other answer (mismatched, disputed, none) shows nothing. A failed
+// lookup keeps the tab, with the error inside (task 0688).
 describe('ContractDetailPage source verification (task 0639)', () => {
   const verification = (
     status: VerificationStatus

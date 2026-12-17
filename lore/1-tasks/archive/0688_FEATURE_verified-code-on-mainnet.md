@@ -2,7 +2,7 @@
 id: '0688'
 title: 'FEATURE: Verified Code tab on mainnet — production verifier service, source archives of any published size'
 type: FEATURE
-status: active
+status: completed
 related_adr: ['0052']
 related_tasks: ['0639']
 tags: [priority-medium, effort-small, layer-api, layer-frontend, layer-infra]
@@ -17,6 +17,13 @@ history:
       The verifier service used by 0639 now runs on a production host, the
       condition 0639 set for mainnet. Production API and all published
       archives measured before any code.
+  - date: 2026-12-16
+    status: completed
+    who: karolkow
+    note: >
+      Live on mainnet with production-2026.12.16-1 (PRs 795, 796, 798, 800,
+      801, 804-808, 810). Both contracts show their source; all 84 verified
+      programs that run on mainnet match the verifier's data.
 ---
 
 # FEATURE: Verified Code tab on mainnet
@@ -30,13 +37,11 @@ learns to show source archives larger than today's limits allow.
 
 ## Current state
 
-- Done: production API and archives measured (below).
-- In force: both networks read the production service; a failed lookup stays a
-  500 (no tab, no chip), as in 0639.
+- Done: live on testnet and mainnet since 2026-12-16.
+- In force: both networks read the production service; after a failed lookup
+  the tab stays, with the error and "Try again" inside.
 - In force: the browser downloads the archive, checks its sha256 and unpacks
   it, with no size cap and no time limit. The API only names the archive.
-- Three PRs: the browser module (#795), the tab reads through it and the API
-  stops serving files, then the production address on both networks.
 
 ## Context
 
@@ -69,17 +74,63 @@ Measured 2026-12-16, read-only:
 
 ## Acceptance Criteria
 
-- [ ] `CDQBHEUGLDHMSUHG4IH33RJBUTMNCZOT4JIAQR4WZFRDZW6DR6S32ZLZ` and
+- [x] `CDQBHEUGLDHMSUHG4IH33RJBUTMNCZOT4JIAQR4WZFRDZW6DR6S32ZLZ` and
       `CAA266MW2W4X2UOJRQFLJXEWC5TAZEGD42X4RXDOUAUYDJE4M7ZI6FYN` show the chip
       and their source on mainnet, with no error in the tab
-- [ ] No reference to the staging host is left in code or configuration
-- [ ] An archive that does not match `source_sha256` is an error, never shown
-- [ ] **Docs updated** — `docs/architecture/backend/backend-overview.md` and
+- [x] No reference to the staging host is left in code or configuration
+      (the only one left is in this file's Context)
+- [x] An archive that does not match `source_sha256` is an error, never shown
+- [x] **Docs updated** — `docs/architecture/backend/backend-overview.md` and
       `docs/architecture/frontend/frontend-overview.md`
-- [ ] **API types regenerated** — if the API surface changes
+- [x] **API types regenerated** — `/verified-source` and `format` removed
 
 ## Out of scope
 
 - A separate API status for an outage of the verifier service: 0 failed
   lookups in 30 days of testnet logs.
 - Storing verification results or archives on our side.
+
+## Implementation Notes
+
+- `sourceArchive.ts` downloads, checks the sha256 and unpacks (`modern-tar`,
+  `fflate`); the format is read from the first bytes.
+- `builtPackage.ts` finds the package that the recipe names and opens its
+  library file; when the archive does not settle it, the tab says so.
+- `hiddenCharacters.ts` writes out every character that shows nothing.
+
+Measured after the release, released code in Chrome:
+
+- 46 of 46 archives, 13,629 files: 12,763 text files equal to an independent
+  reading of the archive, 866 binary files named as such. Each of 2,579,069
+  non-empty lines stands on the row of its own number.
+- API against the verifier's data: 146 contracts, 876 fields, 0 differences.
+- Empty lines in the Go files are in the source (12.8 % of the lines in the
+  Chainlink archive).
+
+## Issues Encountered
+
+- **Local Lambda build**: Rust 1.98 and later pass a linker flag that
+  cargo-zigbuild's zig refuses. The build needs 1.97.1, the version CI pins.
+- **A pull request merged into another feature branch** instead of `develop`;
+  its commits went in again as PR 810.
+
+## Design Decisions
+
+### From Plan
+
+1. **The browser reads the archive**: the Lambda response limit no longer
+   applies, and `/verified-source` is gone.
+2. **Both networks read the production service**; staging is not used.
+
+### Emerged
+
+3. **The built package opens first**: 84 of 124 programs opened another
+   package with the old rule.
+4. **A failed lookup keeps the tab**: a missing tab reads as "not verified".
+5. **No new checks on the verifier's data**: the sha256 comparison and the
+   archive host check stay, nothing is added.
+6. **No size cap and no time limit** on the download; a bar shows progress.
+
+## Future Work
+
+- Syntax colours for the other languages in the archives. No task yet.

@@ -55,6 +55,19 @@ export function languageOf(path: string): CodeLanguage {
   if (path.endsWith('.json')) return 'json';
   if (path.endsWith('.md')) return 'markdown';
   if (path.endsWith('Makefile')) return 'makefile';
+  if (path.endsWith('.go')) return 'go';
+  if (path.endsWith('.ts') || path.endsWith('.mts')) return 'typescript';
+  if (path.endsWith('.tsx')) return 'tsx';
+  if (/\.[cm]?js$/.test(path)) return 'javascript';
+  if (/\.ya?ml$/.test(path)) return 'yaml';
+  if (path.endsWith('.sql')) return 'sql';
+  if (path.endsWith('.py')) return 'python';
+  if (path.endsWith('.sol')) return 'solidity';
+  if (/\.(svg|html|xml)$/.test(path)) return 'markup';
+  if (path.endsWith('.css')) return 'css';
+  if (path.endsWith('Dockerfile')) return 'docker';
+  // No shell: after "$(cd "$(dirname "$0")" && pwd)", common in scripts, Prism
+  // takes code for strings and strings for code to the end of the file.
   return 'none';
 }
 
@@ -333,7 +346,7 @@ export function SourceBrowser({
   const first = useMemo(() => defaultFile(files, built), [files, built]);
   const file = files.find((f) => f.path === params.get('file')) ?? first;
   const [filter, setFilter] = useState('');
-  const codeRef = useRef<HTMLDivElement>(null);
+  const browserRef = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   // Roving tabindex: the open file is the tree's one tab stop. When the
   // filter or a closed folder hides it, the first visible row takes over, so
@@ -380,10 +393,14 @@ export function SourceBrowser({
       { replace: true }
     );
     // On a phone the tree sits above the code: fold it away and bring the
-    // code into view.
+    // code into view. The scroll goes to the "Files (N)" row, because the
+    // code itself still moves up while the tree folds.
     if (belowMd) {
       setFilesOpen(false);
-      codeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      browserRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
     }
   };
 
@@ -398,9 +415,12 @@ export function SourceBrowser({
 
   return (
     <Stack
+      ref={browserRef}
       direction={{ xs: 'column', md: 'row' }}
       spacing={1.5}
       alignItems="stretch"
+      // The sticky navigation bars cover the top 148 px below `md`.
+      sx={{ scrollMarginTop: 160 }}
     >
       {belowMd && (
         <DisclosureRow
@@ -463,7 +483,7 @@ export function SourceBrowser({
           </Box>
         </Box>
       </Collapse>
-      <Stack ref={codeRef} sx={{ flexGrow: 1, minWidth: 0 }}>
+      <Stack sx={{ flexGrow: 1, minWidth: 0 }}>
         <Typography
           variant="bodyXsMedium"
           sx={(theme) => ({
