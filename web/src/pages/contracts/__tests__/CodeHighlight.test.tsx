@@ -25,9 +25,11 @@ describe('CodeHighlight', () => {
     ['python', 'def f(): pass', 'def'],
     ['solidity', 'contract A {}', 'contract'],
     ['markup', '<svg width="1" />', 'svg'],
+    ['markup', '<svg width="1" />', '"1"'],
+    ['python', 'len(a)', 'len'],
     ['css', 'a { color: red }', 'a'],
     ['docker', 'FROM rust:1', 'FROM'],
-  ])('colours %s', (language, source, word) => {
+  ])('colours %s: %s', (language, source, word) => {
     const { container } = renderWithProviders(
       <CodeHighlight source={source} language={language} />
     );
