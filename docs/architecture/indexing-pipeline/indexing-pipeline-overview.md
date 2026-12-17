@@ -391,7 +391,8 @@ ClickHouse (task 0693). Production runs the Lambda; `serve` is not deployed.
 It calls the same `reconcile()` in a loop, so every step above is the same code:
 a reconcile that stored ledgers is followed at once, one that found nothing by a
 1 s wait, a failed one by an `error!` carrying `alarm = "indexer_failure"` and a
-`cause` (`s3`, `parse`, `clickhouse`) and a 5 s wait. A reconcile that has not
+`cause` (`s3`, `parse`, `clickhouse`) and a wait of 5 s that doubles with each
+failure in a row, up to 60 s. A reconcile that has not
 finished after 600 s is abandoned and retried the same way (`cause = "timeout"`),
 as the Lambda's function timeout did. Nothing wakes it: it finds
 the next file by asking S3 for the key after the newest `ledgers` row. It keeps
@@ -402,10 +403,10 @@ What differs from the Lambda:
 
 - **ClickHouse** — plain HTTP to `CLICKHOUSE_URL` with a user and password
   (`db_clickhouse::Config::from_env`), no mTLS bundle and no Secrets Manager.
-  `CLICKHOUSE_DATABASE` must be set; there is no default.
-- **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`,
-  `CLICKHOUSE_DATABASE` and `ENRICHMENT_QUEUE_URL` are required and it exits
-  without them. It reads our own bucket only and refuses the public data lake
+  `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and
+  `CLICKHOUSE_DATABASE` must be set; there are no defaults.
+- **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`
+  and `ENRICHMENT_QUEUE_URL` are required too, and it exits without them. It reads our own bucket only and refuses the public data lake
   or a `PUBLIC_ARCHIVE_PREFIX`. `LEDGER_S3_ENDPOINT` points it at another
   S3-compatible store.
 - **`IngestionLagSeconds`** — a process outside Lambda has no EMF, so it sends

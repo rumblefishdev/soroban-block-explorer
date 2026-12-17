@@ -1,27 +1,29 @@
 use super::*;
-use crate::handler::HandlerError;
 
-fn reconciled(persisted: u64) -> Result<Reconciled, HandlerError> {
-    Ok(Reconciled {
-        persisted,
-        newest: 100,
-    })
+fn reconciled(persisted: u64, newest: i64) -> Reconciled {
+    Reconciled { persisted, newest }
 }
 
 #[test]
 fn a_reconcile_that_stored_ledgers_is_followed_at_once() {
-    assert_eq!(pause_after(&reconciled(3)), Duration::ZERO);
+    assert_eq!(pause_after(reconciled(3, 100)), Duration::ZERO);
 }
 
 #[test]
 fn a_reconcile_that_found_nothing_waits_for_the_next_file() {
-    assert_eq!(pause_after(&reconciled(0)), IDLE_POLL);
+    assert_eq!(pause_after(reconciled(0, 100)), IDLE_POLL);
 }
 
 #[test]
-fn a_failed_reconcile_is_retried_after_a_pause() {
-    let failed = Err(HandlerError::S3Download("refused".into()));
-    assert_eq!(pause_after(&failed), RETRY_PAUSE);
+fn an_empty_table_is_looked_at_once_a_minute() {
+    assert_eq!(pause_after(reconciled(0, 0)), EMPTY_TABLE_POLL);
+}
+
+#[test]
+fn failures_in_a_row_are_retried_ever_later_up_to_a_minute() {
+    let secs: Vec<u64> = (1..=6).map(|n| retry_pause(n).as_secs()).collect();
+    assert_eq!(secs, vec![5, 10, 20, 40, 60, 60]);
+    assert_eq!(retry_pause(u32::MAX), RETRY_PAUSE_MAX);
 }
 
 #[test]

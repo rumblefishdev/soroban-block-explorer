@@ -6,7 +6,7 @@ use aws_sdk_s3::Client as S3Client;
 use aws_sdk_s3::error::DisplayErrorContext;
 use domain::ClassificationCache;
 use std::time::{Duration, Instant};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::ingestion_lag::LagSink;
 use super::persist_retry::persist_with_retry;
@@ -54,7 +54,7 @@ pub struct HandlerState {
 /// Wall-time budget per invocation. A reconcile stops its contiguous run once
 /// this elapses, leaving headroom under the Lambda timeout (600 s) for the
 /// in-flight ledger (worst observed ~1.6 s) plus the final ack. Remaining
-/// ledgers are picked up by the next doorbell — there are far more doorbells
+/// ledgers are picked up by the next reconcile — the Lambda gets far more doorbells
 /// (one per S3 file) than the handful of deadline-stops a backlog needs, so
 /// the queue self-drains in order without re-enqueuing.
 const RECONCILE_DEADLINE: Duration = Duration::from_secs(540);
@@ -72,9 +72,9 @@ pub struct Reconciled {
 /// empty database reading the lake: from the first closed ledger), in strict
 /// ascending order, until either:
 ///   * the next ledger is **not yet on S3** (a gap) — return Ok and wait for a
-///     future doorbell (this is the ordering barrier), or
+///     later reconcile (this is the ordering barrier), or
 ///   * the **time budget** (`RECONCILE_DEADLINE`) is reached — return Ok;
-///     the next doorbell resumes from the new (higher) `max`.
+///     the next reconcile resumes from the new (higher) `max`.
 ///
 /// Returns Err only on a hard CH/S3 failure, which fails the doorbell so SQS
 /// redelivers it. Already-persisted ledgers stay committed (the `ledgers` row
@@ -105,14 +105,14 @@ pub async fn reconcile(state: &HandlerState) -> Result<Reconciled, HandlerError>
         if start.elapsed() >= RECONCILE_DEADLINE {
             info!(
                 next,
-                persisted, "reconcile hit time budget — stopping; next doorbell resumes"
+                persisted, "reconcile hit time budget — stopping; the next reconcile resumes"
             );
             return Ok(Reconciled { persisted, newest });
         }
 
         let key = ledger_s3_key(&state.key_prefix, next);
         if !s3_object_exists(&state.s3_client, &state.bucket, &key).await? {
-            // `next` is not on S3 yet — stop. A future doorbell (when the file
+            // `next` is not on S3 yet — stop. A later reconcile (when the file
             // lands) resumes here. This gate is what guarantees no gaps.
             if persisted == 0 && max_seq <= 0 {
                 // A network's first ledger is never late: an empty lake
@@ -123,7 +123,7 @@ pub async fn reconcile(state: &HandlerState) -> Result<Reconciled, HandlerError>
                     "empty database and its first ledger is not in the lake — wrong folder?"
                 );
             } else if persisted == 0 {
-                info!(next, "no new contiguous ledger on S3 — nothing to do");
+                debug!(next, "no new contiguous ledger on S3 — nothing to do");
             } else {
                 info!(next, persisted, "reached gap on S3 — contiguous run done");
             }

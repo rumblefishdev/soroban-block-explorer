@@ -9,9 +9,9 @@
 //! - `BUCKET_NAME` — the ledger bucket; `LEDGER_S3_ENDPOINT` (optional) names
 //!   an S3-compatible store to read it from instead of AWS (path-style).
 //! - `ENRICHMENT_QUEUE_URL` — where enrichment candidates go.
-//! - `CLICKHOUSE_DATABASE`, and `CLICKHOUSE_URL` / `CLICKHOUSE_USER` /
-//!   `CLICKHOUSE_PASSWORD` (optional, local defaults) — plain HTTP: the
-//!   service reaches ClickHouse on the box's own network, not through Caddy.
+//! - `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
+//!   `CLICKHOUSE_DATABASE` — plain HTTP: the service reaches ClickHouse on the
+//!   box's own network, not through Caddy.
 //! - AWS region and credentials from the SDK's default chain.
 
 use aws_sdk_s3::Client as S3Client;
@@ -43,6 +43,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Named explicitly, as operator tools must: this identity is not confined
     // to one database by a certificate.
     db_clickhouse::operator_database(std::env::var("CLICKHOUSE_DATABASE").ok())?;
+    // `Config::from_env` falls back to a local server and the `default` user.
+    for name in ["CLICKHOUSE_URL", "CLICKHOUSE_USER", "CLICKHOUSE_PASSWORD"] {
+        required(name)?;
+    }
     let ch_config = db_clickhouse::Config::from_env();
     let ch_client = db_clickhouse::client(&ch_config);
 
@@ -80,12 +84,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "indexer serve — starting"
     );
 
-    tokio::spawn(serve::send_lag_each_interval(
+    let lag_sender = tokio::spawn(serve::send_lag_each_interval(
         aws_sdk_cloudwatch::Client::new(&aws_config),
         env_name,
         lag,
     ));
-    serve::run(&state).await
+    // Neither returns. The sender can only end by panicking; then the process
+    // ends too, rather than index on with a silent alarm.
+    tokio::select! {
+        ended = lag_sender => Err(format!("the lag sender ended: {ended:?}").into()),
+        never = serve::run(&state) => never,
+    }
 }
 
 fn required(name: &str) -> Result<String, String> {

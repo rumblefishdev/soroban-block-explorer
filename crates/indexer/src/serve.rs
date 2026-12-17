@@ -3,7 +3,8 @@
 //! The Lambda is woken by a doorbell per file. A service has no doorbell —
 //! the ingest queue goes silent once Galexie leaves S3 (0691) — so it asks
 //! for the next key itself. Nothing else differs: the same [`reconcile`], one
-//! runner at a time (two would race the cursor), mainnet only.
+//! runner at a time (two would race the cursor), mainnet only. Neither is
+//! checked here: the cutover (task 0694) stops the Lambda before starting it.
 
 use std::time::Duration;
 
@@ -12,7 +13,6 @@ use aws_sdk_cloudwatch::primitives::DateTime;
 use aws_sdk_cloudwatch::types::{Dimension, MetricDatum, StandardUnit, StatisticSet};
 use tracing::{error, warn};
 
-use crate::handler::HandlerError;
 use crate::handler::ingestion_lag::{LagStat, METRIC_NAME, MinuteLag, NAMESPACE};
 use crate::handler::reconcile::{HandlerState, Reconciled, reconcile};
 
@@ -21,8 +21,14 @@ use crate::handler::reconcile::{HandlerState, Reconciled, reconcile};
 const IDLE_POLL: Duration = Duration::from_secs(1);
 
 /// Wait after a failed reconcile: about the pace at which doorbells retried
-/// the Lambda.
+/// the Lambda. Doubled for each failure in a row, up to [`RETRY_PAUSE_MAX`]: a
+/// ledger that cannot be stored is written again in part at every attempt.
 const RETRY_PAUSE: Duration = Duration::from_secs(5);
+const RETRY_PAUSE_MAX: Duration = Duration::from_secs(60);
+
+/// Wait when the `ledgers` table is empty: nothing changes until a backfill
+/// seeds it, and each look logs a warning.
+const EMPTY_TABLE_POLL: Duration = Duration::from_secs(60);
 
 /// The longest one reconcile may take: its own 540 s budget plus a ledger. The
 /// Lambda's function timeout did this; without it a request that never
@@ -45,30 +51,35 @@ const LAG_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// killed mid-ledger repeats that ledger on restart. The container runs with
 /// an init as PID 1 so that SIGTERM ends it at once.
 pub async fn run(state: &HandlerState) -> ! {
+    let mut failures_in_a_row = 0u32;
     loop {
         // Dropping a reconcile mid-ledger is a kill mid-ledger: safe, as above.
-        let pause = match tokio::time::timeout(RECONCILE_TIMEOUT, reconcile(state)).await {
-            Ok(outcome) => {
-                if let Err(e) = &outcome {
-                    // `alarm` and `cause` as the Lambda's handler logs them, so
-                    // the line reads the same wherever the reconcile runs.
-                    error!(
-                        alarm = "indexer_failure",
-                        cause = e.cause(),
-                        error = %e,
-                        "reconcile failed — retrying"
-                    );
-                }
-                pause_after(&outcome)
+        let outcome = tokio::time::timeout(RECONCILE_TIMEOUT, reconcile(state)).await;
+        // `alarm` and `cause` as the Lambda's handler logs them, so the line
+        // reads the same wherever the reconcile runs.
+        match &outcome {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => error!(
+                alarm = "indexer_failure",
+                cause = e.cause(),
+                error = %e,
+                "reconcile failed — retrying"
+            ),
+            Err(_) => error!(
+                alarm = "indexer_failure",
+                cause = "timeout",
+                seconds = RECONCILE_TIMEOUT.as_secs(),
+                "reconcile did not finish — abandoned, retrying"
+            ),
+        }
+        let pause = match outcome {
+            Ok(Ok(reconciled)) => {
+                failures_in_a_row = 0;
+                pause_after(reconciled)
             }
-            Err(_) => {
-                error!(
-                    alarm = "indexer_failure",
-                    cause = "timeout",
-                    seconds = RECONCILE_TIMEOUT.as_secs(),
-                    "reconcile did not finish — abandoned, retrying"
-                );
-                RETRY_PAUSE
+            _ => {
+                failures_in_a_row += 1;
+                retry_pause(failures_in_a_row)
             }
         };
         tokio::time::sleep(pause).await;
@@ -77,12 +88,18 @@ pub async fn run(state: &HandlerState) -> ! {
 
 /// A reconcile that stored something may have stopped at its time budget, so
 /// the next one starts at once; one that found nothing waits for the file.
-fn pause_after(outcome: &Result<Reconciled, HandlerError>) -> Duration {
-    match outcome {
-        Ok(r) if r.persisted > 0 => Duration::ZERO,
-        Ok(_) => IDLE_POLL,
-        Err(_) => RETRY_PAUSE,
+fn pause_after(reconciled: Reconciled) -> Duration {
+    match reconciled {
+        Reconciled { persisted: 1.., .. } => Duration::ZERO,
+        Reconciled { newest: ..=0, .. } => EMPTY_TABLE_POLL,
+        _ => IDLE_POLL,
     }
+}
+
+/// The wait after the `failures_in_a_row`-th failure: 5, 10, 20, 40, 60 s.
+fn retry_pause(failures_in_a_row: u32) -> Duration {
+    let doublings = failures_in_a_row.saturating_sub(1).min(8);
+    (RETRY_PAUSE * 2u32.pow(doublings)).min(RETRY_PAUSE_MAX)
 }
 
 /// `serve` reads our own ledger bucket only. Testnet reads the public data
