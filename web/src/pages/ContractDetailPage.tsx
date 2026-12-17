@@ -64,8 +64,8 @@ export default function ContractDetailPage() {
     contractId,
     valid && contract.data?.wasm_hash != null
   );
-  // Both answers are cached for a minute, so right after an upgrade this one
-  // can still be about the old code.
+  // The contract and its verification are cached apart, so after an upgrade
+  // the two can be about different code for a few minutes.
   const answer =
     verification.data?.wasm_hash === contract.data?.wasm_hash
       ? verification.data
