@@ -1,0 +1,95 @@
+# The ingestion services on ch-prod-01 (task 0694, stage 2 of 0685): the
+# explorer's indexer as a service. Never beside the Lambda
+# `production-soroban-explorer-indexer`: two would race the cursor. The role
+# `ingestion` checks that before a start, a `docker compose up` by hand does
+# not. Cutover and rollback: infra-hetzner/README.md, "Indexer on the box".
+#
+# Its own Compose project, apart from ClickHouse's and Galexie's, so a new
+# indexer image recreates neither.
+#
+# ## Why it is shaped like this
+#
+# - **On ClickHouse's own network** (`app_default`, 172.30.0.0/16), the only
+#   place `ingestion_writer` is let in from (`users.d/services.xml`). It has
+#   no password there: ClickHouse takes any, and `serve` refuses an empty
+#   one, so CLICKHOUSE_PASSWORD is a placeholder, not a secret. The network
+#   also admits `dev_shared`, an admin, without a password, so only our own
+#   code belongs on it: the indexer listens on no port and reads only our
+#   ledger bucket. Galexie and x402 stay off it.
+# - **No env file.** Every value is fixed for production and none is secret;
+#   the Lambda's are in compute-stack.ts.
+# - **AWS through credential_process**, as Galexie's (docker-compose.galexie.yml):
+#   /etc/indexer-box holds aws-config, the script and the box's key (role
+#   `ingestion`); `create_host_path: false` makes a missing path fail the `up`.
+# - **No RUST_LOG.** The default, `info,aws_config=warn`, is what we want: at
+#   INFO `aws_config` prints the access key id of every session.
+# - **130 s stop grace.** SIGTERM lets `serve` finish the file it is on, up to
+#   120 s; a SIGKILL before that loses the file's enrichment candidates.
+# - **No healthcheck.** A failed ledger is retried for ever and a dead process
+#   restarted; what is left, a stuck one, pages `production-ingestion-stall`.
+# - **Memory cap 512 MiB**, the Lambda's size; the Lambda used at most 183 MiB
+#   over 517,000 runs (30 days to 2026-12-18). The container limits on the box
+#   were 114.9 GiB of 125.7 before it (the budget is in
+#   crates/db-clickhouse/config.d/memory.xml). Default CPU weight, unlike
+#   Galexie's: every reader waits for it, and it needs little.
+
+name: ingestion
+
+services:
+  indexer:
+    # crates/indexer/Dockerfile, built by the release workflow; the digest is
+    # in the run's summary ("Indexer image"). Pin the image of a release tag,
+    # so the box runs the commit the Lambda runs and a rollback changes only
+    # the place. This one is of develop at 1b2ca775, not of a release.
+    image: ghcr.io/rumblefishdev/soroban-block-explorer/indexer@sha256:e9acc0b3632216576a1e96be154598a5fb570dcf0735ac3a148813d01e12417c
+    environment:
+      ENV_NAME: production
+      STELLAR_NETWORK_PASSPHRASE: 'Public Global Stellar Network ; September 2015'
+      BUCKET_NAME: production-stellar-ledger-data
+      ENRICHMENT_QUEUE_URL: https://sqs.eu-central-1.amazonaws.com/750702271865/production-enrichment
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ingestion_writer
+      CLICKHOUSE_PASSWORD: none-needed
+      CLICKHOUSE_DATABASE: default
+      AWS_REGION: eu-central-1
+      AWS_CONFIG_FILE: /etc/indexer-box/aws-config
+      # credential_process is the only source: no IMDS on Hetzner.
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes:
+      - type: bind
+        source: /etc/indexer-box
+        target: /etc/indexer-box
+        read_only: true
+        bind:
+          create_host_path: false
+      # One file, so an x402 upgrade of the helper (by rename) reaches the
+      # indexer only when the container is recreated.
+      - type: bind
+        source: /usr/local/bin/aws_signing_helper
+        target: /usr/local/bin/aws_signing_helper
+        read_only: true
+        bind:
+          create_host_path: false
+    # Pinned, not left to the image: credential_process reads root's 0600 key.
+    user: '0:0'
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    stop_grace_period: 130s
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: '100m'
+        max-file: '5'
+    networks:
+      - clickhouse
+
+networks:
+  # The ClickHouse stack's (docker-compose.prod.yml), which makes and pins it.
+  # A container that was stopped when that stack was taken down and up again
+  # remembers the old network and does not start: `up -d --force-recreate`.
+  clickhouse:
+    external: true
+    name: app_default

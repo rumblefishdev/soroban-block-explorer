@@ -23,7 +23,7 @@
 #                       authorised_keys + first-run validation
 #   --tags galexie      Galexie (task 0687)
 #   --tags versitygw    box store for raw ledger files (task 0690)
-#   --tags ingestion    the indexer's AWS identity (task 0692)
+#   --tags ingestion    the indexer: identity, container (tasks 0692, 0694)
 #
 # `--check --diff` is supported on every task; use it before
 # applying real changes.
@@ -205,11 +205,12 @@
     # until 0691 moves Galexie's writes to it.
     - role: versitygw
       tags: [versitygw]
-    # The indexer's IAM Roles Anywhere identity (task 0692); 0694 adds its
-    # container. A full run skips it until inventory.ini has its ARNs (the
-    # stack's outputs, not the example's REPLACE_WITH_ values: a failed check
-    # would drop the handlers earlier roles queued); --tags ingestion without
-    # them fails on the check.
+    # The indexer: its IAM Roles Anywhere identity (task 0692) and its
+    # container, which stays down unless inventory.ini says
+    # indexer_box_running=true (task 0694). A full run skips the role until
+    # inventory.ini has its ARNs (the stack's outputs, not the example's
+    # REPLACE_WITH_ values: a failed check would drop the handlers earlier
+    # roles queued); --tags ingestion without them fails on the check.
     - role: ingestion
       tags: [ingestion]
       when: (indexer_box_role_arn is defined and 'REPLACE_WITH' not in indexer_box_role_arn) or 'ingestion' in ansible_run_tags

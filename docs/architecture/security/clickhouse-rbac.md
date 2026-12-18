@@ -76,7 +76,7 @@ Caddy does not know the password to forge Basic Auth.
 | `dev_shared`       | `admin`            | `unlimited`     | Everything (admin, `<no_password/>` + loopback/bridge networks)                                                                                                                                                                                                              | Dev laptops (one shared cert-gated user)                                                                 |
 | `galexie`          | `write_no_ddl`     | `high_write`    | Nothing (empty `<grants/>`, task 0591): Galexie writes to S3 only and never queries ClickHouse                                                                                                                                                                               | ECS Galexie task definition only (service at 0 tasks); Galexie on `ch-prod-01` holds no CH cert          |
 | `api_reader`       | `read_only`        | `unlimited`     | SELECT on `default.*` and `prices.*` (inline `<grants>`, task 0591)                                                                                                                                                                                                          | Lambda API (read-heavy)                                                                                  |
-| `ingestion_writer` | `write_no_ddl`     | `high_write`    | SELECT, INSERT on `default.*` (inline `<grants>`, task 0591)                                                                                                                                                                                                                 | Lambda Ingestion and the enrichment worker Lambda                                                        |
+| `ingestion_writer` | `write_no_ddl`     | `high_write`    | SELECT, INSERT on `default.*` (inline `<grants>`, task 0591)                                                                                                                                                                                                                 | Lambda Ingestion or the indexer on `ch-prod-01` (task 0694); the enrichment worker Lambda                |
 | `dev_read`         | `read_only`        | `dev_read`      | SELECT on `default.*`, `prices.*`, `testnet.*`, `system.*` (inline `<grants>`, tasks 0591, 0553)                                                                                                                                                                             | Teammate read-only mTLS cert                                                                             |
 | `prices_writer`    | `prices_write_ddl` | `prices_write`  | SELECT, INSERT, OPTIMIZE + ALTER DELETE on `prices.*`; SELECT on `system.parts` / `system.mutations` / `system.view_refreshes` ; SELECT on `default.soroban_events` / `default.soroban_contracts` only (inline `<grants>`; 0314 + 0477 self-monitoring, 0569 coverage sweep) | prices-api ingestion (separate service, task 0063)                                                       |
 | `prices_reader`    | `read_only`        | `prices_read`   | SELECT on `prices.*` only (inline `<grants>`)                                                                                                                                                                                                                                | prices-api / BE LP-analytics `price_usd_series` JOIN                                                     |
@@ -178,6 +178,16 @@ Galexie on `ch-prod-01` presents to IAM Roles Anywhere for its S3 credentials
 (its key is generated on the box and never leaves it), and
 `indexer-box-production`, the indexer's on the same box (task 0692). Both are
 AWS identities, not ClickHouse ones, and need no entry in the map.
+
+**The indexer on the box reaches ClickHouse without Caddy** (task 0694). Its
+container is on the Compose network `app_default` and calls
+`http://clickhouse:8123` as `ingestion_writer`. That user has
+`<no_password/>` and is admitted from `172.30.0.0/16`, which is that network:
+the same rule Caddy's forwarded requests pass. ClickHouse therefore accepts
+any password; `serve` refuses an empty one, so the compose file sets a
+placeholder. The rule admits every proxy-trust user from there, `dev_shared`
+(admin) included, so a container on that network can be anyone: only our own
+code that serves nobody belongs on it (Galexie and stellar-x402 are kept off).
 
 > `lambda-partition-<env>` and `lambda-migration-<env>` were retired in task
 > 0241: the partition + migration Lambdas were removed, and their CH users
