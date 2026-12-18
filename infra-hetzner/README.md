@@ -17,6 +17,7 @@ infra-hetzner/
 
 (at repo root)
 docker-compose.prod.yml      ← Production overlay over the dev compose file
+docker-compose.ingestion.yml ← The explorer's indexer, a project of its own
 
 (in crates/db-clickhouse/)
 config.d/memory.xml          ← Production memory tuning
@@ -452,6 +453,11 @@ facilitator with its OpenBao and Postgres.
    done
    ```
 
+   While production's indexer runs on the box (`indexerBox.live` in
+   `infra/envs/production.json`), take `production-soroban-explorer-indexer`
+   out of the list: resuming it would start a second indexer. Leave the one on
+   the box running: it retries until ClickHouse is back.
+
    This is for noise, not for data: the indexers resume from their cursors
    and prices from its ClickHouse cursor. Without the pause every doorbell
    fails while ClickHouse is down, `*-indexer-failures` and
@@ -512,7 +518,10 @@ rules. Each one recovers when its side is back. The two stall pages come about
    Done when `uname -r` matches the newest `vmlinuz-*`. A reboot restarts
    every process, so the libraries need no check of their own.
 
-4. **Resume** the consumers: the loop from Before step 4 with `--enabled`.
+4. **Resume** the consumers: the same list, the loop from Before step 4 with
+   `--enabled`. An indexer on the box came back by itself (`docker ps`). If
+   not, in `/srv/app`:
+   `docker compose -f docker-compose.ingestion.yml up -d --force-recreate indexer`.
    Then watch `production-ingestion-stall`, `testnet-ingestion-stall` and
    `prices-production-ledger-processor-lag` go back to OK, check that
    `prices-ingest-dlq-production` and the explorer's DLQs are empty, and run
@@ -847,6 +856,133 @@ request from the box, keys on stdin:
 sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" | curl -sS -K - --aws-sigv4 aws:amz:us-east-1:s3 http://127.0.0.1:7070/stellar-ledger-data?max-keys=5'
 ```
 
+### Indexer on the box (task 0694)
+
+`docker-compose.ingestion.yml` runs the explorer's indexer (`serve`) beside
+ClickHouse; role `ingestion` installs it. It and the Lambda
+`production-soroban-explorer-indexer` must **never run together**: they would
+race the cursor, and neither notices the other. Two switches say which one
+runs:
+
+| Switch                                            | Off (default)                                | On                                                                             |
+| ------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `indexer_box_running` in `inventory.ini`          | the role installs files and starts nothing   | the role starts the container, after checking that the Lambda's mapping is off |
+| `indexerBox.live` in `infra/envs/production.json` | Compute leaves the Lambda's mapping as it is | Compute deploys the mapping disabled                                           |
+
+`false` in either does not stop what already runs. On your machine, for the
+commands below:
+
+```bash
+export AWS_REGION=eu-central-1 AWS_PROFILE=<your admin profile>
+F=production-soroban-explorer-indexer
+mapping() { aws lambda list-event-source-mappings --function-name $F --query 'EventSourceMappings[].[UUID,State]' --output text; }
+cursor() { ssh deploy@<ch-prod-01-ip> 'docker exec app-clickhouse-1 clickhouse-client -q "SELECT max(sequence), max(closed_at), now() FROM ledgers"'; }
+```
+
+**Prepare** (changes nothing that runs):
+
+1. Release with a Compute tag. Its run's summary, "Indexer image", has the
+   digest: the box then runs the Lambda's commit.
+2. Put that digest in `docker-compose.ingestion.yml` by pull request, then
+   install it: `ansible-playbook -i inventory.ini site.yml --tags ingestion`,
+   with `indexer_box_running=false`.
+3. On the box, pull the image and check both ways out of the container. Expect
+   `1` (AWS gave a session; nothing of it is printed) and `clickhouse ok`:
+
+   ```bash
+   cd /srv/app && docker compose -f docker-compose.ingestion.yml pull indexer
+   docker compose -f docker-compose.ingestion.yml run --rm -T --entrypoint /bin/bash indexer -c \
+     '/etc/indexer-box/credential-process | grep -c Expiration; timeout 5 bash -c "</dev/tcp/clickhouse/8123" && echo clickhouse ok'
+   ```
+
+**Cut over** (aim for under 8 minutes from step 2 to step 4):
+
+1. Start healthy: `production-ingestion-stall` is OK, `cursor` is seconds
+   behind, and no deploy, backfill or reboot is under way.
+2. Turn the Lambda off and wait until `mapping` says `Disabled`:
+
+   ```bash
+   aws lambda update-event-source-mapping --uuid "$(mapping | cut -f1)" --no-enabled --query State --output text
+   ```
+
+3. Nothing writes any more: `cursor` twice, 30 seconds apart, gives the same
+   `max(sequence)`. An invocation already under way finishes first; one that
+   was catching up can take minutes.
+4. Set `indexer_box_running=true` in `inventory.ini` and run
+   `ansible-playbook -i inventory.ini site.yml --tags ingestion`, with the
+   `AWS_PROFILE` above. The role asks AWS for the mapping and stops if it is
+   not `Disabled`.
+5. The service continues from `max(sequence)`; it takes no start ledger.
+   Check:
+
+   - `docker logs --since 2m ingestion-indexer-1` on the box has the line
+     `indexer serve — starting`, then no `ERROR`;
+   - `cursor` moves and is seconds behind;
+   - the continuity query in [`docs/runbooks/health.md`](../docs/runbooks/health.md)
+     answers 0;
+   - `IngestionLagSeconds` has a point for every minute, below 60:
+
+     ```bash
+     aws cloudwatch get-metric-statistics --namespace SorobanBlockExplorer/Indexer \
+       --metric-name IngestionLagSeconds --dimensions Name=Environment,Value=production \
+       --start-time "$(date -u -d '-15 min' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" \
+       --period 60 --statistics Maximum --output text
+     ```
+
+6. Merge and deploy `indexerBox.live: true` soon after, so that the code says
+   where the indexer runs. Then watch for a few days.
+
+**The stall alarm meanwhile.** `production-ingestion-stall` wants three bad
+minutes in a row. While nothing writes there is no data at all, and that paged
+only about 9 minutes after the last point (2026-12-07 and 12-11). After that
+the lag of the catch-up counts: a 12-minute gap kept it over 60 s for about 4
+more minutes. So a switch under 8 minutes should page nobody, and a longer one
+pages once and clears by itself (ADR 0054 rule 4). The service sends the metric
+every 15 s, stamped with its minute, so each minute has data as under the
+Lambda.
+
+**Roll back** (the Lambda resumes from the same cursor, as long as Galexie
+still writes to S3):
+
+1. Save the log and **remove** the container, do not only stop it: a stopped
+   one is started by nobody's decision on the next `up`, and after a reboot it
+   points at a network that is gone.
+
+   ```bash
+   cd /srv/app && docker logs ingestion-indexer-1 > ~/indexer-$(date -u +%FT%H%MZ).log 2>&1
+   docker compose -f docker-compose.ingestion.yml rm -sf indexer   # up to 130 s: it finishes its file
+   ```
+
+2. Set `indexer_box_running=false` in `inventory.ini`.
+3. `cursor` twice, as above: nothing writes.
+4. Turn the Lambda on, and check as in step 5 (its log is in CloudWatch):
+
+   ```bash
+   aws lambda update-event-source-mapping --uuid "$(mapping | cut -f1)" --enabled --query State --output text
+   ```
+
+   The queue kept a doorbell for every ledger meanwhile, about 17,000 a day.
+   They carry no data and the first one catches up, so after more than a day
+   `aws sqs purge-queue` on `production-ledger-ingest`, just before this step,
+   saves the empty runs.
+
+5. If `indexerBox.live: true` was deployed, set it back to `false` before the
+   next Compute deploy.
+
+**While the indexer runs here**, what used to be done to the Lambda changes:
+
+- **A new version** is a new digest in `docker-compose.ingestion.yml` and
+  `--tags ingestion`; a Compute deploy no longer ships it. That includes a
+  `stellar-xdr` bump before a protocol vote.
+- **After an `ALTER`** on a table it writes:
+  `docker compose -f docker-compose.ingestion.yml restart indexer` (it caches
+  the table's columns, like the Lambda).
+- **To pause it** (a backfill that needs it stopped): `rm -sf indexer`, and
+  `--tags ingestion` to resume.
+- **Logs** are `docker logs ingestion-indexer-1`, 500 MB of them.
+  `production-indexer-failures` reads the Lambda's log group and stays quiet;
+  `production-ingestion-stall` is the alarm that covers this.
+
 ### Logs
 
 | What              | Where                                               |
@@ -854,6 +990,7 @@ sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCE
 | Caddy access      | `docker logs caddy` (JSON, structured)              |
 | CH server         | `docker logs clickhouse` + `/srv/clickhouse-logs/`  |
 | Sidecar init      | `docker logs db-clickhouse-init`                    |
+| Indexer (if here) | `docker logs ingestion-indexer-1` (JSON)            |
 | Backup cron       | `/var/log/ch-backup.log` (rotated weekly, 26 weeks) |
 | fail2ban / ufw    | `journalctl -u fail2ban -u ufw`                     |
 | versitygw cleanup | `/var/log/versitygw-cleanup.log` (a line a run)     |

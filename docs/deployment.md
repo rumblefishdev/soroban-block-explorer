@@ -413,7 +413,8 @@ Old hashed assets pile up at about 1.3 MB per build. Nothing prunes them.
     Pass `--region` — the function lives in `eu-central-1`, and a shell
     defaulting elsewhere answers `ResourceNotFoundException`. Confirm with a
     fresh `DESCRIBE` in `system.query_log` and `max(sequence)` on `ledgers`
-    advancing. A `make deploy-production-compute` recycles too.
+    advancing. A `make deploy-production-compute` recycles too. An indexer on
+    the box (`indexerBox.live`) caches it the same way: restart its container.
 
 - **Soroban-AMM (task 0374): DDL BEFORE the indexer, or ingest stops.** The
   clickhouse-rs 0.15 client refuses an insert when the target table still has
@@ -758,10 +759,12 @@ is safe and fully reversible. Pick by how long the pause needs to last:
 
   (enrichment worker: `production-soroban-explorer-enrichment-worker`.)
 
-  > ⚠️ **Not durable.** `production.json` still says `concurrency: 1`, so
-  > the **next `make deploy-production-compute` re-enables the ESM** (CDK
-  > reconciles it back to `enabled`). Use this for a short, watched pause —
-  > not to park a worker across deploys.
+  > ⚠️ **Not durable.** The pause is not in code. A Compute deploy that
+  > leaves the mapping's own template alone does not touch it: CloudFormation
+  > called no `UpdateEventSourceMapping` in 90 days and 40 production Compute
+  > deploys (CloudTrail, 2026-12-18; none of them met a paused mapping). One
+  > that changes or replaces the mapping may **re-enable the ESM**. Use this
+  > for a short, watched pause — not to park a worker across deploys.
 
 - **Durable — set concurrency to `0` + redeploy Compute.** Puts the paused
   state in code so it survives future deploys. The ESM is created **only
@@ -772,6 +775,13 @@ is safe and fully reversible. Pick by how long the pause needs to last:
 
   Set back to `1` + redeploy to resume. **A redeploy alone does not toggle
   this** — the `production.json` value is the switch.
+
+**The indexer on `ch-prod-01` (task 0694).** With `indexerBox.live: true` in
+`production.json` the indexer is a container on the box and the Lambda's ESM is
+deployed disabled. Nothing above then ships, pauses or recycles the indexer,
+and enabling the ESM would start a second one. Deploying it, moving it there
+and back: [Indexer on the
+box](../infra-hetzner/README.md#indexer-on-the-box-task-0694).
 
 ### Galexie (live ingestion) — Ingestion stack
 

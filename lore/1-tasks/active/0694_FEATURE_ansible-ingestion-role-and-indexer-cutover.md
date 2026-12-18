@@ -29,12 +29,16 @@ the plan (readers first, 2026-12-16).
 
 ## Current state
 
-- Next: ready to start for the indexer: 0692's role is on the box and 0693's
-  first image is on GHCR. The processor part waits for stellar-prices-api
-  (0367, then its processor as a service).
-- In force: never the Lambda and the service at once. The processor never
-  runs on the box while Galexie writes S3: it re-reads each file 6–7×, ~50–58
-  USD a month of egress; it starts with Galexie's switch (0691).
+- Written, nothing in production changed: the role's container, the two
+  switches, the cutover and rollback (`infra-hetzner/README.md`, "Indexer on
+  the box"). The Lambda is still production's indexer.
+- Next, each needs the user's go: merge; a release with a Compute tag; a PR
+  with that release's digest; `--tags ingestion` on the box and the README's
+  two checks from inside the container; the cutover; `indexerBox.live: true`.
+- In force: never the Lambda and the service at once. The processor part
+  waits for stellar-prices-api (0367, then its processor as a service) and
+  never runs on the box while Galexie writes S3: it re-reads each file 6–7×,
+  ~50–58 USD a month of egress; it starts with Galexie's switch (0691).
 
 ## Implementation Plan
 
@@ -56,11 +60,49 @@ switch window (0691), reading the box store, with its own cursor and alarms.
 
 ## Acceptance Criteria
 
-- [ ] The role runs the indexer; the processor added in Galexie's switch
-      window (0691), once its image exists
+- [ ] The role runs the indexer (written, `--check` on the box clean, not
+      started); the processor added in Galexie's switch window (0691), once
+      its image exists
 - [ ] Explorer indexer on the box for a few days, no gap, no lag alarm
-- [ ] Rollback written in `infra-hetzner/README.md`
-- [ ] **Docs updated** — `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`,
-      `docs/architecture/infrastructure/infrastructure-overview.md`
+- [x] Rollback written in `infra-hetzner/README.md`
+- [x] **Docs updated** — `indexing-pipeline-overview.md`,
+      `infrastructure-overview.md`, `security/clickhouse-rbac.md`;
+      also `docs/deployment.md`, `docs/backfills.md`, `docs/runbooks/health.md`
 - [ ] **API types regenerated** — N/A — nothing under `crates/api/**`,
       `Cargo.{toml,lock}` or `libs/api-types/**`.
+
+## Design Decisions
+
+### Emerged
+
+1. **On ClickHouse's network, with a placeholder password.**
+   `ingestion_writer` has no password and is admitted from `172.30.0.0/16`,
+   `app_default`. The same network admits `dev_shared`, an admin. Accepted for
+   the indexer (no port, reads only our bucket); a network of its own needs an
+   ACL change and a ClickHouse recreate. 0695's worker fetches URLs that
+   issuers choose, so it decides for itself: its fetchers take https only,
+   while ClickHouse on this network speaks plain HTTP.
+2. **Two switches, off by default.** `indexer_box_running` (inventory) starts
+   the container, and the role first asks AWS that the Lambda's mapping is
+   off. `indexerBox.live` (`production.json`) makes Compute deploy the mapping
+   disabled. Off, the template is as before: an explicit `Enabled: true` would
+   be a change, and deploying it would turn on a mapping paused by hand.
+3. **`rm -sf` on rollback, not `stop`.** Left stopped, the container keeps the
+   id of a network that the next reboot remakes, and does not start again
+   (reproduced locally). Left running, it survives the stack's down and up.
+
+## Findings
+
+- **"The next Compute deploy re-enables the ESM" was not what happens.** In 90
+  days of CloudTrail CloudFormation made no `UpdateEventSourceMapping` over 40
+  production Compute deploys; the last change is the hand one of 2026-12-07. No
+  deploy met a disabled mapping, so the docs now say "may", and only for a
+  deploy that changes the mapping.
+- **Stall alarm.** No data pages about 9 minutes after the last point
+  (2026-12-07, 12-11); a 12-minute gap kept the lag over 60 s for about 4
+  minutes. A switch under 8 minutes should not page. Metrics sent every 15 s
+  cannot page falsely: the alarm needs three bad minutes and each has data.
+- **"Planned reboot" would have started a second indexer**: its resume loop
+  enables the Lambda's mapping. Corrected in the README.
+- The protocol watch compares the Lambda's `STELLAR_XDR_MAJOR`, not the box's
+  image: after the cutover it can pass while the box is behind. For 0696.
