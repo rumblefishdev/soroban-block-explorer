@@ -2,9 +2,9 @@
 id: '0666'
 title: 'Runbook: the internal CA, client certificates and mTLS on ch-prod-01'
 type: DOCS
-status: active
+status: completed
 related_adr: []
-related_tasks: ['0227', '0239', '0253', '0661', '0687', '0692']
+related_tasks: ['0227', '0239', '0253', '0661', '0687', '0692', '0700']
 tags: [infra, mtls, security, docs, priority-medium, effort-small]
 links: []
 history:
@@ -24,6 +24,13 @@ history:
       domain. The 0692 playbook run failed on a README that sent the operator
       to a shared-vault entry that does not exist, so every such reference in
       the repo is fixed too.
+  - date: '2026-12-18'
+    status: completed
+    who: stkrolikiewicz
+    note: >
+      Two stacked PRs: the runbook (1 new file, ~1080 lines) and the
+      references (15 files: 2 READMEs, 5 docs, 4 Ansible files, 2 CA
+      scripts, 2 lore tasks). Tooling bugs spawned as 0700.
 ---
 
 # Runbook: the internal CA, client certificates and mTLS on ch-prod-01
@@ -43,11 +50,7 @@ every secret is in AWS Secrets Manager.
 - Done: the runbook (PR 1) and the references (PR 2, on top of PR 1).
   Facts checked against develop on 2026-12-18, the box, Roles Anywhere,
   stellar-x402 and soroban-infrastructure; `site.yml --syntax-check` passes.
-- Next: review and merge of both, then archive this task. Docs only: no
-  deploy needed.
-- Found: the tooling bugs in the runbook's "Known issues" (e.g.
-  `--tags caddy_reload` never renders the map; `--tags galexie` installs the
-  newest-named cert without checking its key) are left for a separate task.
+- Next: nothing here; docs only, no deploy. The tooling bugs are 0700.
 - In force: the operator env is `soroban/production/operator/env`, sourced
   fresh for every run; the CA key `soroban/production/ca/key`; the deploy
   SSH key `soroban/production/ops/deploy-ssh-key` (eu-central-1, account
@@ -100,3 +103,37 @@ fetch from Secrets Manager.
       where the CA key and the operator env live; the system's shape is
       unchanged.
 - [x] **API types regenerated** — N/A — no `crates/api/**` change.
+
+## Design Decisions
+
+### From Plan
+
+1. **The runbook is the procedure; READMEs point to it.** The CA README
+   keeps its overview and the sections the Ansible roles' messages name.
+
+### Emerged
+
+2. **Two stacked PRs** (runbook, then references) to keep each reviewable.
+3. **No saved env file.** Every run sources the secret fresh; an edit goes
+   through a `mktemp` file, written back only if the secret's version is
+   unchanged, then shredded.
+4. **Three more CA consumers documented**: the box's two Roles Anywhere
+   identities and x402's metrics agent and monitoring VM (found in Roles
+   Anywhere and soroban-infrastructure); a CA rotation now lists every copy
+   of `ca.crt`.
+5. **"Adding/Removing a developer" in `infra-hetzner/README.md` became
+   pointers** to the runbook: their steps defaulted to `dev_shared` and
+   handed keys over.
+6. **`--tags caddy_reload` left in `clickhouse-rbac.md` and the live-tail
+   runbook**: a tooling bug, out of scope (0700).
+
+## Issues Encountered
+
+- The lore MCP tools fail from a session folder without `lore/`; the
+  session files were set by hand in the worktree.
+- This task file matched its own grep criterion; reworded to name no vault.
+- ID 0699 was taken by another session's uncommitted task, so 0700.
+
+## Future Work
+
+- 0700: the tooling bugs in the runbook's "Known issues".

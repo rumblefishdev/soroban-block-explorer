@@ -1041,6 +1041,8 @@ They are not internal-CA problems; this table only says whose they are. As of
 
 ## Known issues in the tooling (as of 2026-11-06)
 
+Task 0700 tracks the fixes; until then, use the workaround in each item.
+
 - **`--tags caddy_reload` fails before it renders the map.** "Record Caddyfile
   checksum" reads a variable set by the task before it, which carries only the
   `app` tag and so does not run. With `--tags users,caddy_reload` the SSH
