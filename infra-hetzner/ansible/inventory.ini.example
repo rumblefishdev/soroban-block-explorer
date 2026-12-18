@@ -42,4 +42,4 @@ galexie_start_ledger=65924290
 indexer_box_trust_anchor_arn=REPLACE_WITH_TrustAnchorArn
 indexer_box_profile_arn=REPLACE_WITH_ProfileArn
 indexer_box_role_arn=REPLACE_WITH_RoleArn
-indexer_box_running=false
+indexer_box_running=true
