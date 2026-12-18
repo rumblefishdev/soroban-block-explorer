@@ -112,6 +112,8 @@ export interface EnvironmentConfig {
   readonly galexieBox?: BoxRoleConfig;
   /** The indexer's `serve` on ch-prod-01 (task 0692). Unset = no stack. */
   readonly indexerBox?: BoxRoleConfig;
+  /** The enrichment worker's `serve` on ch-prod-01 (task 0695). Unset = no stack. */
+  readonly enrichmentBox?: BoxRoleConfig;
 
   // API Gateway (consumed by ApiGatewayStack)
 

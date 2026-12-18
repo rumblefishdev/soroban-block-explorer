@@ -7,11 +7,15 @@ const galexieBox = {
   boxIpParameter: '/soroban/production/ch-ip',
 };
 
-it('two box roles with their own CNs pass', () => {
+it('box roles with their own CNs pass', () => {
   expect(
     boxRoleErrors({
       galexieBox,
       indexerBox: { ...galexieBox, certificateCn: 'indexer-box-production' },
+      enrichmentBox: {
+        ...galexieBox,
+        certificateCn: 'enrichment-box-production',
+      },
     })
   ).toEqual([]);
 });
@@ -20,6 +24,15 @@ it('two box roles with their own CNs pass', () => {
 it("a CN shared with Galexie's role is an error", () => {
   expect(boxRoleErrors({ galexieBox, indexerBox: galexieBox })).toEqual([
     expect.stringContaining('indexerBox.certificateCn'),
+  ]);
+});
+
+it("a CN shared with the indexer's role is an error", () => {
+  const indexerBox = { ...galexieBox, certificateCn: 'indexer-box-production' };
+  expect(boxRoleErrors({ indexerBox, enrichmentBox: indexerBox })).toEqual([
+    expect.stringContaining(
+      "enrichmentBox.certificateCn must differ from indexerBox's"
+    ),
   ]);
 });
 

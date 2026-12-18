@@ -295,8 +295,9 @@ individual client cert.
 A CA-level rotation invalidates every existing client certificate
 and is a planned, scheduled operation, with x402 and prices-api in
 the same window. Every copy of `ca.crt` changes with it, the Roles
-Anywhere trust anchors of `Explorer-production-GalexieBox` and
-`Explorer-production-IndexerBox` included (they take it at synth).
+Anywhere trust anchors of `Explorer-production-GalexieBox`,
+`Explorer-production-IndexerBox` and `Explorer-production-EnrichmentBox`
+included (they take it at synth).
 Follow the runbook's
 ["Planned CA rotation"](../../docs/runbooks/internal-ca-and-certificates.md#planned-ca-rotation).
 

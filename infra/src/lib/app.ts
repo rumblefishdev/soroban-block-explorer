@@ -10,6 +10,7 @@ import { IngestionStack } from './stacks/ingestion-stack.js';
 import { ObservabilityStack } from './stacks/observability-stack.js';
 import { CloudWatchStack } from './stacks/cloudwatch-stack.js';
 import { GalexieBoxStack } from './stacks/galexie-box-stack.js';
+import { EnrichmentBoxStack } from './stacks/enrichment-box-stack.js';
 import { IndexerBoxStack } from './stacks/indexer-box-stack.js';
 
 export interface CreateAppOptions {
@@ -78,6 +79,10 @@ export function createApp({
   // The indexer's serve on ch-prod-01 (task 0692): its own Roles Anywhere role.
   if (config.indexerBox) {
     new IndexerBoxStack(app, `${prefix}-IndexerBox`, { env, config });
+  }
+  // The enrichment worker's serve on ch-prod-01 (task 0695): its own role.
+  if (config.enrichmentBox) {
+    new EnrichmentBoxStack(app, `${prefix}-EnrichmentBox`, { env, config });
   }
 
   // Edge protection is Cloudflare on the API hostname only (ADR 0048, task
