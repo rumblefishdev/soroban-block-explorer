@@ -4,8 +4,8 @@
  * on the gateway.
  *
  * Testnet only: testnet data for testnet USDC. Pubnet is stage 2 (0682's
- * Future Work); it needs the facilitator's API key and one deadline for the
- * whole paid request, and neither exists yet.
+ * Future Work); it needs one deadline for the whole paid request, which does
+ * not exist yet.
  */
 export interface X402Config {
   /** The Stellar account that is paid. The service holds no key for it. */
@@ -13,6 +13,14 @@ export interface X402Config {
   readonly network: 'stellar:testnet' | 'stellar:pubnet';
   /** USD for one request, as a decimal: `"0.001"`. */
   readonly priceUsd: string;
+  /**
+   * The name of the Secrets Manager secret that holds our API key for the
+   * facilitator, as plain text, e.g. `soroban/testnet/x402/api-key`. Created by
+   * hand and before this is set: a deploy that names a missing secret fails.
+   * Unset = the Lambda sends no key. After the value changes, raise
+   * `SECRETS_REVISION` in `compute-stack.ts`.
+   */
+  readonly apiKeySecretName?: string;
 }
 
 const TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
@@ -27,7 +35,8 @@ export function x402Errors(x402: unknown, passphrase: string): string[] {
   if (x402 === null || typeof x402 !== 'object') {
     return [`x402 must be an object or absent, got: ${JSON.stringify(x402)}`];
   }
-  const { payTo, network, priceUsd } = x402 as Partial<X402Config>;
+  const { payTo, network, priceUsd, apiKeySecretName } =
+    x402 as Partial<X402Config>;
   const errors: string[] = [];
   if (!isAccountAddress(payTo)) {
     errors.push(
@@ -58,6 +67,12 @@ export function x402Errors(x402: unknown, passphrase: string): string[] {
       `x402.priceUsd must be a positive decimal with at most 7 decimals, ` +
         `as a string, got: ${JSON.stringify(priceUsd)}`
     );
+  }
+  if (
+    apiKeySecretName !== undefined &&
+    (typeof apiKeySecretName !== 'string' || !apiKeySecretName.trim())
+  ) {
+    errors.push(`x402.apiKeySecretName must be a secret's name or absent.`);
   }
   return errors;
 }

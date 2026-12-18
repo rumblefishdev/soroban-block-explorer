@@ -6,9 +6,13 @@ const PUBNET: &str = "Public Global Stellar Network ; September 2015";
 
 #[test]
 fn without_an_account_to_pay_there_are_no_settings() {
-    assert!(Settings::read("", "", TESTNET, "", "").unwrap().is_none());
     assert!(
-        Settings::read("  ", "stellar:testnet", TESTNET, "", "")
+        Settings::read("", "", TESTNET, "", "", "")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        Settings::read("  ", "stellar:testnet", TESTNET, "", "", "")
             .unwrap()
             .is_none()
     );
@@ -16,7 +20,7 @@ fn without_an_account_to_pay_there_are_no_settings() {
 
 #[test]
 fn unset_values_take_the_testnet_defaults() {
-    let settings = Settings::read(PAY_TO, "", TESTNET, "", "")
+    let settings = Settings::read(PAY_TO, "", TESTNET, "", "", "")
         .unwrap()
         .unwrap();
 
@@ -27,6 +31,22 @@ fn unset_values_take_the_testnet_defaults() {
         "https://x402-facilitator.sorobanscan.com"
     );
     assert_eq!(settings.price_usd, "0.001");
+    assert_eq!(settings.api_key, None);
+}
+
+#[test]
+fn an_empty_api_key_is_unset_and_debug_never_shows_a_set_one() {
+    let read = |key: &str| Settings::read(PAY_TO, "", TESTNET, "", "", key);
+
+    assert_eq!(read(" \n").unwrap().unwrap().api_key, None);
+
+    let settings = read("test-key\n").unwrap().unwrap();
+    assert_eq!(settings.api_key.as_deref(), Some("test-key"));
+    let shown = format!("{settings:?}");
+    assert!(!shown.contains("test-key"), "{shown}");
+
+    let error = read("test-key\nsecond-line").unwrap_err();
+    assert!(!error.contains("test-key"), "{error}");
 }
 
 #[test]
@@ -40,10 +60,10 @@ fn data_of_one_network_is_never_sold_for_the_others_usdc() {
         ("stellar:testnet", ""),
         ("stellar:mainnet", PUBNET),
     ] {
-        let read = Settings::read(PAY_TO, network, passphrase, "", "");
+        let read = Settings::read(PAY_TO, network, passphrase, "", "", "");
         assert!(read.is_err(), "{network:?} with {passphrase:?}");
     }
-    let pubnet = Settings::read(PAY_TO, "stellar:pubnet", PUBNET, "", "")
+    let pubnet = Settings::read(PAY_TO, "stellar:pubnet", PUBNET, "", "", "")
         .unwrap()
         .unwrap();
     assert_eq!(pubnet.network, Network::Pubnet);

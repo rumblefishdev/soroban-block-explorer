@@ -574,6 +574,7 @@ fn selling(url: &str) -> AppConfig {
             network: stellar_x402::Network::Testnet,
             facilitator_url: url.to_string(),
             price_usd: "0.001".to_string(),
+            api_key: None,
         }),
         ..test_config()
     }
@@ -712,4 +713,51 @@ async fn a_facilitator_outage_costs_the_paid_routes_only() {
         StatusCode::INTERNAL_SERVER_ERROR
     );
     assert_eq!(status_of(&app, "/health").await, StatusCode::OK);
+}
+
+/// The `Authorization` header `/verify` got when a buyer paid.
+async fn authorization_sent(api_key: Option<&str>) -> Option<String> {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    let facilitator = facilitator().await;
+    // Refused, so the handler, which needs ClickHouse, does not run.
+    wiremock::Mock::given(wiremock::matchers::path("/verify"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "isValid": false, "invalidReason": "test" })),
+        )
+        .expect(1)
+        .mount(&facilitator)
+        .await;
+    let mut config = selling(&facilitator.uri());
+    config.x402.as_mut().unwrap().api_key = api_key.map(str::to_string);
+    let app = test_app_with(&config);
+
+    let request = Request::builder().uri(PAID_TRANSACTION);
+    let unpaid = answer_to(&app, request.body(Body::empty()).unwrap()).await;
+    let terms = STANDARD
+        .decode(unpaid.headers()["payment-required"].as_bytes())
+        .unwrap();
+    let terms: Value = serde_json::from_slice(&terms).unwrap();
+    let payment = serde_json::json!({
+        "x402Version": 2, "accepted": terms["accepts"][0], "payload": {}
+    });
+    let request = Request::builder()
+        .uri(PAID_TRANSACTION)
+        .header("PAYMENT-SIGNATURE", STANDARD.encode(payment.to_string()));
+    answer_to(&app, request.body(Body::empty()).unwrap()).await;
+
+    let asked = facilitator.received_requests().await.unwrap();
+    let verify = asked.iter().find(|r| r.url.path() == "/verify").unwrap();
+    let header = verify.headers.get("authorization")?;
+    Some(header.to_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn the_facilitator_gets_the_api_key_only_when_one_is_set() {
+    assert_eq!(
+        authorization_sent(Some("test-key")).await.as_deref(),
+        Some("Bearer test-key")
+    );
+    assert_eq!(authorization_sent(None).await, None);
 }
