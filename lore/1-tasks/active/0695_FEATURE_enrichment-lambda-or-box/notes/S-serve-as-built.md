@@ -15,6 +15,10 @@ history:
     status: developing
     who: stkrolikiewicz
     note: 'Review of PR 825: pause, stellar.toml cache, panic; how it reaches ClickHouse.'
+  - date: '2026-12-18'
+    status: developing
+    who: stkrolikiewicz
+    note: 'The image, built by the release workflow beside the indexer image.'
 ---
 
 # serve as built
@@ -35,6 +39,12 @@ history:
   against a stand-in SQS endpoint; 2 new for `acknowledge`) plus the 2
   `#[ignore]` smoke tests, 6 for the Lambda glue; 3 new for the SEP-1 client
   in `enrichment-shared`; 4 for the stack, 1 more in `box-roles.test.ts`.
+- The image: `crates/Dockerfile` (0693's, moved from `crates/indexer/`) takes
+  the crate as a build argument, and the job `indexer-image` of
+  `deploy-production.yml`, now `box-images`, runs once per crate. Package
+  `ghcr.io/rumblefishdev/soroban-block-explorer/enrichment-worker`; the same
+  tags, triggers and public package as the indexer's (0693,
+  `S-image-as-built.md`). The dispatch input is now `box_images`.
 
 ## Design Decisions
 
@@ -84,6 +94,13 @@ history:
 13. **`Sep1Error::HttpStatus`, for every user of the SEP-1 client.** A host
     answering 101, 600 or 999 panicked it, in the Lambda and the API too; now
     it is a permanent error, as in the NFT client.
+14. **One Dockerfile for both services.** They need the same runtime (the
+    `credential-process` script, the mounted helper) and the same pinned
+    compiler, so two files would have to be kept equal by hand.
+15. **One job per image, on its own runner.** Two builds in one job would
+    share no compiled dependency (two `docker build`s, no layer in common
+    after the crate's name) and double its time. A dispatch builds both: an
+    image nobody pins costs nothing.
 
 ## The check on real messages (2026-12-18)
 
@@ -117,6 +134,17 @@ replaced by the stand-in's address; visibility timeout 20 or 30 s):
 | a host answering 999                                   | process ends, exit code 101     | empty row, next message worked |
 | the same host with the SEP-1 client still panicking    | -                               | DLQ after 3, next one worked   |
 
+The image (linux/amd64 under Rosetta, 117 MB), run as it will be on the box:
+root, read-only, `--memory 128m`, ClickHouse 26.3 with our `init.sql` and
+`users.d` as `ingestion_writer` with a placeholder password, production's RPC
+pool, SQS a stand-in:
+
+- AQUA: `stellar.toml` fetched from aqua.network over TLS, name and icon
+  written, message deleted. An NFT key of a contract without a usable
+  `token_uri`: empty row with the collection's name, message deleted.
+- 19 MiB used; `docker stop` ends it at once with exit 0; without its settings
+  it exits 1 with `ENRICHMENT_QUEUE_URL is not set`.
+
 **Not shown:** real SQS (a test queue would be an AWS write) and its DLQ move
 (only a stand-in's), the Roles Anywhere credentials, a run on the box.
 
@@ -147,8 +175,10 @@ or stops verifying certificates.
 
 ## Left (in order)
 
-1. **Image**, once 0693's indexer image PR is merged: a second image from this
-   crate's `serve` in the same job of `deploy-production.yml`.
+1. **The first image on GHCR**: after the merge, a dispatch from `develop`
+   (`stacks: none`, `box_images: true`) or the next release tag. Check that the
+   new package is public, as the indexer's became. For the cutover pin the
+   image of a release tag.
 2. **0694 (`ingestion` Ansible role)**: the container (`mem_limit: 128m`, 3×
    the Lambda's 42 MiB peak; `stop_grace_period` ≥ 45 s so SIGTERM can finish
    a message), the key in its own directory and the CSR for

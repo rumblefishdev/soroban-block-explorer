@@ -19,6 +19,10 @@ history:
 
 # The image as built
 
+Since 0695 the same Dockerfile and job also build the enrichment worker's
+image: `crates/Dockerfile`, job `box-images`, dispatch input `box_images`.
+Below are the names of the time.
+
 ## Implementation Notes
 
 - **`crates/indexer/Dockerfile`**: the `serve` binary for linux/amd64.

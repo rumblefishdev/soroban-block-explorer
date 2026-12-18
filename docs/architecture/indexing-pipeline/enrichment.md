@@ -117,9 +117,10 @@ Two binaries feed it:
   ClickHouse over plain HTTP on the box's network
   (`CLICKHOUSE_URL`/`USER`/`PASSWORD`/`DATABASE`, all required), AWS
   through the Roles Anywhere role `production-enrichment-box` (receive and
-  delete only). SIGTERM ends it after the current message. Its container
-  belongs to the `ingestion` Ansible role (task 0694); the cutover turns the
-  Lambda's event source mapping off.
+  delete only). SIGTERM ends it after the current message. Its image
+  (`crates/Dockerfile`, as the indexer's) goes to GHCR from the release
+  workflow. Its container belongs to the `ingestion` Ansible role (task 0694);
+  the cutover turns the Lambda's event source mapping off.
 
 ## 3. Enrichment kinds
 

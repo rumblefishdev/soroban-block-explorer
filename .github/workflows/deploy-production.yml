@@ -34,20 +34,21 @@ name: Deploy Production
 #     the same reason.
 #
 #   • `workflow_dispatch` stays for deploys that should not mint a tag.
-#   • The indexer image (task 0693): the `indexer-image` job builds `serve`
-#     for x86_64 beside the deploy and pushes it to GHCR, on the tags that
-#     deploy Compute (plain, `-all`, `-Compute`: they ship the indexer
-#     Lambda, so the image of a tag is the code its Lambda runs). Tagged with
-#     the release tag and the commit SHA; the box pins the digest the job
-#     prints (0694), never a tag. The job does not wait for the deploy, so a
-#     release's image matches its Lambda only if the deploy job succeeded. A
-#     dispatch builds it only when asked (`indexer_image`), and only from
-#     `develop` or `master`; with `stacks: none` and no SPA it deploys nothing,
-#     which is how `develop` gets an image before a release: the `production`
-#     environment admits only `master` and `production-*`, and the image job
-#     does not bind it. The package
-#     (`ghcr.io/rumblefishdev/soroban-block-explorer/indexer`) is public, as
-#     this repository is: never put a secret or a setting into the image.
+#   • The box's images, of the indexer (task 0693) and the enrichment worker
+#     (0695): the `box-images` job builds each crate's `serve` for x86_64
+#     beside the deploy and pushes it to GHCR, on the tags that deploy Compute
+#     (plain, `-all`, `-Compute`: they ship both crates' Lambdas, so the image
+#     of a tag is the code its Lambda runs). Tagged with the release tag and
+#     the commit SHA; the box pins the digest the job prints (0694), never a
+#     tag. The job does not wait for the deploy, so a release's image matches
+#     its Lambda only if the deploy job succeeded. A dispatch builds them only
+#     when asked (`box_images`), and only from `develop` or `master`; with
+#     `stacks: none` and no SPA it deploys nothing, which is how `develop` gets
+#     an image before a release: the `production` environment admits only
+#     `master` and `production-*`, and the image job does not bind it. The
+#     packages (`ghcr.io/rumblefishdev/soroban-block-explorer/<crate>`) are
+#     public, as this repository is: never put a secret or a setting into an
+#     image.
 #   • Safety model:  build → `cdk diff` over ALL stacks → `cdk deploy` the
 #     SELECTED stacks → smoke tests. The diff is deliberately wider than the
 #     deploy: it is the release's drift record, and it is how a change parked
@@ -92,21 +93,21 @@ on:
         description: 'Also build + sync the SPA content (S3 + CloudFront invalidation)'
         type: boolean
         default: false
-      indexer_image:
-        description: 'Build + push the indexer image to GHCR (alone: stacks none, no SPA)'
+      box_images:
+        description: 'Build + push the images for the box to GHCR (alone: stacks none, no SPA)'
         type: boolean
         default: false
 
 # One deploy at a time, in the order the tags were pushed; hence the whole
 # workflow and not the deploy job, whose turn would depend on whose `plan`
 # finished first. GitHub keeps ONE waiting run per group and cancels it when
-# another arrives, so a run for the indexer image alone, which deploys
+# another arrives, so a run for the box's images alone, which deploys
 # nothing, gets a group of its own: in this one it would cancel a release
 # waiting its turn.
 concurrency:
   group: >-
     ${{ inputs.stacks == 'none' && !inputs.deploy_web
-    && format('indexer-image-{0}', github.run_id) || 'deploy-production' }}
+    && format('box-images-{0}', github.run_id) || 'deploy-production' }}
   cancel-in-progress: false
 
 permissions:
@@ -117,8 +118,8 @@ jobs:
   # Resolve WHAT to deploy before spending 15 minutes building it, so a
   # malformed tag fails in seconds rather than after the synth. Both event
   # types land on the same four outputs, which is why every job below reads
-  # `plan` and never `github.event_name`. Its own job, so the indexer image
-  # starts beside the deploy rather than after it.
+  # `plan` and never `github.event_name`. Its own job, so the box's images
+  # start beside the deploy rather than after it.
   plan:
     name: Plan — resolve the deploy scope
     runs-on: ubuntu-24.04
@@ -155,10 +156,10 @@ jobs:
             # with --exclusively. (An `if`, not `[ … ] && …`: under `set -e` a
             # false test as the last statement of a block exits the step.)
             if [ "$stacks" = '--all' ]; then excl=''; fi
-            # `none`: no CDK deploy, e.g. a run for the indexer image alone.
+            # `none`: no CDK deploy, e.g. a run for the box's images alone.
             if [ "$stacks" = 'none' ]; then stacks='' excl=''; fi
             scope="$(printf 'stacks=%s\nexclusively=%s\nweb=%s\nimage=%s\n' \
-              "$stacks" "$excl" '${{ inputs.deploy_web }}' '${{ inputs.indexer_image }}')"
+              "$stacks" "$excl" '${{ inputs.deploy_web }}' '${{ inputs.box_images }}')"
           fi
           echo "$scope" >> "$GITHUB_OUTPUT"
           {
@@ -171,7 +172,7 @@ jobs:
   deploy:
     name: Build + diff + deploy + smoke
     needs: plan
-    # Nothing to deploy on a dispatch for the indexer image alone. Skipped,
+    # Nothing to deploy on a dispatch for the box's images alone. Skipped,
     # the job never meets the `production` environment, which would refuse a
     # dispatch from `develop`.
     if: needs.plan.outputs.stacks != '' || needs.plan.outputs.web == 'true'
@@ -281,11 +282,17 @@ jobs:
           fi
           echo "frontend smoke OK: HTTP ${CODE}"
 
-  # The indexer as a service on the box (task 0693): the `serve` binary's
-  # image, `crates/indexer/Dockerfile`.
-  indexer-image:
-    name: Indexer image → GHCR
+  # The services on the box (tasks 0693, 0695): an image of each crate's
+  # `serve` binary, `crates/Dockerfile`.
+  box-images:
+    name: Box image ${{ matrix.crate }} → GHCR
     needs: plan
+    # Each on its own runner, so the second adds no time to a release, and a
+    # failed build of one does not cancel the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [indexer, enrichment-worker]
     # A release tag, or a dispatch from `develop` or `master`: an image of any
     # other branch would sit in the production package unreviewed.
     if: >-
@@ -303,7 +310,8 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/rumblefishdev/soroban-block-explorer/indexer
+      CRATE: ${{ matrix.crate }}
+      IMAGE: ghcr.io/rumblefishdev/soroban-block-explorer/${{ matrix.crate }}
     steps:
       - uses: actions/checkout@v4
       # No layer cache (`type=gha`): every release changes the sources, so it
@@ -322,17 +330,17 @@ jobs:
           # so a branch name never becomes a tag that moves.
           if [ "$GITHUB_REF_TYPE" = tag ]; then tags+=(-t "$IMAGE:$GITHUB_REF_NAME"); fi
           # The source label links the package to this repository.
-          docker build --platform linux/amd64 -f crates/indexer/Dockerfile \
+          docker build --platform linux/amd64 --build-arg CRATE -f crates/Dockerfile \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             "${tags[@]}" .
           docker push --all-tags "$IMAGE"
           digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
           {
-            echo '### Indexer image'
+            echo "### Box image: $CRATE"
             echo 'Pin the digest on the box (role `ingestion`, 0694), never a tag.'
             echo 'This job does not wait for the deploy: on a release the image is the'
-            echo "code the indexer Lambda runs only if this run's deploy job succeeded."
+            echo "code its Lambda runs only if this run's deploy job succeeded."
             echo '```'
             echo "$digest"
             echo '```'

@@ -9,9 +9,10 @@
 #   web           SPA content only, no CDK deploy
 #   <StackName>   Explorer-production-<StackName>, --exclusively, no SPA
 #
-# `image=true` builds the indexer's image (task 0693) on the tags that deploy
-# Compute: `-all`, `-Compute` and the plain tag. Those ship the indexer
-# Lambda, so the image of a tag is the code its Lambda runs.
+# `image=true` builds the box's images, of the indexer (task 0693) and the
+# enrichment worker (0695), on the tags that deploy Compute: `-all`, `-Compute`
+# and the plain tag. Those ship both Lambdas, so the image of a tag is the code
+# its Lambda runs.
 #
 # Prints the four `key=value` lines the workflow appends verbatim to
 # $GITHUB_OUTPUT. Exits 1 on a tag that does not match the grammar.
@@ -77,7 +78,7 @@ self_check() {
     'stacks=Explorer-production-CloudWatch exclusively=--exclusively web=false image=false'
   check 'production-2026.08.18-1-LedgerBucket' \
     'stacks=Explorer-production-LedgerBucket exclusively=--exclusively web=false image=false'
-  # The indexer ships with Compute, so its image is built with it.
+  # The two Lambdas ship with Compute, so their images are built with it.
   check 'production-2026.08.18-1-Compute' \
     'stacks=Explorer-production-Compute exclusively=--exclusively web=false image=true'
 
