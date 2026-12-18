@@ -28,8 +28,8 @@ The operator running this cutover must be comfortable with:
   in D-4 uses `/dev/shm` tmpfs and is Linux-only).
 - **AWS CLI v2** with credentials for the production account (IAM
   role assumed via SSO or static creds).
-- **`ssh`** to the Hetzner box (`deploy@<hetzner-ip>`) with the keypair
-  recorded in the team password manager.
+- **`ssh`** to the Hetzner box (`deploy@<hetzner-ip>`) with your key in
+  `OPERATOR_SSH_PUBKEYS` or the shared deploy key (below).
 - **`docker exec`** + **`clickhouse-client`** to query the CH instance
   through the running container on the box.
 - **`ansible`** for the Caddy snippet reload in D-5
@@ -47,14 +47,15 @@ Before the cutover begins, confirm the operator has:
 - **AWS production account** — IAM identity with permissions covering
   the 11 stacks in `infra/src/lib/stacks/` (Lambda, S3, Secrets
   Manager, SSM, ECR, CloudFormation, CloudWatch, Route 53, SNS).
-- **Hetzner box** — SSH key on `deploy@<hetzner-ip>` (key location is
-  documented in the team password manager under
-  `soroban-prod / hetzner-deploy-ssh`).
-- **Internal CA key** — stored in the team password manager under
-  `soroban-prod / ca-key`. Required for D-4 cert issuance; never
-  written to persistent storage (only `/dev/shm` tmpfs).
-- **Team password manager** — the team uses 1Password under the
-  `soroban-prod` vault. Cert / SSH / CA material lives there.
+- **Hetzner box** — SSH key on `deploy@<hetzner-ip>` (the shared deploy
+  key is the Secrets Manager secret `soroban/production/ops/deploy-ssh-key`).
+- **Internal CA key** — the Secrets Manager secret
+  `soroban/production/ca/key` (eu-central-1). Required for D-4 cert
+  issuance; never written to persistent storage (only `/dev/shm` tmpfs).
+- **Operator env** — the Secrets Manager secret
+  `soroban/production/operator/env`. The team has no shared password store:
+  every secret above lives in AWS Secrets Manager
+  ([`internal-ca-and-certificates.md`](internal-ca-and-certificates.md#where-things-live)).
 - **Stellar passphrase** — `Public Global Stellar Network ; September
 2015` for mainnet (already in `infra/envs/production.json` under
   `stellarNetworkPassphrase`; the indexer Lambda reads this via the
@@ -233,9 +234,11 @@ tmpfs; this section adds the AWS Secrets Manager upload.
 > either.
 
 ```bash
-# 1. Fetch CA key from password manager into tmpfs.
+# 1. Fetch the CA key from AWS Secrets Manager into tmpfs.
 mkdir -p /dev/shm/soroban-ca && chmod 0700 /dev/shm/soroban-ca
-# (paste `soroban-prod / ca-key` contents into /dev/shm/soroban-ca/ca.key)
+(umask 077; aws secretsmanager get-secret-value --region eu-central-1 \
+  --secret-id soroban/production/ca/key --query SecretString --output text \
+  > /dev/shm/soroban-ca/ca.key)
 chmod 0600 /dev/shm/soroban-ca/ca.key
 
 # 2. Issue all 6 certs.
@@ -285,8 +288,10 @@ fields are needed since Caddy injects the CN-mapped CH user.
 
 ### D-5 — Register CNs on Hetzner box
 
-Update `~/.config/soroban-prod.env` — append the three service entries to
-`CLICKHOUSE_CN_USER_MAP` per the [task 0240 RBAC user matrix](../architecture/security/clickhouse-rbac.md):
+Append the three service entries to `CLICKHOUSE_CN_USER_MAP` in the
+Secrets Manager secret `soroban/production/operator/env`
+([`internal-ca-and-certificates.md`, "Change the CN map"](internal-ca-and-certificates.md#change-the-cn-map)) per the
+[task 0240 RBAC user matrix](../architecture/security/clickhouse-rbac.md):
 
 ```text
 lambda-api-production:api_reader,
@@ -310,7 +315,8 @@ CN map snippet and reloads Caddy without touching the rest of the
 container stack:
 
 ```bash
-source ~/.config/soroban-prod.env
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible
 ansible-playbook -i inventory.ini site.yml --tags caddy_reload
 ```
@@ -393,7 +399,7 @@ curl --cert out/test-rogue-cert/test-rogue-cert.crt \
 # Expected: HTTP 403, NOT 200.
 
 # Clean up.
-mv out/test-rogue-cert .trash/ 2>/dev/null || true
+shred -u out/test-rogue-cert/test-rogue-cert.key && trash out/test-rogue-cert
 ```
 
 ### D-9 — Close task 0239

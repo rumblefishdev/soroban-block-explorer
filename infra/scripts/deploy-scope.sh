@@ -9,7 +9,11 @@
 #   web           SPA content only, no CDK deploy
 #   <StackName>   Explorer-production-<StackName>, --exclusively, no SPA
 #
-# Prints the three `key=value` lines the workflow appends verbatim to
+# `image=true` builds the indexer's image (task 0693) on the tags that deploy
+# Compute: `-all`, `-Compute` and the plain tag. Those ship the indexer
+# Lambda, so the image of a tag is the code its Lambda runs.
+#
+# Prints the four `key=value` lines the workflow appends verbatim to
 # $GITHUB_OUTPUT. Exits 1 on a tag that does not match the grammar.
 #
 # Emitting the FINAL format, not fields for the caller to re-split, is
@@ -26,24 +30,26 @@
 set -euo pipefail
 
 scope_for_tag() {
-  local tag="$1" sel stacks excl web
+  local tag="$1" sel stacks excl web image
   # Anchored on purpose. The trigger is `production-*`, so before this a stray
   # `production-experiment` deployed the full release set.
   if [[ ! "$tag" =~ ^production-[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]+(-(.+))?$ ]]; then
     return 1
   fi
   sel="${BASH_REMATCH[2]:-}"
+  image=false
   case "$sel" in
-    '') stacks='Explorer-production-Compute' excl='--exclusively' web=true ;;
-    all) stacks='--all' excl='' web=true ;;
+    '') stacks='Explorer-production-Compute' excl='--exclusively' web=true image=true ;;
+    all) stacks='--all' excl='' web=true image=true ;;
     web) stacks='' excl='' web=true ;;
     # Verbatim, so the selector must carry the stack's own case. An unknown
     # name is not silent — cdk fails on it before anything deploys.
-    *) stacks="Explorer-production-$sel" excl='--exclusively' web=false ;;
+    *) stacks="Explorer-production-$sel" excl='--exclusively' web=false
+       if [ "$sel" = Compute ]; then image=true; fi ;;
   esac
   # Note the `all)` arm leaves `excl` empty: `--all` and `--exclusively`
   # contradict each other and cdk rejects the pair.
-  printf 'stacks=%s\nexclusively=%s\nweb=%s\n' "$stacks" "$excl" "$web"
+  printf 'stacks=%s\nexclusively=%s\nweb=%s\nimage=%s\n' "$stacks" "$excl" "$web" "$image"
 }
 
 self_check() {
@@ -61,16 +67,19 @@ self_check() {
   # The one that matters: a plain release tag must stay Compute-only. If this
   # ever reads `--all`, every tag silently ships parked drift.
   check 'production-2026.08.18-1' \
-    'stacks=Explorer-production-Compute exclusively=--exclusively web=true'
+    'stacks=Explorer-production-Compute exclusively=--exclusively web=true image=true'
   check 'production-2026.08.18-12' \
-    'stacks=Explorer-production-Compute exclusively=--exclusively web=true'
+    'stacks=Explorer-production-Compute exclusively=--exclusively web=true image=true'
   # Empty fields are the ones that broke before — pin both of them.
-  check 'production-2026.08.18-1-all' 'stacks=--all exclusively= web=true'
-  check 'production-2026.08.18-1-web' 'stacks= exclusively= web=true'
+  check 'production-2026.08.18-1-all' 'stacks=--all exclusively= web=true image=true'
+  check 'production-2026.08.18-1-web' 'stacks= exclusively= web=true image=false'
   check 'production-2026.08.18-1-CloudWatch' \
-    'stacks=Explorer-production-CloudWatch exclusively=--exclusively web=false'
+    'stacks=Explorer-production-CloudWatch exclusively=--exclusively web=false image=false'
   check 'production-2026.08.18-1-LedgerBucket' \
-    'stacks=Explorer-production-LedgerBucket exclusively=--exclusively web=false'
+    'stacks=Explorer-production-LedgerBucket exclusively=--exclusively web=false image=false'
+  # The indexer ships with Compute, so its image is built with it.
+  check 'production-2026.08.18-1-Compute' \
+    'stacks=Explorer-production-Compute exclusively=--exclusively web=false image=true'
 
   # Rejected shapes — each one deployed the release set before the anchor.
   check 'production-experiment' 'REJECT'

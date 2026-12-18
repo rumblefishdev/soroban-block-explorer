@@ -77,13 +77,38 @@ history:
   merged; GitHub showed "Merged" while `develop` had none of it. Fixed by
   #821. A stacked PR needs its base changed before the merge.
 
-## Known, not fixed (from the reviews of #814)
+## From the reviews of #814: settled in PR c)
 
-- A panic in `reconcile` ends the process with no `indexer_failure` line.
-- A missing AWS region is not caught at start.
-- A `PutMetricData` that timed out but arrived counts a minute's samples
-  twice; one that CloudWatch always rejects blocks every later send.
-- `run()` and the lag sender loop have no unit test.
-- The idle line is `debug` for the Lambda too.
-- Step 6 of the pipeline overview and a comment in `reconcile.rs` still call
-  the enrichment publish stubbed.
+Fixed:
+
+- **A missing AWS region** stops the start (`AWS region is not set`). Without
+  one every SQS and CloudWatch call failed. The box's `aws-config` (0692)
+  names no region, so the container (0694) must set `AWS_REGION`.
+- **"Stubbed" enrichment publish**: step 6 of the pipeline overview and the
+  comment in `reconcile.rs` now say both publishes are live.
+
+Kept, and why:
+
+- **A panic in `reconcile` logs no `indexer_failure` line.** Nothing would
+  read it: the metric filter that counts that line reads only the Lambda's
+  log group. The panic's message reaches the container's log on stderr, and
+  the restart policy (0694) starts it again from the cursor.
+- **A `PutMetricData` that timed out but arrived counts a minute twice.** The
+  stall alarm reads the maximum, which a repeat does not change; only that
+  minute's sample count and average grow.
+- **One that CloudWatch always rejects blocks the later sends.** For two hours
+  at most: the unsent minutes are capped at 120 (`MAX_UNSENT_MINUTES`), the
+  oldest go first, so a rejected minute leaves as the oldest. In the meantime
+  no lag arrives and the stall alarm pages, which is the right outcome when
+  the metric cannot be sent. Every timestamp is this host's clock, and
+  CloudWatch takes data two weeks back, so a datum rejected forever has no
+  known cause.
+- **`run()` and the lag sender loop have no unit test.** Each is a thin loop
+  over tested parts (`pause_after`, `retry_pause`, `lag_datum`,
+  `MinuteLag`); a test of the loop needs fake ClickHouse, S3 and CloudWatch
+  clients. The read-only check ran `run()` over real ledgers with a kill and a
+  SIGTERM; the first run on the box (0694) sends the lag for real.
+- **The idle line is `debug` for the Lambda too.** Nothing reads it (no metric
+  filter, runbook or query names it), and a Lambda invocation that stored
+  nothing still shows as one with no `processing ledger` line. At `info`,
+  `serve` would log it every second.

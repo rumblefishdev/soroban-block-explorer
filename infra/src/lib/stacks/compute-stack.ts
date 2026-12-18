@@ -492,6 +492,11 @@ export class ComputeStack extends cdk.Stack {
         new lambdaEventSources.SqsEventSource(ingestQueue, {
           batchSize: 1,
           reportBatchItemFailures: true,
+          // Off while `serve` on the box is the indexer (task 0694): two would
+          // race the cursor. The mapping stays, so the rollback is one call.
+          // Unset rather than `true` otherwise: an explicit value is a template
+          // change, and deploying it would turn on a mapping paused by hand.
+          enabled: config.indexerBox?.live ? false : undefined,
           // No `maxConcurrency`: AWS requires ESM MaximumConcurrency ≤ the
           // function's reserved concurrency AND its minimum is 2, so it is
           // unsettable while `indexerLambdaConcurrency = 1`. Execution is

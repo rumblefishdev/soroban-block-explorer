@@ -4,16 +4,16 @@
 #
 # Generates an ECDSA P-256 CA key + self-signed certificate. The
 # certificate is committed to the repo at infra-hetzner/ca/ca.crt;
-# the private key is the operator's responsibility to transfer to
-# the team password manager — this script never persists it to a
-# stable filesystem.
+# the private key is the operator's responsibility to store in AWS
+# Secrets Manager (soroban/production/ca/key) — this script never
+# persists it to a stable filesystem.
 #
 # Usage:
 #   ./generate-ca.sh
 #
 # Output:
 #   infra-hetzner/ca/ca.crt          (public, will be committed)
-#   /dev/shm/soroban-ca/ca.key        (private, ephemeral — move to password manager IMMEDIATELY)
+#   /dev/shm/soroban-ca/ca.key        (private, ephemeral — store in Secrets Manager IMMEDIATELY)
 #
 # Idempotency:
 #   This script refuses to overwrite an existing ca.crt or ca.key.
@@ -32,8 +32,8 @@ readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly CA_CRT="${SCRIPT_DIR}/ca.crt"
 
 # tmpfs is RAM-backed; ca.key never hits a persistent block device
-# while this script runs. The operator copies it from here to the
-# password manager and then deletes the tmpfs directory.
+# while this script runs. The operator stores it from here in AWS
+# Secrets Manager and then deletes the tmpfs directory.
 readonly KEY_DIR="/dev/shm/soroban-ca"
 readonly CA_KEY="${KEY_DIR}/ca.key"
 
@@ -57,7 +57,7 @@ if [[ ! -d /dev/shm ]]; then
     echo "       /dev/shm is Linux-specific. On macOS / BSD this CA tooling is" >&2
     echo "       NOT supported — run generate-ca.sh from a Linux laptop or VM," >&2
     echo "       then transfer the public ca.crt back via the repo and the" >&2
-    echo "       private key via the team password manager. macOS support is" >&2
+    echo "       private key via AWS Secrets Manager. macOS support is" >&2
     echo "       out of scope (would need a secure ephemeral mount like a" >&2
     echo "       per-run encrypted disk image rather than tmpfs)." >&2
     exit 1
@@ -72,8 +72,8 @@ fi
 
 if [[ -e "${CA_KEY}" ]]; then
     echo "ERROR: ${CA_KEY} already exists." >&2
-    echo "       A previous run was interrupted before the operator moved the key to the password manager." >&2
-    echo "       Inspect it; if it is the canonical CA key, move it to the password manager and remove from tmpfs." >&2
+    echo "       A previous run was interrupted before the operator stored the key in Secrets Manager." >&2
+    echo "       Inspect it; if it is the canonical CA key, store it as soroban/production/ca/key and remove from tmpfs." >&2
     exit 1
 fi
 
@@ -102,8 +102,8 @@ install -d -m 0700 "${KEY_DIR}"
 # Clean up on any non-success path: the key never lingers in tmpfs
 # unintentionally. Successful runs print the path explicitly so the
 # operator knows to move it. We do NOT delete on success — that is
-# the operator's deliberate next step after the password-manager
-# transfer.
+# the operator's deliberate next step after storing it in Secrets
+# Manager.
 cleanup_on_failure() {
     local rc=$?
     if [[ $rc -ne 0 ]]; then
@@ -148,12 +148,14 @@ CA bootstrap complete.
 
 NEXT STEPS — do these BEFORE closing this shell:
 
-  1. Copy the private key contents into a new password-manager
-     entry named exactly:  soroban-prod / ca-key
-       cat ${CA_KEY}
+  1. Store the private key in AWS Secrets Manager (eu-central-1),
+     without printing it (a first-ever bootstrap: create-secret
+     --name instead of put-secret-value --secret-id):
+       aws secretsmanager put-secret-value --region eu-central-1 \\
+         --secret-id soroban/production/ca/key --secret-string file://${CA_KEY}
 
-  2. Verify the entry by reading it back from the password
-     manager and diff-ing against the tmpfs copy.
+  2. Read it back and compare its public key with the tmpfs copy's:
+       [ "\$(aws secretsmanager get-secret-value --region eu-central-1 --secret-id soroban/production/ca/key --query SecretString --output text | openssl pkey -pubout -outform DER | openssl dgst -sha256 -r)" = "\$(openssl pkey -in ${CA_KEY} -pubout -outform DER | openssl dgst -sha256 -r)" ] && echo "stored key matches"
 
   3. Wipe the tmpfs copy:
        shred -u ${CA_KEY}

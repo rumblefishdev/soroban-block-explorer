@@ -298,9 +298,11 @@ swap.
 **How to stop it:** see
 [`docs/deployment.md` § Backend Lambdas](deployment.md#backend-lambdas--compute-stack).
 Short version — quick/temporary: disable the SQS event-source-mapping
-(`aws lambda update-event-source-mapping --no-enabled`), **undone by the next
-Compute deploy**. Durable: `indexerLambdaConcurrency: 0` in
-`infra/envs/production.json` + redeploy Compute.
+(`aws lambda update-event-source-mapping --no-enabled`); it is not in code, so
+**do not deploy Compute meanwhile**. Durable: `indexerLambdaConcurrency: 0` in
+`infra/envs/production.json` + redeploy Compute. If `indexerBox.live` is `true`
+there, production's indexer is a container on the box and neither stops it:
+[Indexer on the box](../infra-hetzner/README.md#indexer-on-the-box-task-0694).
 
 Either way **nothing is lost** — the S3→SNS notification is always wired
 (not gated on concurrency), so a paused indexer still captures events durably in

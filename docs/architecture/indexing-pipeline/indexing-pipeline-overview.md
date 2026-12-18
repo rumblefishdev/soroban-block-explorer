@@ -163,7 +163,8 @@ The pipeline depends on seven primary runtime components:
 - **Ledger Processor Lambda** for event-driven parsing and persistence (ARM64,
   out-of-VPC, AWS Parameters and Secrets Lambda Extension for mTLS cert
   retrieval; driven by an SQS event-source-mapping with
-  `ReportBatchItemFailures`)
+  `ReportBatchItemFailures`), or in its place the same code as a container on
+  `ch-prod-01`, which needs neither the topic nor the queue (§5.2.1)
 - **Caddy reverse proxy on Hetzner** terminates mTLS, validates the client
   cert chain, maps the cert CN → CH user via `CLICKHOUSE_CN_USER_MAP`, and
   forwards to the local CH on loopback (per
@@ -312,9 +313,10 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    ledger's commit; CloudWatch Logs turns it into the custom metric, with
    no API call (task 0673). The service binary sends the same series itself
    (§5.2.1)
-6. **enrichment SQS publish is stubbed** (task 0241) — re-enablement
-   awaits the paired CH-aware rewrite of producer + `enrichment-worker`
-   write path. See [`enrichment.md`](./enrichment.md) for the design intent
+6. after a file's ledgers are stored, publish its enrichment candidates to
+   SQS: the classic/SAC assets and freshly minted NFTs that a ClickHouse
+   anti-join does not find enriched yet (task 0231, fail-open; a failed
+   publish never fails the file). See [`enrichment.md`](./enrichment.md)
    The per-table column-by-column write order, FK dependencies, and the
    `liquidity_pools` orphan sentinel handling (per
    [ADR 0041](../../../lore/2-adrs/0041_lp-positions-orphan-handling-state-filter-and-sentinel-pool.md))
@@ -386,7 +388,20 @@ carries forward to the ClickHouse schema per ADRs 0024 / 0026 / 0029 / 0030 / 00
 
 `crates/indexer` builds a second binary, `serve` (`src/bin/serve.rs`,
 `indexer::serve`), for running the indexer as a long-lived process beside
-ClickHouse (task 0693). Production runs the Lambda; `serve` is not deployed.
+ClickHouse (task 0693). Its image (`crates/indexer/Dockerfile`: linux/amd64,
+Debian slim, run as root) is built by the release workflow and pushed to GHCR
+([deployment guide](../../deployment.md#releases-and-the-ci-deploy-path)).
+The Ansible role `ingestion` installs it on `ch-prod-01`, pinned by digest in
+`docker-compose.ingestion.yml` (task 0694).
+
+**One of the two runs, never both**: they would race the cursor, and neither
+checks for the other. `indexerBox.live` in `infra/envs/production.json` says
+which is production's: `true` is the box, and Compute then deploys the Lambda's
+queue mapping disabled; anything else is the Lambda. Installing the role
+starts nothing; a start needs `indexer_box_running=true` in the inventory, and
+the role refuses it while the mapping is on. Both read the same S3 files and
+continue from the same `max(sequence)`, so a switch either way moves no data:
+[cutover and rollback](../../../infra-hetzner/README.md#indexer-on-the-box-task-0694).
 
 It calls the same `reconcile()` in a loop, so every step above is the same code:
 a reconcile that stored ledgers is followed at once, one that found nothing by a
@@ -415,9 +430,12 @@ What differs from the Lambda:
 - **ClickHouse** — plain HTTP to `CLICKHOUSE_URL` with a user and password
   (`db_clickhouse::Config::from_env`), no mTLS bundle and no Secrets Manager.
   `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and
-  `CLICKHOUSE_DATABASE` must be set; there are no defaults.
+  `CLICKHOUSE_DATABASE` must be set; there are no defaults. On the box it is
+  `ingestion_writer` at `http://clickhouse:8123` over ClickHouse's Docker
+  network, where that user has no password (the variable is a placeholder).
 - **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`
-  and `ENRICHMENT_QUEUE_URL` are required too, and it exits without them. It reads our own bucket only and refuses the public data lake
+  and `ENRICHMENT_QUEUE_URL` are required too, and so is an AWS region
+  (`AWS_REGION`); it exits without them. It reads our own bucket only and refuses the public data lake
   or a `PUBLIC_ARCHIVE_PREFIX`. `LEDGER_S3_ENDPOINT` points it at another
   S3-compatible store, which then needs its own keys in
   `LEDGER_S3_ACCESS_KEY_ID` and `LEDGER_S3_SECRET_ACCESS_KEY`: the AWS

@@ -17,6 +17,7 @@ infra-hetzner/
 
 (at repo root)
 docker-compose.prod.yml      ← Production overlay over the dev compose file
+docker-compose.ingestion.yml ← The explorer's indexer, a project of its own
 
 (in crates/db-clickhouse/)
 config.d/memory.xml          ← Production memory tuning
@@ -66,15 +67,21 @@ On the deploy operator's laptop:
 | `aws` CLI      | upload AWS service certs to SM                              | v2     |
 | `hcloud` (pip) | `hetzner.hcloud` Storage Box modules (`pip install hcloud`) | recent |
 
-In the team password manager (entries named exactly as below):
+In AWS Secrets Manager (account `750702271865`, eu-central-1). The team
+has no shared password store.
 
-| Entry                           | Contents                        |
-| ------------------------------- | ------------------------------- |
-| `soroban-prod / ca-key`         | The CA private key (PEM)        |
-| `soroban-prod / ansible-env`    | Shell-sourceable env-var block  |
-| `soroban-prod / dev-cert-<you>` | Personal mTLS cert + key backup |
+| Secret                                   | Contents                                    |
+| ---------------------------------------- | ------------------------------------------- |
+| `soroban/production/operator/env`        | The operator env: a block of `export` lines |
+| `soroban/production/ca/key`              | The CA private key (PEM)                    |
+| `soroban/production/ops/deploy-ssh-key`  | The private SSH key for `deploy@ch-prod-01` |
+| `soroban/{production,testnet}/mtls/<CN>` | The AWS services' mTLS bundles              |
 
-The `ansible-env` entry contains a shell block of the form:
+Your own mTLS cert and key stay on your laptop (`~/.certs/`), with no
+backup: a lost key is revoked and a new cert issued
+([`docs/runbooks/internal-ca-and-certificates.md`](../docs/runbooks/internal-ca-and-certificates.md)).
+
+The operator env secret holds a shell block of the form:
 
 ```bash
 # Source this before running ansible-playbook.
@@ -125,8 +132,20 @@ PUBKEYS
 # export HETZNER_SERVER_NAME="ch-prod-01"
 ```
 
-Each operator copies it to `~/.config/soroban-prod.env` (or wherever
-they prefer) with `chmod 600` and sources it before deploys.
+Load it fresh before every `ansible-playbook` run, straight from
+Secrets Manager (`soroban-admin` is an SSO profile for account
+`750702271865`; use your own profile's name):
+
+```bash
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
+```
+
+Never run from a saved copy: it goes stale, and a run from it reverts
+every change made to the secret since (a stale `CLICKHOUSE_CN_USER_MAP`
+silently revokes the certs granted since). To change a value, use
+the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map)
+steps 1–3 (they work for any value in the secret).
 
 In the Hetzner Robot UI:
 
@@ -146,7 +165,7 @@ in 2025):
 ## First-time setup (per environment)
 
 These run exactly once per environment (`production`). Subsequent
-operators inherit the artefacts via the password manager and git
+operators inherit the artefacts via AWS Secrets Manager and git
 history.
 
 ### 1. Bootstrap the mTLS CA
@@ -155,8 +174,8 @@ history.
 cd infra-hetzner/ca/
 ./generate-ca.sh
 # Follow the on-screen instructions:
-#   - Move /dev/shm/soroban-ca/ca.key to password manager entry
-#     'soroban-prod / ca-key'.
+#   - Store /dev/shm/soroban-ca/ca.key in AWS Secrets Manager as
+#     soroban/production/ca/key (see infra-hetzner/ca/README.md).
 #   - shred the tmpfs copy.
 #   - Commit infra-hetzner/ca/ca.crt.
 ```
@@ -164,9 +183,11 @@ cd infra-hetzner/ca/
 ### 2. Issue your first developer cert
 
 ```bash
-# Fetch CA private key from password manager into tmpfs.
+# Fetch the CA private key from AWS Secrets Manager into tmpfs.
 mkdir -p /dev/shm/soroban-ca && chmod 0700 /dev/shm/soroban-ca
-# (paste the key contents from the password manager)
+(umask 077; aws secretsmanager get-secret-value --region eu-central-1 \
+  --secret-id soroban/production/ca/key --query SecretString --output text \
+  > /dev/shm/soroban-ca/ca.key)
 chmod 0600 /dev/shm/soroban-ca/ca.key
 
 cd infra-hetzner/ca/
@@ -197,10 +218,10 @@ ansible-galaxy collection install -r requirements.yml
 ### 4. Configure the storage box and domain values
 
 These are NOT edited in `group_vars/all.yml` — `all.yml` reads
-them via `lookup('env', '...')`. Set them in
-`~/.config/soroban-prod.env` (the canonical block lives in the
-`soroban-prod / ansible-env` password-manager entry, copied from
-the template in the "Prerequisites" section above):
+them via `lookup('env', '...')`. Set them in the operator env
+secret, `soroban/production/operator/env` (the template is in the
+"Prerequisites" section above), with the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map)
+steps 1–3 (they work for any value in the secret):
 
 - `CH_DOMAIN` → real DNS name pointed at the server IP (matches
   `chDomainName` in the CDK env config; the record is in
@@ -215,15 +236,15 @@ the template in the "Prerequisites" section above):
 - `OPERATOR_SSH_PUBKEYS` → multi-line block of OpenSSH public
   keys; one per operator authorised to SSH the box
 
-Source the env file (`source ~/.config/soroban-prod.env`) before
-each `ansible-playbook` run. Adding a new operator = append their
-pubkey to the env block in the password manager + each operator
-re-fetches the entry locally.
+Source the secret fresh (see "Prerequisites") before each
+`ansible-playbook` run. Adding a new operator = append their pubkey
+to `OPERATOR_SSH_PUBKEYS` in the secret, then `--tags users`.
 
 ### 5. Smoke-test SSH connectivity
 
 ```bash
-source ~/.config/soroban-prod.env
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible/
 ansible -i inventory.ini all -m ping
 # Expected: ch-prod-01 | SUCCESS => { "ping": "pong" }
@@ -235,7 +256,8 @@ Every change to anything under `infra-hetzner/` or to
 `docker-compose.prod.yml` lands via this flow:
 
 ```bash
-source ~/.config/soroban-prod.env
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible/
 ansible-playbook -i inventory.ini site.yml
 ```
@@ -349,42 +371,26 @@ curl -sSI "https://${CH_DOMAIN}/ping"
 
 ## Adding a developer
 
-Two env vars in the operator's `~/.config/soroban-prod.env` drive
-this (no group_vars edit, no commit):
-
-1. Append the new dev's SSH public key to `OPERATOR_SSH_PUBKEYS`
-   (one OpenSSH key per line in the heredoc — see the
-   group_vars/all.yml comment for the multi-line shape).
-2. Append `<newdev>-laptop:dev_shared` to `CLICKHOUSE_CN_USER_MAP`
-   — this both adds the cert to the mTLS allowlist (Caddy `map`)
-   and tells Caddy which CH user to forward the request as
-   (`dev_shared` — admin, no_password, loopback/bridge-restricted).
-   See [`docs/architecture/security/clickhouse-rbac.md`](../docs/architecture/security/clickhouse-rbac.md)
-   for the full user matrix.
-
-Then:
-
-3. Each operator re-fetches the password-manager entry into their
-   `~/.config/soroban-prod.env`.
-4. `ansible-playbook ... --tags users,caddy_reload`.
-5. Issue the new dev's mTLS cert:
-   ```bash
-   ./infra-hetzner/ca/issue-client-cert.sh <newdev>-laptop
-   ```
-   Hand the cert bundle over via password manager.
+Two values in the operator env secret drive this (no group_vars
+edit, no commit): `CLICKHOUSE_CN_USER_MAP` for ClickHouse and,
+only for people who operate the box, `OPERATOR_SSH_PUBKEYS` for SSH.
+Follow the runbook
+[`docs/runbooks/internal-ca-and-certificates.md`](../docs/runbooks/internal-ca-and-certificates.md):
+["Developer read-only (dev_read)"](../docs/runbooks/internal-ca-and-certificates.md#developer-read-only-dev_read),
+the default, or
+["Developer admin (dev_shared) and SSH"](../docs/runbooks/internal-ca-and-certificates.md#developer-admin-dev_shared-and-ssh)
+by team decision. The developer makes their key and sends a CSR;
+the key never leaves their laptop.
 
 ## Removing a developer
 
-1. Remove the dev's SSH key line from `OPERATOR_SSH_PUBKEYS` and
-   the matching `<dev>-laptop:dev_shared` entry from
-   `CLICKHOUSE_CN_USER_MAP` in `~/.config/soroban-prod.env`.
-   Each operator re-fetches.
-2. `ansible-playbook ... --tags users,caddy_reload`.
-3. The `users` role rebuilds `authorized_keys` from scratch each
-   run, so removing the line evicts SSH access. The Caddy `map`
-   snippet is re-rendered from `CLICKHOUSE_CN_USER_MAP`, so
-   removing the CN evicts mTLS access — effective on Caddy
-   reload (triggered by the snippet-change handler).
+Remove their pair from `CLICKHOUSE_CN_USER_MAP` and their key from
+`OPERATOR_SSH_PUBKEYS`, then apply both, as in the runbook's
+["Revoke a developer or a service"](../docs/runbooks/internal-ca-and-certificates.md#revoke-a-developer-or-a-service).
+The `users` role rebuilds `authorized_keys` from scratch each run, so
+removing the line evicts SSH access; the Caddy `map` snippet is
+re-rendered from `CLICKHOUSE_CN_USER_MAP`, so removing the CN evicts
+mTLS access.
 
 If the offboarding is hostile (laptop unreturned), the CN
 removal is the immediate access cut — no CA rotation needed, no
@@ -447,6 +453,11 @@ facilitator with its OpenBao and Postgres.
    done
    ```
 
+   While production's indexer runs on the box (`indexerBox.live` in
+   `infra/envs/production.json`), take `production-soroban-explorer-indexer`
+   out of the list: resuming it would start a second indexer. Leave the one on
+   the box running: it retries until ClickHouse is back.
+
    This is for noise, not for data: the indexers resume from their cursors
    and prices from its ClickHouse cursor. Without the pause every doorbell
    fails while ClickHouse is down, `*-indexer-failures` and
@@ -507,7 +518,10 @@ rules. Each one recovers when its side is back. The two stall pages come about
    Done when `uname -r` matches the newest `vmlinuz-*`. A reboot restarts
    every process, so the libraries need no check of their own.
 
-4. **Resume** the consumers: the loop from Before step 4 with `--enabled`.
+4. **Resume** the consumers: the same list, the loop from Before step 4 with
+   `--enabled`. An indexer on the box came back by itself (`docker ps`). If
+   not, in `/srv/app`:
+   `docker compose -f docker-compose.ingestion.yml up -d --force-recreate indexer`.
    Then watch `production-ingestion-stall`, `testnet-ingestion-stall` and
    `prices-production-ledger-processor-lag` go back to OK, check that
    `prices-ingest-dlq-production` and the explorer's DLQs are empty, and run
@@ -750,10 +764,10 @@ only: sidecar `db-clickhouse-init`, backup script, operator after
 Caddy proxy-trust without ever touching this password — see the
 RBAC doc above.
 
-1. Update the `soroban-prod / ansible-env` entry in the password
-   manager with the new value.
-2. Each operator re-fetches the entry into their
-   `~/.config/soroban-prod.env`.
+1. Put the new value in `CLICKHOUSE_PASSWORD` in
+   `soroban/production/operator/env`, with
+   the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map) steps 1–3.
+2. Source the secret fresh (see "Prerequisites").
 3. `ansible-playbook ... --tags app` re-renders `/srv/app/.env`
    and recreates the CH container so the new password takes
    effect at the engine level.
@@ -779,8 +793,9 @@ accessible to anyone who knows the new passphrase.
    ```
    (Without `BORG_NEW_PASSCOMMAND` the command prompts
    interactively, which does not work over `ansible exec`.)
-3. Update the `soroban-prod / ansible-env` password-manager
-   entry with the new value.
+3. Put the new value in `BORG_PASSPHRASE` in
+   `soroban/production/operator/env`, with
+   the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map) steps 1–3, and load it fresh.
 4. Re-deploy `--tags backup` to write the new passphrase to
    `/etc/soroban-backup/borg.passphrase`.
 
@@ -808,8 +823,8 @@ To truly revoke historical access:
    The old repo still exists on BX21 but new backups land in
    the new one.
 3. Update `borg_repo_path` in `group_vars/all.yml` to point at
-   the new path; update the passphrase in the password manager
-   and re-run `--tags backup`.
+   the new path; put the new passphrase in `BORG_PASSPHRASE` in
+   `soroban/production/operator/env` and re-run `--tags backup`.
 4. Hold the old repo for a short retention window (recovery
    from the period before the leak detection), then `borg
 delete` it.
@@ -841,6 +856,133 @@ request from the box, keys on stdin:
 sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" | curl -sS -K - --aws-sigv4 aws:amz:us-east-1:s3 http://127.0.0.1:7070/stellar-ledger-data?max-keys=5'
 ```
 
+### Indexer on the box (task 0694)
+
+`docker-compose.ingestion.yml` runs the explorer's indexer (`serve`) beside
+ClickHouse; role `ingestion` installs it. It and the Lambda
+`production-soroban-explorer-indexer` must **never run together**: they would
+race the cursor, and neither notices the other. Two switches say which one
+runs:
+
+| Switch                                            | Off (default)                                | On                                                                             |
+| ------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `indexer_box_running` in `inventory.ini`          | the role installs files and starts nothing   | the role starts the container, after checking that the Lambda's mapping is off |
+| `indexerBox.live` in `infra/envs/production.json` | Compute leaves the Lambda's mapping as it is | Compute deploys the mapping disabled                                           |
+
+`false` in either does not stop what already runs. On your machine, for the
+commands below:
+
+```bash
+export AWS_REGION=eu-central-1 AWS_PROFILE=<your admin profile>
+F=production-soroban-explorer-indexer
+mapping() { aws lambda list-event-source-mappings --function-name $F --query 'EventSourceMappings[].[UUID,State]' --output text; }
+cursor() { ssh deploy@<ch-prod-01-ip> 'docker exec app-clickhouse-1 clickhouse-client -q "SELECT max(sequence), max(closed_at), now() FROM ledgers"'; }
+```
+
+**Prepare** (changes nothing that runs):
+
+1. Release with a Compute tag. Its run's summary, "Indexer image", has the
+   digest: the box then runs the Lambda's commit.
+2. Put that digest in `docker-compose.ingestion.yml` by pull request, then
+   install it: `ansible-playbook -i inventory.ini site.yml --tags ingestion`,
+   with `indexer_box_running=false`.
+3. On the box, pull the image and check both ways out of the container. Expect
+   `1` (AWS gave a session; nothing of it is printed) and `clickhouse ok`:
+
+   ```bash
+   cd /srv/app && docker compose -f docker-compose.ingestion.yml pull indexer
+   docker compose -f docker-compose.ingestion.yml run --rm -T --entrypoint /bin/bash indexer -c \
+     '/etc/indexer-box/credential-process | grep -c Expiration; timeout 5 bash -c "</dev/tcp/clickhouse/8123" && echo clickhouse ok'
+   ```
+
+**Cut over** (aim for under 8 minutes from step 2 to step 4):
+
+1. Start healthy: `production-ingestion-stall` is OK, `cursor` is seconds
+   behind, and no deploy, backfill or reboot is under way.
+2. Turn the Lambda off and wait until `mapping` says `Disabled`:
+
+   ```bash
+   aws lambda update-event-source-mapping --uuid "$(mapping | cut -f1)" --no-enabled --query State --output text
+   ```
+
+3. Nothing writes any more: `cursor` twice, 30 seconds apart, gives the same
+   `max(sequence)`. An invocation already under way finishes first; one that
+   was catching up can take minutes.
+4. Set `indexer_box_running=true` in `inventory.ini` and run
+   `ansible-playbook -i inventory.ini site.yml --tags ingestion`, with the
+   `AWS_PROFILE` above. The role asks AWS for the mapping and stops if it is
+   not `Disabled`.
+5. The service continues from `max(sequence)`; it takes no start ledger.
+   Check:
+
+   - `docker logs --since 2m ingestion-indexer-1` on the box has the line
+     `indexer serve — starting`, then no `ERROR`;
+   - `cursor` moves and is seconds behind;
+   - the continuity query in [`docs/runbooks/health.md`](../docs/runbooks/health.md)
+     answers 0;
+   - `IngestionLagSeconds` has a point for every minute, below 60:
+
+     ```bash
+     aws cloudwatch get-metric-statistics --namespace SorobanBlockExplorer/Indexer \
+       --metric-name IngestionLagSeconds --dimensions Name=Environment,Value=production \
+       --start-time "$(date -u -d '-15 min' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" \
+       --period 60 --statistics Maximum --output text
+     ```
+
+6. Merge and deploy `indexerBox.live: true` soon after, so that the code says
+   where the indexer runs. Then watch for a few days.
+
+**The stall alarm meanwhile.** `production-ingestion-stall` wants three bad
+minutes in a row. While nothing writes there is no data at all, and that paged
+only about 9 minutes after the last point (2026-12-07 and 12-11). After that
+the lag of the catch-up counts: a 12-minute gap kept it over 60 s for about 4
+more minutes. So a switch under 8 minutes should page nobody, and a longer one
+pages once and clears by itself (ADR 0054 rule 4). The service sends the metric
+every 15 s, stamped with its minute, so each minute has data as under the
+Lambda.
+
+**Roll back** (the Lambda resumes from the same cursor, as long as Galexie
+still writes to S3):
+
+1. Save the log and **remove** the container, do not only stop it: a stopped
+   one is started by nobody's decision on the next `up`, and after a reboot it
+   points at a network that is gone.
+
+   ```bash
+   cd /srv/app && docker logs ingestion-indexer-1 > ~/indexer-$(date -u +%FT%H%MZ).log 2>&1
+   docker compose -f docker-compose.ingestion.yml rm -sf indexer   # up to 130 s: it finishes its file
+   ```
+
+2. Set `indexer_box_running=false` in `inventory.ini`.
+3. `cursor` twice, as above: nothing writes.
+4. Turn the Lambda on, and check as in step 5 (its log is in CloudWatch):
+
+   ```bash
+   aws lambda update-event-source-mapping --uuid "$(mapping | cut -f1)" --enabled --query State --output text
+   ```
+
+   The queue kept a doorbell for every ledger meanwhile, about 17,000 a day.
+   They carry no data and the first one catches up, so after more than a day
+   `aws sqs purge-queue` on `production-ledger-ingest`, just before this step,
+   saves the empty runs.
+
+5. If `indexerBox.live: true` was deployed, set it back to `false` before the
+   next Compute deploy.
+
+**While the indexer runs here**, what used to be done to the Lambda changes:
+
+- **A new version** is a new digest in `docker-compose.ingestion.yml` and
+  `--tags ingestion`; a Compute deploy no longer ships it. That includes a
+  `stellar-xdr` bump before a protocol vote.
+- **After an `ALTER`** on a table it writes:
+  `docker compose -f docker-compose.ingestion.yml restart indexer` (it caches
+  the table's columns, like the Lambda).
+- **To pause it** (a backfill that needs it stopped): `rm -sf indexer`, and
+  `--tags ingestion` to resume.
+- **Logs** are `docker logs ingestion-indexer-1`, 500 MB of them.
+  `production-indexer-failures` reads the Lambda's log group and stays quiet;
+  `production-ingestion-stall` is the alarm that covers this.
+
 ### Logs
 
 | What              | Where                                               |
@@ -848,6 +990,7 @@ sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCE
 | Caddy access      | `docker logs caddy` (JSON, structured)              |
 | CH server         | `docker logs clickhouse` + `/srv/clickhouse-logs/`  |
 | Sidecar init      | `docker logs db-clickhouse-init`                    |
+| Indexer (if here) | `docker logs ingestion-indexer-1` (JSON)            |
 | Backup cron       | `/var/log/ch-backup.log` (rotated weekly, 26 weeks) |
 | fail2ban / ufw    | `journalctl -u fail2ban -u ufw`                     |
 | versitygw cleanup | `/var/log/versitygw-cleanup.log` (a line a run)     |

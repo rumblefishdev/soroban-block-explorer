@@ -8,6 +8,12 @@ export interface BoxRoleConfig {
   readonly certificateCn: string;
   /** SSM parameter holding the box's IP; every allowed call must come from it. */
   readonly boxIpParameter: string;
+  /**
+   * The container on the box does this service's work, not its Lambda (task
+   * 0694). Read for the indexer: the Compute stack then keeps the Lambda's
+   * queue mapping disabled. It starts nothing on the box.
+   */
+  readonly live?: boolean;
 }
 
 /** What is wrong with the box roles, for `validateConfig`. */
