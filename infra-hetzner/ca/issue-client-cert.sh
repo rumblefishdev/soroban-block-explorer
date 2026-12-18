@@ -43,7 +43,8 @@ set -euo pipefail
 # Arguments & configuration
 # ---------------------------------------------------------------------
 
-if [[ $# -lt 1 ]]; then
+# A CN never starts with "-": `--force <CN>` would issue CN=--force.
+if [[ $# -lt 1 || "$1" == -* ]]; then
     echo "Usage: $0 <CN> [--force]" >&2
     exit 64
 fi

@@ -267,55 +267,31 @@ happens in a temporary file that is shredded once the secret holds it.
 
 ## Apply the map to the box
 
-Two ways. Both need the Secrets Manager write-back (step 3 above) done first.
+Two ways for a map change, A or B. Both need the Secrets Manager write-back
+(step 3 above) done first. C is for a new `ca.crt` only.
 
-**A. Ansible (the standard way).** It restarts the Caddy container, which drops
-proxied requests in flight (indexer writes retry). Deploy the commit the box
-already runs, so the map is the only change. `DEPLOYED_INFO` records only
-playbook runs, and `users.d` files are sometimes overwritten in place from
-`develop`; the sync deletes and reverts anything the commit lacks, and
-ClickHouse reloads `users.d` at once. So compare the ClickHouse files first:
+**A. Ansible, the map alone (the standard way).** It renders the map and, if it
+changed, restarts the Caddy container, which drops proxied requests in flight
+(indexer writes retry). It syncs no files, so an up-to-date `develop` checkout
+will do:
 
 ```bash
-ssh deploy@<SERVER_IP> cat /srv/app/DEPLOYED_INFO
-cd <SBE_CHECKOUT>
-git fetch origin
-git switch --detach <DEPLOYED_SHA>
-git status --porcelain
-f='find crates/db-clickhouse/config.d crates/db-clickhouse/users.d crates/db-clickhouse/schema -type f | LC_ALL=C sort | xargs sha256sum'
-diff <(ssh deploy@<SERVER_IP> "cd /srv/app && $f") <(eval "$f") && echo "ClickHouse files match the box"
 eval "$(aws secretsmanager get-secret-value --region eu-central-1 \
   --secret-id soroban/production/operator/env --query SecretString --output text)"
-cd infra-hetzner/ansible
-ansible-playbook -i inventory.ini site.yml --tags app --check --diff
+cd <SBE_CHECKOUT>/infra-hetzner/ansible
+ansible-playbook -i inventory.ini site.yml --tags caddy_reload --check --diff
 ```
 
-`git status --porcelain` must print nothing, and the `diff` line only
-`ClickHouse files match the box`. If not, use B, or deploy from a commit that
-holds the box's files. Read the dry run:
-
-- `/srv/caddy/cn_user_map.snippet` shows your pair in its diff.
-- `DEPLOYED_INFO` always changes. In the rsync lists, a line starting `>f..`
-  changes only time, mode or owner. Any content change (`>fc`, `>f.s`,
-  `>f+++`, `*deleting`), above all under `users.d` or `config.d`, means your
-  checkout is not what the box runs: stop.
-- "Reload caddy" and its listener "Wait for services healthy" are the only
-  handlers. Under `--check` the wait retries 24 times per container (up to
-  4 minutes) and ends `failed=1` with
-  `Command would have run if not in check mode`. That is expected; judge the
-  run by the tasks before it.
-- If "Render /srv/app/.env from operator environment" reports `changed`, stop:
-  the run would recreate the whole stack, ClickHouse included, and that needs a
-  window agreed with the prices tenant.
-
-Then apply:
+The diff of `/srv/caddy/cn_user_map.snippet` must show your pair and nothing
+else. "Reload caddy" and its listener "Wait for services healthy" are the only
+handlers. Under `--check` the wait retries 24 times per container (up to
+4 minutes) and ends `failed=1` with
+`Command would have run if not in check mode`. That is expected; judge the run
+by the tasks before it. Then apply:
 
 ```bash
-ansible-playbook -i inventory.ini site.yml --tags app
+ansible-playbook -i inventory.ini site.yml --tags caddy_reload
 ```
-
-Do not use `--tags caddy_reload`: it fails before it renders the map (see
-[Known issues](#known-issues-in-the-tooling)).
 
 **B. Box-side edit with a graceful reload.** Caddy reloads
 in place and keeps its connections. It must leave the file byte-equal to what
@@ -338,6 +314,46 @@ running. Each prints 1 after a grant and 0 after a revocation:
 ```bash
 ssh deploy@<SERVER_IP> 'grep -cF "\"CN=<CN>\"" /srv/caddy/cn_user_map.snippet'
 ssh deploy@<SERVER_IP> "sudo docker exec app-caddy-1 wget -qO- http://127.0.0.1:2019/config/ | grep -cF '\"CN=<CN>\"'"
+```
+
+**C. Ansible, the whole app role.** Not for a map change: it syncs your
+checkout to the box. Deploy the commit the box already runs plus the one change
+you mean to ship. `DEPLOYED_INFO` records only playbook runs, and `users.d`
+files are sometimes overwritten in place from `develop`; the sync deletes and
+reverts anything the commit lacks, and ClickHouse reloads `users.d` at once. So
+compare the ClickHouse files first:
+
+```bash
+ssh deploy@<SERVER_IP> cat /srv/app/DEPLOYED_INFO
+cd <SBE_CHECKOUT>
+git fetch origin
+git switch --detach <DEPLOYED_SHA>
+git status --porcelain
+f='find crates/db-clickhouse/config.d crates/db-clickhouse/users.d crates/db-clickhouse/schema -type f | LC_ALL=C sort | xargs sha256sum'
+diff <(ssh deploy@<SERVER_IP> "cd /srv/app && $f") <(eval "$f") && echo "ClickHouse files match the box"
+eval "$(aws secretsmanager get-secret-value --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
+cd infra-hetzner/ansible
+ansible-playbook -i inventory.ini site.yml --tags app --check --diff
+```
+
+`git status --porcelain` must print nothing, and the `diff` line only
+`ClickHouse files match the box`. If not, deploy from a commit that holds the
+box's files. Read the dry run:
+
+- `DEPLOYED_INFO` always changes. In the rsync lists, a line starting `>f..`
+  changes only time, mode or owner. Any content change but yours (`>fc`,
+  `>f.s`, `>f+++`, `*deleting`), above all under `users.d` or `config.d`,
+  means your checkout is not what the box runs: stop.
+- The only handlers are the two in A, with the same `failed=1` at the end.
+- If "Render /srv/app/.env from operator environment" reports `changed`, stop:
+  the run would recreate the whole stack, ClickHouse included, and that needs a
+  window agreed with the prices tenant.
+
+Then apply:
+
+```bash
+ansible-playbook -i inventory.ini site.yml --tags app
 ```
 
 ## Sign a CSR
@@ -522,9 +538,7 @@ write work, such as backfill-runner runs, is what it is for.
 **Verify.** `SELECT currentUser()` prints `dev_shared`;
 `ssh deploy@<SERVER_IP> true` succeeds from their machine.
 
-**Do not** bundle SSH with a ClickHouse grant. Do not run
-`--tags users,caddy_reload`: the SSH change applies and the run then fails
-before the map.
+**Do not** bundle SSH with a ClickHouse grant.
 
 ## New explorer AWS service cert
 
@@ -573,9 +587,7 @@ before the map.
 
 5. **Destroy your copy of the key.** Linux: `shred -u "$KEY"`. macOS: it goes
    when you close the session. Keep the `.crt` in `out/<CN>/` as the record.
-6. **Map** `<CN>:<CH_USER>` and [apply](#apply-the-map-to-the-box): with B, or
-   with A from a commit that holds the user step 1 put on the box. A from
-   `<DEPLOYED_SHA>` would delete that user again.
+6. **Map** `<CN>:<CH_USER>` and [apply](#apply-the-map-to-the-box) with A or B.
 7. **Deploy the CDK stack** that sets `MTLS_SECRET_NAME` and the
    `GetSecretValue` grant ([`docs/deployment.md`](../deployment.md)). Each
    Lambda reads its bundle once, at init.
@@ -612,7 +624,7 @@ leaked, this is not a renewal: see [Lost or leaked client key](#lost-or-leaked-c
 
 - **Developer:** preferably they send a new CSR (new key) and you
   [sign it](#sign-a-csr). Or on Linux `./issue-client-cert.sh <CN> --force`,
-  with `--force` as the **second** argument, then hand over and shred as for a
+  then hand over and shred as for a
   new developer. The `out/<CN>` guard exists only on the laptop that first
   issued, so elsewhere the script re-issues without `--force`. They check with
   `openssl x509 -in ~/.certs/<CN>.crt -noout -subject -enddate`.
@@ -652,8 +664,7 @@ bundle | aws secretsmanager put-secret-value --region eu-central-1 \
 **Verify** the new end date: `openssl x509 -noout -enddate` on the file, or the
 bundle check in [Expiry checks](#expiry-checks); for a service, also the log
 check in [New explorer AWS service cert](#new-explorer-aws-service-cert).
-**Do not** put `--force` first, and never re-issue with the
-script a CN whose key lives elsewhere.
+**Do not** re-issue with the script a CN whose key lives elsewhere.
 
 **Recycle the consumers.** A Lambda keeps the bundle it read at init, so force
 new environments. A no-op description change does it; `publish-version` does
@@ -821,7 +832,7 @@ and for every Roles Anywhere CN.
    it would miss Caddy's container sockets anyway and kill host processes'
    outbound :443 connections, x402's CloudWatch agent among them. The rule does
    not survive a reboot, and `soroban-stack.service` starts Caddy again at
-   boot, as does any `--tags app` run. Do not reboot; after an unplanned
+   boot, as does any `--tags app` or `--tags caddy_reload` run. Do not reboot; after an unplanned
    reboot, repeat this step. Run `--tags app` only as the rotation's deploy:
    the rule keeps that Caddy unreachable until step 6.
 
@@ -932,7 +943,7 @@ Caddy's trust is a single file, so an overlap of old and new CAs is not set up.
    [Sign a CSR](#sign-a-csr); the keys stay). Sign x402's new CSRs, which
    x402 ships together with its new trust anchors.
 5. **Cut over**, in the window. Deploy with `--tags app` as in
-   [Apply the map](#apply-the-map-to-the-box) A, from the branch commit that
+   [Apply the map](#apply-the-map-to-the-box) C, from the branch commit that
    carries the new `ca.crt` instead of `<DEPLOYED_SHA>` (same checks first);
    merge it into `develop` after the cut. No handler watches `ca.crt`, so
    restart Caddy by hand, on the box:
@@ -1122,27 +1133,15 @@ list only says whose they are.
 
 ## Known issues in the tooling
 
-Task 0700 tracks the fixes; until then, use the workaround in each item.
+Task 0700 tracks the `--tags galexie` fix; the rest stays as it is.
 
-- **`--tags caddy_reload` fails before it renders the map.** "Record Caddyfile
-  checksum" reads a variable set by the task before it, which carries only the
-  `app` tag and so does not run. With `--tags users,caddy_reload` the SSH
-  change applies and the map does not. Use `--tags app` after `--check --diff`,
-  or the box-side edit.
-- **`issue-client-cert.sh` takes `--force` only as the second argument.**
-  `./issue-client-cert.sh --force <CN>` passes the CN check and issues
-  `CN=--force`. Write `./issue-client-cert.sh <CN> --force` and check the
-  subject after every issuance.
-- **The script cannot sign a CSR**: it always makes its own key. Use
+- **`issue-client-cert.sh` cannot sign a CSR**: it always makes its own key. Use
   [Sign a CSR](#sign-a-csr).
 - **The script fails on macOS** at `mktemp -d -p /dev/shm`, and
   `generate-ca.sh` refuses without `/dev/shm`. Issue by hand in a RAM disk;
   generate a CA on Linux.
 - **A new `ca.crt` needs a manual Caddy restart.** No handler watches it, so
   `--tags app` delivers the file and Caddy keeps the old CA.
-- **x402's runbook says the CA holder "reissues the CN (`--force`) from the
-  CSR".** Sign the CSR instead: `--force` would make a second key for x402's
-  CN.
 - **`--tags galexie` installs the newest-named `.crt` in your
   `out/galexie-box-production/`** without checking that it carries the box's
   key or ends after the box's own (`--tags ingestion` checks both). From a

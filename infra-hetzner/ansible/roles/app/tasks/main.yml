@@ -340,6 +340,7 @@
     path: '{{ app_repo_dest }}/infra-hetzner/Caddyfile'
     checksum_algorithm: sha256
   register: caddyfile_stat
+  tags: [app, caddy_reload]
 
 - name: Record Caddyfile checksum (drift detector → Reload caddy)
   # `copy` with `content:` is idempotent — same content = `ok`,
@@ -366,8 +367,9 @@
   #
   # `tags: caddy_reload` carves out a fast path for revocation:
   #   ansible-playbook ... --tags caddy_reload
-  # runs only the preflight asserts (which are `always`) + this
-  # snippet task + the Reload caddy handler. No rsync, no
+  # runs only the preflight asserts (which are `always`) + the
+  # Caddyfile checksum tasks above + this snippet task + the
+  # Reload caddy handler. No rsync, no
   # compose recreate — the CA-compromise "<5 min revocation"
   # SLA documented in infra-hetzner/ca/README.md requires this
   # narrow tag.

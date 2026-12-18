@@ -35,8 +35,10 @@ each workaround and its bullet from the runbook.
 
 - Done: `.trash` excluded from the `infra-hetzner/` rsync, and the live-tail
   runbook's D-8 shreds its throwaway key (#829).
-- Next: pick the bugs that bite in routine work first (`caddy_reload`,
-  `--tags galexie`).
+- Done: the small part, ticked in the plan below. `caddy_reload` was checked
+  on the box with `--check --diff` only.
+- Next: role `galexie`'s certificate checks, in their own PR. The workaround is
+  in the runbook's "Known issues" until then.
 
 ## Context
 
@@ -45,20 +47,21 @@ Found while writing and rechecking the runbook (task 0666, 2026-11-06 and
 
 ## Implementation Plan
 
-- `--tags caddy_reload` fails before it renders the map: "Record Caddyfile
-  checksum" reads `caddyfile_stat`, set by a task tagged only `app`. Tag that
-  task too, then fix `clickhouse-rbac.md` and `live-tail-cutover.md`, which
-  still tell the operator to use it.
-- `--tags galexie` installs the newest-named `.crt` in `out/` without
-  checking its key or its end date against the box's; port role
-  `ingestion`'s checks.
-- `issue-client-cert.sh` takes `--force` only as the second argument
-  (`--force <CN>` issues `CN=--force`); reject a CN that starts with `-`.
-- No handler restarts Caddy when `ca.crt` changes.
-- The description of the Secrets Manager secret
-  `soroban/production/operator/env` still names `~/.config/soroban-prod.env`.
-- stellar-x402's runbook says the CA holder "reissues the CN (`--force`)"
-  from a CSR; it should say "signs the CSR" (x402's repo).
+- [x] `--tags caddy_reload` failed before it rendered the map: "Record
+      Caddyfile checksum" read `caddyfile_stat`, set by a task without the tag.
+      The tag is on that task too, and the runbook uses it for a map change.
+- [x] `issue-client-cert.sh --force <CN>` issued `CN=--force`; a first
+      argument that starts with `-` now prints the usage.
+- [x] stellar-x402's runbook said the CA holder "reissues the CN (`--force`)"
+      from a CSR (x402's repo, its own PR).
+- [x] The description of the Secrets Manager secret
+      `soroban/production/operator/env` named `~/.config/soroban-prod.env`.
+- [ ] `--tags galexie` installs the newest-named `.crt` in `out/` without
+      checking its key or its end date against the box's; port role
+      `ingestion`'s checks.
+
+Not fixed: no handler restarts Caddy when `ca.crt` changes. Only a CA rotation
+needs it, and the runbook's rotation restarts Caddy by hand.
 
 ## Acceptance Criteria
 
