@@ -2,7 +2,7 @@
 id: '0695'
 title: 'FEATURE: enrichment in stage 2 — keep the worker Lambda or move it to the box'
 type: FEATURE
-status: backlog
+status: active
 related_adr: []
 related_tasks: ['0685', '0692', '0693']
 tags: [priority-medium, effort-small, ingestion, enrichment]
@@ -12,6 +12,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: 'Filed from 0685 stage 2 build plan, task 7.'
+  - date: '2026-12-18'
+    status: active
+    who: stkrolikiewicz
+    note: 'Activated. Team decided 2026-12-18: the worker moves to the box.'
 ---
 
 # FEATURE: enrichment in stage 2 — keep the Lambda or move it
