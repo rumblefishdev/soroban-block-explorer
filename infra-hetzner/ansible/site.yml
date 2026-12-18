@@ -23,7 +23,7 @@
 #                       authorised_keys + first-run validation
 #   --tags galexie      Galexie (task 0687)
 #   --tags versitygw    box store for raw ledger files (task 0690)
-#   --tags ingestion    the indexer's AWS identity (task 0692)
+#   --tags ingestion    the indexer: identity, container (tasks 0692, 0694)
 #
 # `--check --diff` is supported on every task; use it before
 # applying real changes.
@@ -35,9 +35,9 @@
   tasks:
     - name: Required environment values must be set
       # `| trim | length > 0` catches the whitespace-only case that
-      # bare `| length > 0` lets through — a typical paste-from-
-      # password-manager mistake where a trailing newline / space
-      # ends up as the entire value.
+      # bare `| length > 0` lets through — a typical hand-edit
+      # mistake where a trailing newline / space ends up as the
+      # entire value.
       ansible.builtin.assert:
         that:
           - hcloud_robot_user | trim | length > 0
@@ -84,8 +84,11 @@
           the `storagebox` play discovers them from the Cloud API. Set them
           in env only to pin/override or to enable a `--tags backup`-only
           re-run (see group_vars/all.yml).
-          See infra-hetzner/README.md for the canonical password-manager
-          source for these values.
+          They all live in AWS Secrets Manager; load them fresh with:
+            eval "$(aws secretsmanager get-secret-value --region eu-central-1 \
+              --secret-id soroban/production/operator/env \
+              --query SecretString --output text)"
+          (infra-hetzner/README.md, "Prerequisites").
 
     - name: Every clickhouse_cn_user_pairs entry must be `<cn>:<user>` with safe chars
       # Mirrors the validation in infra-hetzner/ca/issue-client-cert.sh
@@ -180,6 +183,12 @@
           bypass this check and re-run as root.
       when: not (force_root | default(false) | bool)
       tags: always
+
+    - name: Check the explorer's indexer may start, before anything changes
+      ansible.builtin.import_role:
+        name: ingestion
+        tasks_from: preflight
+      tags: [ingestion]
   roles:
     - role: base
       tags: [base]
@@ -202,11 +211,12 @@
     # until 0691 moves Galexie's writes to it.
     - role: versitygw
       tags: [versitygw]
-    # The indexer's IAM Roles Anywhere identity (task 0692); 0694 adds its
-    # container. A full run skips it until inventory.ini has its ARNs (the
-    # stack's outputs, not the example's REPLACE_WITH_ values: a failed check
-    # would drop the handlers earlier roles queued); --tags ingestion without
-    # them fails on the check.
+    # The indexer: its IAM Roles Anywhere identity (task 0692) and its
+    # container, which stays down unless inventory.ini says
+    # indexer_box_running=true (task 0694). A full run skips the role until
+    # inventory.ini has its ARNs (the stack's outputs, not the example's
+    # REPLACE_WITH_ values: a failed check would drop the handlers earlier
+    # roles queued); --tags ingestion without them fails on the check.
     - role: ingestion
       tags: [ingestion]
       when: (indexer_box_role_arn is defined and 'REPLACE_WITH' not in indexer_box_role_arn) or 'ingestion' in ansible_run_tags

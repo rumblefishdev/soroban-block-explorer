@@ -56,6 +56,10 @@ with the config, the config is what pages you — fix the table.
 - **"Ingestion is behind"** → `ingestion-stall` pages for both sides; the
   dashboard's doorbell-rate (producer) and backlog-age (consumer) widgets
   say which: doorbells at 0 = Galexie side, age climbing = indexer side.
+  With `indexerBox.live: true` (`infra/envs/production.json`) the indexer is
+  `ingestion-indexer-1` on `ch-prod-01`: nothing consumes the queue, so the
+  age widget says nothing, `indexer-failures` (it reads the Lambda's log) is
+  silent, and the errors are in `docker logs ingestion-indexer-1`.
   On testnet a lake reset looks the same: [testnet-reset.md](./testnet-reset.md).
   Then indexer Logs Insights:
   `filter level="ERROR"` — since 2026-08-10 errors carry FULL ClickHouse

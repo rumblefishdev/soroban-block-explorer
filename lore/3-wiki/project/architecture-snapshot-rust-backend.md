@@ -143,7 +143,8 @@ Notes:
   Logs turns it into the metric (task 0673).
 - `crates/indexer` also builds `serve`: the same `reconcile()` in a loop, as a
   long-lived process that talks plain HTTP to ClickHouse and sends the lag
-  metric with `PutMetricData` (task 0693). Not deployed.
+  metric with `PutMetricData` (task 0693). Not deployed; its x86_64 image
+  (`crates/indexer/Dockerfile`) goes to GHCR from the release workflow.
 - Partition creation / pruning handled by `db-partition-mgmt` on an EventBridge
   schedule — see [`partition-pruning-runbook.md`](../partition-pruning-runbook.md).
 

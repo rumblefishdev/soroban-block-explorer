@@ -1,6 +1,6 @@
 ---
-# The explorer indexer's identity on ch-prod-01 (task 0692); 0694 adds its
-# container. Set in inventory.ini, from the outputs of the CDK stack
+# The explorer's indexer on ch-prod-01 (tasks 0692, 0694). Set in
+# inventory.ini, from the outputs of the CDK stack
 # Explorer-production-IndexerBox:
 #   indexer_box_trust_anchor_arn, indexer_box_profile_arn, indexer_box_role_arn
 # Its own certificate, never Galexie's: Galexie's container mounts its key,
@@ -13,3 +13,8 @@ indexer_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ indexer_box_cn }}'
 # key, and aws-config, whose credential_process signs with them.
 indexer_box_etc: /etc/indexer-box
 indexer_box_region: eu-central-1
+# The Lambda that must not consume while the container runs.
+indexer_box_lambda: production-soroban-explorer-indexer
+# false: install everything but never start the container. It does not stop a
+# running one: with one running, the run stops before it changes the box.
+indexer_box_running: false

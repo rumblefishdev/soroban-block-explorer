@@ -37,7 +37,8 @@
   },
   "indexerBox": {
     "certificateCn": "indexer-box-production",
-    "boxIpParameter": "/soroban/production/ch-ip"
+    "boxIpParameter": "/soroban/production/ch-ip",
+    "live": true
   },
   "enrichmentBox": {
     "certificateCn": "enrichment-box-production",

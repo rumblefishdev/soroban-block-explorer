@@ -1,11 +1,13 @@
 ---
-# The explorer indexer's identity on ch-prod-01 (task 0692): its client
-# certificate and the credential_process that signs IAM Roles Anywhere
-# sessions with it, for the role in Explorer-production-IndexerBox. 0694 adds
-# the indexer's container here. Run: ansible-playbook ... --tags ingestion,
-# with the inventory's indexer block (inventory.ini.example).
+# The explorer's indexer on ch-prod-01: its identity (task 0692), that is its
+# client certificate and the credential_process that signs IAM Roles Anywhere
+# sessions with it, for the role in Explorer-production-IndexerBox; and its
+# container (task 0694, docker-compose.ingestion.yml). Run: ansible-playbook
+# ... --tags ingestion, with the inventory's indexer block
+# (inventory.ini.example). Only indexer_box_running=true brings the container
+# up or recreates it, and only while the Lambda's queue mapping is off.
 #
-# The same steps as role galexie's identity, with the indexer's own key.
+# The identity's steps are role galexie's, with the indexer's own key.
 
 - name: Check the Roles Anywhere ARNs from Explorer-production-IndexerBox
   ansible.builtin.assert:
@@ -194,3 +196,23 @@
         owner: root
         group: root
         mode: '0644'
+
+    - name: Install the ingestion compose file
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/../../docker-compose.ingestion.yml'
+        dest: '{{ app_repo_dest }}/docker-compose.ingestion.yml'
+        owner: root
+        group: root
+        mode: '0644'
+
+    # The Lambda's mapping is off: tasks/preflight.yml checked it at the start.
+    - name: Bring up the indexer
+      community.docker.docker_compose_v2:
+        project_src: '{{ app_repo_dest }}'
+        files:
+          - docker-compose.ingestion.yml
+        services:
+          - indexer
+        state: present
+        pull: missing
+      when: indexer_box_running | bool

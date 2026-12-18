@@ -47,7 +47,10 @@ lifecycle (0689) empties it (plan step 5).
 ## Implementation Plan
 
 1. CDK: remove the indexer Lambda, the ingest SNS topic and SQS queue, and
-   the bucket's event notifications.
+   the bucket's event notifications. First make `galexie-protocol-watch`
+   read the `stellar-xdr` major of the image the box runs: it reads the
+   Lambda's `STELLAR_XDR_MAJOR`, which says nothing about the box since 0694's
+   cutover and is gone with the Lambda.
 2. When the bucket is empty, delete it; `galexie-box-stack.ts` and 0692's
    role lose their S3 rights.
 3. Docs and ADRs 0006, 0047, 0062 brought to the box-only state.
@@ -58,6 +61,7 @@ lifecycle (0689) empties it (plan step 5).
 - [ ] Before the first removal: stellar-prices-api 0367 step 1f is deployed,
       and no prices template reads a `/platform/{env}/*` parameter or
       subscribes to the ingest topic
+- [ ] The protocol watch checks the box's indexer, not the Lambda
 - [ ] Lambda, SNS and SQS gone; `cdk diff` clean
 - [ ] Bucket deleted after it emptied
 - [ ] ADRs 0006, 0047, 0062 amended

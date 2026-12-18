@@ -295,11 +295,21 @@ multi-region failover plan.
   (otherwise every call gets 403), never a prefix in the ledger bucket, whose
   notification fires for every `.xdr.zst` key whatever its prefix
 
-**Indexer identity on the box (task 0692)**
+**Indexer on the box (tasks 0692, 0694)**
 
-- the AWS identity the indexer's `serve` will run with on `ch-prod-01`
-  (0694 adds its container; until then the indexer is the Lambda below):
-  the CDK stack `Explorer-production-IndexerBox`
+- the indexer's `serve` as a container on `ch-prod-01`, an alternative to the
+  Ledger Processor Lambda below, never beside it. Which one is production's
+  indexer is `indexerBox.live` in `infra/envs/production.json`
+- its own Compose project (`docker-compose.ingestion.yml`), installed in
+  `/srv/app` by the Ansible role `ingestion`, which starts it only with
+  `indexer_box_running=true` and the Lambda's queue mapping off. 512 MiB,
+  read-only root, no published port, restarted unless removed
+- on ClickHouse's network (`app_default`, `172.30.0.0/16`), the only one
+  `ingestion_writer` is accepted from without a certificate. Unlike Galexie it
+  has a route to ClickHouse, and to its password-less admin `dev_shared` too:
+  acceptable for our own code that listens on nothing and reads only our
+  bucket
+- its AWS identity is the CDK stack `Explorer-production-IndexerBox`
   (`infra/src/lib/stacks/indexer-box-stack.ts`), its own trust anchor on
   `infra-hetzner/ca/ca.crt`, a profile with 12 h sessions, and the role
   `production-indexer-box`, trusted only for the certificate CN
@@ -320,6 +330,14 @@ multi-region failover plan.
   makes the key in `/etc/indexer-box` (root `0700`), fetches the CSR for the
   CA holder, and once it is signed installs the certificate, `aws-config` and
   the same `credential-process` script as Galexie's
+- the image (task 0693): `serve` for linux/amd64, built by the
+  release workflow into the public GHCR package
+  `ghcr.io/rumblefishdev/soroban-block-explorer/indexer`. Debian slim, not
+  distroless: the `credential-process` script runs inside the container and
+  needs `/bin/sh`, `sed`, GNU `date`, and glibc for the mounted
+  `aws_signing_helper`; root, to read the key. The box pulls it without a
+  login, pinned by digest in the compose file. No secret and no setting is in
+  the image: the key comes from the box, the settings from the compose file
 
 **Enrichment worker identity on the box (task 0695)**
 
@@ -722,11 +740,13 @@ workload that talks to Hetzner CH has a dedicated mTLS bundle
 `<service>-<environment>` (e.g. `lambda-api-production`,
 `galexie-production`). Secrets are issued by
 `infra-hetzner/ca/issue-client-cert.sh` on the operator laptop
-(Linux-only, CA key sourced from the team password manager onto
-`/dev/shm`), then uploaded via `aws secretsmanager put-secret-value`
-and registered on the box by appending the CN to
-`CLICKHOUSE_CN_USER_MAP` in `~/.config/soroban-prod.env` and replaying
-`ansible-playbook --tags caddy_reload`. Lambdas read their bundle via
+(Linux-only, CA key fetched from AWS Secrets Manager,
+`soroban/production/ca/key`, onto `/dev/shm`), then uploaded via
+`aws secretsmanager create-secret` and registered on the box by
+appending the CN to `CLICKHOUSE_CN_USER_MAP` in the operator env secret
+(`soroban/production/operator/env`) and replaying
+`ansible-playbook --tags app` (procedures:
+[`docs/runbooks/internal-ca-and-certificates.md`](../../runbooks/internal-ca-and-certificates.md)). Lambdas read their bundle via
 the AWS-managed "Parameters and Secrets Lambda Extension" layer
 (in-memory cache at `http://localhost:2773`); the ECS Galexie task
 definition injects its bundle natively (per-field env vars

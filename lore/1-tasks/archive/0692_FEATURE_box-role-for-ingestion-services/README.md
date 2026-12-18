@@ -2,7 +2,7 @@
 id: '0692'
 title: 'FEATURE: box role for the ingestion services — CloudWatch PutMetricData, SQS SendMessage, S3 read of the ledger bucket'
 type: FEATURE
-status: active
+status: completed
 assignee: stkrolikiewicz
 related_adr: ['0054', '0062']
 related_tasks: ['0685', '0691', '0693', '0695']
@@ -17,6 +17,10 @@ history:
     status: active
     who: stkrolikiewicz
     note: 'Activated. Plan corrected after mapping: own certificate and stack, no credentials unit (credential_process), a test that fires no alarm.'
+  - date: '2026-12-18'
+    status: completed
+    who: stkrolikiewicz
+    note: 'Deployed (#823), CSR signed, test from the box passed (notes/R-box-test-2026-12-18.md). Spawned 0699.'
 ---
 
 # FEATURE: box role for the ingestion services
@@ -30,8 +34,8 @@ Anywhere, on the same CA as Galexie's.
 
 ## Current state
 
-- Next: the CDK stack and the box identity on
-  `feat/0692_box-role-for-ingestion-services`; then sign the CSR and deploy.
+- Done: deployed and tested from the box; certificate ends 2027-12-18.
+- Next: 0693/0694 run the indexer with `/etc/indexer-box/aws-config`.
 - In force: the one ingestion alarm is the indexer's own metric, BREACHING on
   missing data (`infra/src/lib/stacks/ingestion-alarms.ts`, ADR 0054); it
   keeps working when the metric comes from the box.
@@ -98,8 +102,8 @@ decides otherwise.
 - [x] The role exists, scoped to the namespace, the one queue and the bucket
       (in code: `infra/src/lib/stacks/__tests__/indexer-box-stack.test.ts`; in AWS after the
       deploy)
-- [ ] A test datum and message from the box arrive; a missing key is a 404
-      (after the deploy and the CSR signing)
+- [x] A test datum and message from the box arrive; a missing key is a 404
+      (2026-12-18, [notes/R-box-test-2026-12-18.md](notes/R-box-test-2026-12-18.md))
 - [x] **Docs updated** — `docs/architecture/infrastructure/infrastructure-overview.md`
       (§5.1, §5.6, secrets), `docs/deployment.md` (IP change redeploys both box
       stacks), `docs/architecture/security/clickhouse-rbac.md` (CN list)
@@ -133,5 +137,13 @@ decides otherwise.
 - For the image (0693) and its container (0694): `credential-process` runs
   inside the container, which needs `/bin/sh`, `sed`, GNU `date`, glibc for
   the mounted `aws_signing_helper`, and root to read the key.
-- After merge: deploy the stack, ARNs into `inventory.ini`, `--tags ingestion`
-  (CSR), sign, `--tags ingestion` again, then the test of step 3.
+- Deployed 2026-12-18 in that order: stack, ARNs into `inventory.ini`,
+  `--tags ingestion` (CSR), signing, `--tags ingestion` again, the test.
+
+## Issues and decisions at close (2026-12-18)
+
+- The playbook's operator env and the CA key come from AWS Secrets Manager;
+  the docs' "team password manager" entries do not exist (fixed in 0666).
+- Emerged: the test ran in a throwaway `amazon/aws-cli` container (glibc,
+  root, role files mounted), as 0693/0694 will run `credential_process`.
+- Future work: an alarm before the box certificates expire → 0699.

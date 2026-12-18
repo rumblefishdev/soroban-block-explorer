@@ -1,0 +1,63 @@
+---
+# Run from site.yml's pre_tasks, before any role changes the box: failing in
+# the role, which comes last, would drop the handlers earlier roles queued (a
+# ClickHouse restart, a Caddy reload), and the next run would not see them due.
+
+# Two indexers race the cursor, so ask AWS instead of trusting the order of
+# the runbook: after a rollback, a forgotten indexer_box_running=true would
+# start this one beside the Lambda. The ARN names the account: with a
+# profile of another one the call fails, instead of listing nothing.
+- name: Ask AWS for the indexer Lambda's queue mapping
+  ansible.builtin.command:
+    argv:
+      - aws
+      - lambda
+      - list-event-source-mappings
+      - --region
+      - '{{ indexer_box_region }}'
+      - --function-name
+      - "arn:aws:lambda:{{ indexer_box_region }}:{{ indexer_box_role_arn.split(':')[4] }}:function:{{ indexer_box_lambda }}"
+      - --query
+      - "EventSourceMappings[?State!='Disabled'].[UUID,State]"
+      - --output
+      - text
+  delegate_to: localhost
+  become: false
+  register: indexer_lambda_mapping
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: indexer_box_running | bool
+
+- name: Check the indexer Lambda's queue mapping is off
+  ansible.builtin.assert:
+    that: indexer_lambda_mapping.rc == 0 and indexer_lambda_mapping.stdout | trim == ''
+    fail_msg: >-
+      indexer_box_running=true needs the Lambda's mapping Disabled, and AWS
+      said: {{ indexer_lambda_mapping.stdout | default('') }}
+      {{ indexer_lambda_mapping.stderr | default(indexer_lambda_mapping.msg | default('')) }}.
+      No access: export AWS_PROFILE=<your admin profile>. Enabled: see
+      infra-hetzner/README.md, "Indexer on the box". Nothing on the box was changed.
+  when: indexer_box_running | bool
+
+# inventory.ini is per laptop. With the switch off, a new digest would be
+# installed and never reach the running container, in a green run.
+- name: Look for a running indexer container
+  ansible.builtin.command:
+    cmd: docker ps -q --filter label=com.docker.compose.project=ingestion --filter label=com.docker.compose.service=indexer
+  register: indexer_container
+  changed_when: false
+  # A new box has no docker yet.
+  failed_when: false
+  check_mode: false
+  when: not (indexer_box_running | bool)
+
+- name: Check the inventory agrees that the indexer runs here
+  ansible.builtin.assert:
+    that: indexer_container.stdout | default('') | trim == ''
+    fail_msg: >-
+      The indexer runs on this box, but your inventory.ini does not say
+      indexer_box_running=true, so this run would not update it. Set it, or
+      remove the container first (infra-hetzner/README.md, "Indexer on the
+      box"). Nothing on the box was changed.
+  when: not (indexer_box_running | bool)
