@@ -402,8 +402,11 @@ multi-region failover plan.
 - receives `LedgerCloseMeta` XDR files
 - acts as transient object storage between Galexie and the Ledger Processor Lambda
 - triggers the Ledger Processor via S3 object creation events
-- is governed by lifecycle retention rules because replay and incident validation depend on
-  short-term artifact availability
+- keeps files for 30 days: a lifecycle rule on the whole bucket (task 0689,
+  [ADR 0006](../../../lore/2-adrs/0006_no-s3-lifecycle-on-ledger-data.md)).
+  Versioning is off, so an expired file is gone. Older ledgers are read from
+  the public lake: by `backfill-runner`, and by stellar-prices-api's processor
+  when a file is missing here
 
 **Box store — versitygw on `ch-prod-01` (stage 2 of 0685, task 0690)**
 
@@ -975,7 +978,7 @@ Post-task-0249 there is only a production AWS environment. Profile:
 - response caching and Lambda concurrency tuned for real public demand
 - longer operational retention for logs, traces, and replay-relevant
   artifacts; production replay artifacts in `stellar-ledger-data`
-  should be kept for at least 30 days
+  are kept for 30 days (§5.2)
 - SSE-S3 (AES256) encryption for the `stellar-ledger-data` S3 bucket
   (public XDR — no KMS, to avoid per-object KMS request cost, task 0278);
   KMS-backed encryption for ECR (Galexie images); CloudFront + API

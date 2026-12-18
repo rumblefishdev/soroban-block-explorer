@@ -845,15 +845,14 @@ Docker restarts the container when it exits (`restart: unless-stopped`).
 redrive-to-source). Note this covers only the SQS → Lambda cycle; the upstream
 S3 → SNS → SQS hops have no DLQ, so a doorbell dropped before it reaches the
 queue is _not_ recoverable via `maxReceiveCount`. The durable backstop for any
-lost doorbell is that the file remains in S3 (retained indefinitely, ADR 0006)
+lost doorbell is that the file remains in S3 (for 30 days, ADR 0006)
 and the next doorbell's reconcile reads `max(sequence)` from CH and replays the
 contiguous gap forward — a single missed doorbell self-heals on the next ledger;
 a sustained SNS outage requires a manual re-trigger by S3 key.
 
-**Replay artifact retention:** the `stellar-ledger-data` bucket retains files indefinitely
-(ADR 0006). No automatic deletion. This supports replay and post-incident validation at any
-point. Lifecycle rules can be added later if storage costs grow. Previously planned as 30 days production / 7
-days. Lifecycle expiration happens only after that minimum replay window.
+**Replay artifact retention:** the `stellar-ledger-data` bucket keeps files for 30
+days, then a lifecycle rule deletes them (ADR 0006, amended by task 0689). Older ledgers are
+replayed from the public lake (`aws-public-blockchain`), which `backfill-runner` reads anyway.
 
 **Idempotency and ordering:** ledger sequence is the canonical ordering key. Processing is
 replay-safe: immutable ledger-scoped writes happen transactionally per ledger, and
