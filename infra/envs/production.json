@@ -39,6 +39,10 @@
     "certificateCn": "indexer-box-production",
     "boxIpParameter": "/soroban/production/ch-ip"
   },
+  "enrichmentBox": {
+    "certificateCn": "enrichment-box-production",
+    "boxIpParameter": "/soroban/production/ch-ip"
+  },
   "apiGatewayThrottleRate": 50,
   "apiGatewayThrottleBurst": 100,
   "loadTesting": false,
