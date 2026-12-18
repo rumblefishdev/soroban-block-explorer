@@ -32,7 +32,7 @@ Sections:
 [Expiry](#expiry-checks) ·
 [Troubleshooting](#troubleshooting) ·
 [Other certificates](#other-certificates-and-keys-on-the-server) ·
-[Known issues](#known-issues-in-the-tooling-as-of-2026-11-06)
+[Known issues](#known-issues-in-the-tooling)
 
 ## Before you start
 
@@ -53,11 +53,8 @@ Sections:
   works and `rm -P` does not exist.
 - **Deleting files.** Private keys: `shred -u`, never the Trash, which keeps
   them. Everything else: `trash` (macOS) or `gio trash` (Linux), never `rm`.
-  Never move key material into a `.trash` directory under the repo (see
-  [Known issues](#known-issues-in-the-tooling-as-of-2026-11-06)).
 - **The CA key is never on screen and never in the clipboard:** no `cat`, no
-  paste. On 2026-11-05 pasting it through the clipboard failed repeatedly;
-  fetch it straight into its file.
+  paste. Fetch it straight into its file.
 - **For anything on the box:** the inventory and collections from
   [`infra-hetzner/README.md`, "3. Prepare the Ansible inventory"](../../infra-hetzner/README.md#3-prepare-the-ansible-inventory),
   the tools and the operator env in its "Prerequisites", and SSH as `deploy`.
@@ -66,17 +63,45 @@ Sections:
 
 ## Where things live
 
-| What                         | Where                                                                                                                                                                                                                                            | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| CA certificate               | `infra-hetzner/ca/ca.crt`, committed                                                                                                                                                                                                             | Public. `O=Soroban, CN=soroban-internal-ca-2026`, ECDSA P-256, valid 2026-05-18 to 2036-05-15 13:55:07 UTC, SHA-256 fingerprint `7F:FF:5A:BF:18:0F:F8:9D:A6:A2:CF:EB:EC:11:B9:7E:B0:1A:0A:B3:72:E1:3D:76:97:F8:5D:95:16:5B:F6:67`. Copies: x402's `infra/trust/soroban-internal-ca-2026.crt`, soroban-infrastructure's `monitoring/ansible/roles/monitoring/files/clients-ca.pem` (the monitoring VM's Caddy), and the four trust anchors below. |
-| CA private key               | AWS Secrets Manager `soroban/production/ca/key`, eu-central-1, account `750702271865`                                                                                                                                                            | Whoever can read it can mint a cert for any mapped CN, `dev_shared` included, and for every Roles Anywhere CN. CDK grants nothing on it, so access rests on the shared account's SSO permission sets. Audit it now and then: who may read it (`get-resource-policy`, those permission sets) and who did (step 3 of [Compromised CA key](#compromised-ca-key)).                                                                                   |
-| Operator env                 | Secrets Manager `soroban/production/operator/env`; no saved copy                                                                                                                                                                                 | The whole Ansible env as `export` lines: `CLICKHOUSE_CN_USER_MAP`, `OPERATOR_SSH_PUBKEYS`, `CLICKHOUSE_PASSWORD`, `BORG_PASSPHRASE` and the rest. Source it fresh for every run ([`infra-hetzner/README.md`, "Prerequisites"](../../infra-hetzner/README.md#prerequisites)). A saved copy goes stale, and a run from it reverts every change made since.                                                                                         |
-| Roles Anywhere trust anchors | `production-galexie-box`, `production-indexer-box` (CDK stacks `Explorer-production-GalexieBox`, `Explorer-production-IndexerBox`); x402's `x402-production-logging` and `x402-production-monitoring-vm` (its stack `X402-production-Heartbeat`) | Each holds a copy of `ca.crt`; the explorer's two take it from the file at synth. Each role accepts one CN (the table below).                                                                                                                                                                                                                                                                                                                    |
-| Box identities               | On ch-prod-01: `/etc/galexie-box/`, `/etc/indexer-box/` (root, 0700), key, CSR and cert                                                                                                                                                          | Made by the Ansible roles `galexie` and `ingestion`; the key never leaves the box. The signed cert is also in the signing laptop's `out/<CN>/`, which the role reads to install it.                                                                                                                                                                                                                                                              |
-| Deploy SSH key               | Secrets Manager `soroban/production/ops/deploy-ssh-key`                                                                                                                                                                                          | Logs in as `deploy@ch-prod-01`, which has passwordless sudo.                                                                                                                                                                                                                                                                                                                                                                                     |
-| Service bundles              | Secrets Manager `soroban/production/mtls/<CN>`, `soroban/testnet/mtls/<CN>`; the prices tenant's `prices/production/clickhouse-mtls-<CN>`                                                                                                        | JSON `{"cert","key","ca"}`. CDK only reads them; the CA holder creates them.                                                                                                                                                                                                                                                                                                                                                                     |
-| Caddy's trusted CA           | On the box `/srv/app/infra-hetzner/ca/ca.crt`, bind-mounted into `app-caddy-1` as `/etc/caddy/clients-ca.pem`                                                                                                                                    | Arrives only through `--tags app`'s rsync of your checkout. A single-file mount pins the inode.                                                                                                                                                                                                                                                                                                                                                  |
-| Issued certs                 | `infra-hetzner/ca/out/<CN>/` on the laptop that signed                                                                                                                                                                                           | Git-ignored and kept off the box. There is no central ledger: each operator's `out/` is the only issuance record.                                                                                                                                                                                                                                                                                                                                |
+- **CA certificate:** `infra-hetzner/ca/ca.crt`, committed and public.
+  `O=Soroban, CN=soroban-internal-ca-2026`, ECDSA P-256, valid until
+  2036-05-15 13:55:07 UTC, SHA-256 fingerprint
+  `7F:FF:5A:BF:18:0F:F8:9D:A6:A2:CF:EB:EC:11:B9:7E:B0:1A:0A:B3:72:E1:3D:76:97:F8:5D:95:16:5B:F6:67`.
+  Copies: x402's `infra/trust/soroban-internal-ca-2026.crt`,
+  soroban-infrastructure's `monitoring/ansible/roles/monitoring/files/clients-ca.pem`
+  (the monitoring VM's Caddy) and the four trust anchors below.
+- **CA private key:** Secrets Manager `soroban/production/ca/key`. Whoever can
+  read it can sign a cert for any mapped CN and for every Roles Anywhere CN.
+  CDK grants nothing on it, so access rests on the account's SSO permission
+  sets. Audit now and then who may read it (`get-resource-policy`, those
+  permission sets) and who did (step 3 of [Compromised CA key](#compromised-ca-key)).
+- **Operator env:** Secrets Manager `soroban/production/operator/env`, the
+  whole Ansible env as `export` lines (`CLICKHOUSE_CN_USER_MAP`,
+  `OPERATOR_SSH_PUBKEYS` and the rest). Load it fresh for every run
+  ([`infra-hetzner/README.md`, "Prerequisites"](../../infra-hetzner/README.md#prerequisites))
+  and keep no copy: a run from a stale copy reverts every change made since.
+- **Roles Anywhere trust anchors**, each with a copy of `ca.crt` and accepting
+  one CN (the table below): the explorer's `production-galexie-box` and
+  `production-indexer-box` (CDK stacks `Explorer-production-GalexieBox` and
+  `Explorer-production-IndexerBox`, which read `ca.crt` at synth); x402's
+  `x402-production-logging` and `x402-production-monitoring-vm`.
+- **Box identities:** key, CSR and cert in `/etc/galexie-box/` and
+  `/etc/indexer-box/` on ch-prod-01, made by the Ansible roles `galexie` and
+  `ingestion`. The key never leaves the box; the role installs the signed cert
+  from the signing laptop's `out/<CN>/`.
+- **Deploy SSH key:** Secrets Manager `soroban/production/ops/deploy-ssh-key`.
+  It logs in as `deploy`, which has passwordless sudo.
+- **Service bundles:** Secrets Manager `soroban/production/mtls/<CN>` and
+  `soroban/testnet/mtls/<CN>`, and the prices tenant's
+  `prices/production/clickhouse-mtls-<CN>`. JSON `{"cert","key","ca"}`; CDK
+  only reads them, the CA holder creates them.
+- **Caddy's trusted CA:** `/srv/app/infra-hetzner/ca/ca.crt` on the box,
+  bind-mounted into `app-caddy-1` as `/etc/caddy/clients-ca.pem`. It arrives
+  only through `--tags app`'s rsync of your checkout. A single-file mount pins
+  the inode.
+- **Issued certs:** `infra-hetzner/ca/out/<CN>/` on the laptop that signed,
+  git-ignored and kept off the box. There is no central ledger: each
+  operator's `out/` is the only issuance record.
 
 The CN map travels like this:
 
@@ -95,13 +120,17 @@ The CN map travels like this:
 The map is the only gate after TLS: Caddy accepts any unexpired cert this CA
 signed. CN conventions:
 
-| Consumer             | CN                                                                                                                                                                   | ClickHouse user                                                                                   |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Developer laptop     | `<name>-laptop`                                                                                                                                                      | `dev_read` (default) or `dev_shared` (by decision)                                                |
-| Explorer AWS service | `<service>-<envName>`, e.g. `lambda-api-production`, `lambda-api-testnet`                                                                                            | See [`clickhouse-rbac.md`](../architecture/security/clickhouse-rbac.md#caddy-cn--ch-user-mapping) |
-| prices-api           | `prices-<role>-<env>`, e.g. `prices-ingestion-production`; the live map is authoritative                                                                             | `prices_writer`, `prices_reader`, `prices_admin`                                                  |
-| Box AWS identity     | `galexie-box-production`, `indexer-box-production` (IAM Roles Anywhere)                                                                                              | None. They are never mapped.                                                                      |
-| x402                 | `x402-cloudwatch-agent-production`, `x402-monitoring-vm-production` (IAM Roles Anywhere); `x402-metrics-agent-production` (the monitoring VM's `metrics_writer_cns`) | None. They are never mapped.                                                                      |
+- **Developer laptop:** `<name>-laptop`, mapped to `dev_read` (the default)
+  or `dev_shared` (by decision).
+- **Explorer AWS service:** `<service>-<envName>`, e.g. `lambda-api-production`;
+  users in [`clickhouse-rbac.md`](../architecture/security/clickhouse-rbac.md#caddy-cn--ch-user-mapping).
+- **prices-api:** `prices-<role>-<env>`, e.g. `prices-ingestion-production`,
+  mapped to `prices_writer`, `prices_reader` or `prices_admin`; the live map is
+  authoritative.
+- **Never mapped:** the Roles Anywhere identities `galexie-box-production`,
+  `indexer-box-production`, `x402-cloudwatch-agent-production` and
+  `x402-monitoring-vm-production`, and `x402-metrics-agent-production` (the
+  monitoring VM's `metrics_writer_cns`).
 
 ## Open and close a CA signing session
 
@@ -255,8 +284,8 @@ git switch --detach <DEPLOYED_SHA>
 git status --porcelain
 f='find crates/db-clickhouse/config.d crates/db-clickhouse/users.d crates/db-clickhouse/schema -type f | LC_ALL=C sort | xargs sha256sum'
 diff <(ssh deploy@<SERVER_IP> "cd /srv/app && $f") <(eval "$f") && echo "ClickHouse files match the box"
-source <(aws secretsmanager get-secret-value --region eu-central-1 \
-  --secret-id soroban/production/operator/env --query SecretString --output text)
+eval "$(aws secretsmanager get-secret-value --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible
 ansible-playbook -i inventory.ini site.yml --tags app --check --diff
 ```
@@ -286,9 +315,9 @@ ansible-playbook -i inventory.ini site.yml --tags app
 ```
 
 Do not use `--tags caddy_reload`: it fails before it renders the map (see
-[Known issues](#known-issues-in-the-tooling-as-of-2026-11-06)).
+[Known issues](#known-issues-in-the-tooling)).
 
-**B. Box-side edit with a graceful reload** (the 2026-09-21 way). Caddy reloads
+**B. Box-side edit with a graceful reload.** Caddy reloads
 in place and keeps its connections. It must leave the file byte-equal to what
 the env renders, so only after step 3, and only for a pair you added last or
 removed. On the box (`ssh deploy@<SERVER_IP>`), for a grant:
@@ -315,7 +344,7 @@ ssh deploy@<SERVER_IP> "sudo docker exec app-caddy-1 wget -qO- http://127.0.0.1:
 
 **When.** Someone keeps their own key and sends a CSR: the box's identities
 (`galexie-box-production`, `indexer-box-production`), x402's agents and
-monitoring VM (first done on 2026-11-05), a developer, or yourself on macOS,
+monitoring VM, a developer, or yourself on macOS,
 where `issue-client-cert.sh` cannot run. `issue-client-cert.sh` cannot sign a
 CSR, because it always makes a new key.
 
@@ -354,15 +383,23 @@ run the role's tag again: it installs the certificate.
    openssl req -in "out/<CN>/<CN>.$d.csr" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r
    ```
 
-   | Check                | Must be                                                                                                                                                                                                                                                                                  |
-   | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | Origin               | The requester posts the same hash (the last line) from their own account in the task or PR that asks for the cert; x402 computes it on the server, and for the box's identities the playbook or your `ssh` prints it. Whoever can swap the file in transit would otherwise get the cert. |
-   | Self-signature       | `Certificate request self-signature verify OK`                                                                                                                                                                                                                                           |
-   | Subject              | Exactly `subject=CN=<CN>`. With `O=` or `C=` the Caddy map can never match it.                                                                                                                                                                                                           |
-   | CN characters        | Matches `^[a-zA-Z0-9._-]+$`, the rule of the script and the playbook's preflight. The box-side edit (B) skips that preflight.                                                                                                                                                            |
-   | Key                  | `id-ecPublicKey`, `NIST CURVE: P-256`, like every cert from this CA. Ask before signing anything else.                                                                                                                                                                                   |
-   | Requested Extensions | Read them, but they do not count (next step). A request for `CA:TRUE` or `serverAuth` means the sender expects something this CA does not issue: ask why.                                                                                                                                |
-   | CN                   | New in this CA's namespace, unless this is a renewal of the same holder. Decide now whether it goes in the CN map. The box's and x402's CNs never do.                                                                                                                                    |
+   - **Origin:** the requester posts the same hash (the last line) from
+     their own account in the task or PR that asks for the cert; x402
+     computes it on the server, and for the box's identities the playbook or
+     your `ssh` prints it. Otherwise whoever can swap the file in transit
+     gets the cert.
+   - **Self-signature:** `Certificate request self-signature verify OK`.
+   - **Subject:** exactly `subject=CN=<CN>`. With `O=` or `C=` the Caddy map
+     can never match it.
+   - **CN:** matches `^[a-zA-Z0-9._-]+$` (the box-side edit B skips the
+     preflight that checks it), and is new in this CA's namespace unless this
+     is a renewal for the same holder. Decide now whether it goes in the CN
+     map; the box's and x402's CNs never do.
+   - **Key:** `id-ecPublicKey`, `NIST CURVE: P-256`, like every cert from this
+     CA. Ask before signing anything else.
+   - **Requested Extensions:** read them, but they do not count (next step).
+     A request for `CA:TRUE` or `serverAuth` means the sender expects
+     something this CA does not issue: ask why.
 
 2. **Open a signing session** (above), then sign with the extensions
    `issue-client-cert.sh` uses and its random-serial recipe:
@@ -476,8 +513,8 @@ write work, such as backfill-runner runs, is what it is for.
 
    ```bash
    cd <SBE_CHECKOUT>/infra-hetzner/ansible
-   source <(aws secretsmanager get-secret-value --region eu-central-1 \
-     --secret-id soroban/production/operator/env --query SecretString --output text)
+   eval "$(aws secretsmanager get-secret-value --region eu-central-1 \
+     --secret-id soroban/production/operator/env --query SecretString --output text)"
    ansible-playbook -i inventory.ini site.yml --tags users --check --diff
    ansible-playbook -i inventory.ini site.yml --tags users
    ```
@@ -573,14 +610,36 @@ Client certs last 365 days. A renewal keeps the CN, so the map does not change,
 and the old cert stays valid until its own end date. If the old key may have
 leaked, this is not a renewal: see [Lost or leaked client key](#lost-or-leaked-client-key).
 
-| Holder                  | Steps                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Developer               | Preferred: they send a new CSR (new key) and you [sign it](#sign-a-csr). Or on Linux `./issue-client-cert.sh <CN> --force`, with `--force` as the **second** argument, then hand over and shred as for a new developer. The `out/<CN>` guard exists only on the laptop that first issued, so the script elsewhere re-issues without `--force`. They check with `openssl x509 -in ~/.certs/<CN>.crt -noout -subject -enddate`.    |
-| Explorer service        | Issue for the same CN as in [New explorer AWS service cert](#new-explorer-aws-service-cert) step 3 (Linux: `./issue-client-cert.sh <CN> --force`). Upload with `put-secret-value` (below) into `soroban/<ENV>/mtls/<CN>`; the old value stays as `AWSPREVIOUS`. Shred your key copy, recycle the consumer (below) and verify as for a new service.                                                                               |
-| prices-api              | The explorer side issues; prices recycles their Lambdas. Same issuance and upload, into `prices/production/clickhouse-mtls-<CN>`. Their alarm `prices-production-mtls-notafter` (under 30 days) is the trigger. Agree the time with them. Not for `prices-admin-production` (next row).                                                                                                                                          |
-| prices campaign machine | `prices-admin-production` (`prices_admin`) lives on an operator's campaign machine, never in Secrets Manager; nothing alarms on it. Preferred: a CSR from that machine, [signed](#sign-a-csr). Or Linux `./issue-client-cert.sh prices-admin-production --force`, the bundle to the machine over an end-to-end encrypted channel, then `shred -u` your key copy. From the machine, `SELECT currentUser()` prints `prices_admin`. |
-| Box identities          | Take the CSR from the box and [sign it](#sign-a-csr) for the same CN, then run `--tags galexie` or `--tags ingestion` to install it. A session lasts 12 h, so the service loses AWS within 12 h of the end date. `--tags ingestion` warns from 30 days before; nothing warns for Galexie. Run `--tags galexie` from the laptop that signed (see [Known issues](#known-issues-in-the-tooling-as-of-2026-11-06)).                  |
-| x402                    | x402 makes a new key and CSR on its host (their runbook) and sends the CSR. [Sign it](#sign-a-csr) for the same CN; never `issue-client-cert.sh`, never `--force`. End dates are in [Expiry checks](#expiry-checks); x402's 30-day alarm was defined but not deployed (as of 2026-11-06), so keep calendar reminders a month ahead.                                                                                              |
+- **Developer:** preferably they send a new CSR (new key) and you
+  [sign it](#sign-a-csr). Or on Linux `./issue-client-cert.sh <CN> --force`,
+  with `--force` as the **second** argument, then hand over and shred as for a
+  new developer. The `out/<CN>` guard exists only on the laptop that first
+  issued, so elsewhere the script re-issues without `--force`. They check with
+  `openssl x509 -in ~/.certs/<CN>.crt -noout -subject -enddate`.
+- **Explorer service:** issue for the same CN as in
+  [New explorer AWS service cert](#new-explorer-aws-service-cert) step 3
+  (Linux: `./issue-client-cert.sh <CN> --force`) and upload with
+  `put-secret-value` (below) into `soroban/<ENV>/mtls/<CN>`; the old value
+  stays as `AWSPREVIOUS`. Shred your key copy, recycle the consumer (below)
+  and verify as for a new service.
+- **prices-api:** the same issuance and upload, into
+  `prices/production/clickhouse-mtls-<CN>`; prices recycles its Lambdas.
+  Their alarm `prices-production-mtls-notafter` is the trigger; agree the time
+  with them.
+- **`prices-admin-production`** (`prices_admin`) lives on an operator's
+  machine, not in Secrets Manager. Preferably a CSR from that machine,
+  [signed](#sign-a-csr). Or Linux `./issue-client-cert.sh prices-admin-production --force`,
+  the bundle to the machine over an end-to-end encrypted channel, then
+  `shred -u` your key copy. On the machine, `SELECT currentUser()` prints
+  `prices_admin`.
+- **Box identities:** take the CSR from the box, [sign it](#sign-a-csr) for
+  the same CN, then run `--tags galexie` or `--tags ingestion` to install it.
+  The service loses AWS within 12 h (one session) of the end date.
+  `--tags ingestion` warns from 30 days before. Run `--tags galexie` from the
+  laptop that signed (see [Known issues](#known-issues-in-the-tooling)).
+- **x402:** x402 makes a new key and CSR on its host (their runbook) and sends
+  the CSR. [Sign it](#sign-a-csr) for the same CN; never `issue-client-cert.sh`,
+  never `--force`.
 
 **Upload a renewed bundle**, with `CRT`, `KEY` and the `bundle` function set as
 in [New explorer AWS service cert](#new-explorer-aws-service-cert) steps 3 and 4:
@@ -606,12 +665,18 @@ aws lambda update-function-configuration --region eu-central-1 \
   --description "recycle: mTLS rotation $(date -u +%FT%TZ)" --query LastUpdateStatus --output text
 ```
 
-| CN                        | Consumer                                                                                                                  | ClickHouse user                                                                           |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `lambda-api-<ENV>`        | `<ENV>-soroban-explorer-api`                                                                                              | `api_reader` / `testnet_reader`                                                           |
-| `lambda-ingestion-<ENV>`  | `<ENV>-soroban-explorer-indexer`                                                                                          | `ingestion_writer` / `testnet_writer`                                                     |
-| `lambda-enrichment-<ENV>` | `<ENV>-soroban-explorer-enrichment-worker` (the testnet bundle is also used from laptops for `enrich` runs)               | `ingestion_writer` / `testnet_writer`                                                     |
-| `galexie-production`      | ECS service `production-galexie-live` in cluster `production-ingestion`, at 0 tasks (the rollback for Galexie on the box) | `galexie`: no grants. The cert is injected but never used, so its renewal is low urgency. |
+The consumers, with the ClickHouse user for production / testnet:
+
+- `lambda-api-<ENV>`: `<ENV>-soroban-explorer-api`; `api_reader` /
+  `testnet_reader`.
+- `lambda-ingestion-<ENV>`: `<ENV>-soroban-explorer-indexer`;
+  `ingestion_writer` / `testnet_writer`.
+- `lambda-enrichment-<ENV>`: `<ENV>-soroban-explorer-enrichment-worker`, and
+  the testnet bundle on laptops for `enrich` runs; `ingestion_writer` /
+  `testnet_writer`.
+- `galexie-production`: ECS service `production-galexie-live` in cluster
+  `production-ingestion`, the rollback for Galexie on the box; `galexie`, no
+  grants. The cert is injected but never used, so its renewal is low urgency.
 
 The ECS Galexie picks up a new bundle only with a new deployment, and only
 when it runs:
@@ -684,14 +749,14 @@ the monitoring VM's `metrics_writer_cns` (soroban-infrastructure) cuts it off.
 
 x402's options, all on the AWS side:
 
-| Option                                             | Effect                                                                                                                                                    |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Disable the Roles Anywhere profile or trust anchor | Stops new sessions for every cert of this CA. Sessions already issued last up to 12 h; IAM's "Revoke active sessions" on the logging role ends them.      |
-| Import a CRL for the serial                        | Blocks one cert and keeps the CN. No CRL tooling exists here: it would need an `openssl ca` index built by hand and the CA key. Agree it with x402 first. |
-| Change the CN the trust policy accepts             | Moves to a new CN and a new cert from a new server key.                                                                                                   |
-
-The agent's role can only write x402's two log groups and its host metrics, and
-only from the server's IPv4.
+- **Disable the profile or trust anchor:** stops new sessions for every cert
+  of this CA. Sessions already issued last up to 12 h; IAM's "Revoke active
+  sessions" on the role ends them.
+- **Import a CRL for the serial:** blocks one cert and keeps the CN. No CRL
+  tooling exists here: it needs an `openssl ca` index built by hand and the
+  CA key. Agree it with x402 first.
+- **Change the CN the trust policy accepts:** moves to a new CN and a new cert
+  from a new key.
 
 **Verify** with `aws rolesanywhere get-profile --region eu-central-1
 --profile-id "$p" --query profile.enabled` (`false`), and with x402 that the
@@ -701,16 +766,33 @@ second identity for the role.
 
 ## Lost or leaked client key
 
-| What leaked                        | Do this                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A developer's key                  | [Revoke](#revoke-a-developer-or-a-service) the CN, then issue a new cert under a new CN (`<CN>-2`) and map that.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| A service bundle, without downtime | Issue a new CN, e.g. `lambda-api-production-r2`. Map `<NEW_CN>:<same user>` and apply. Upload the new bundle with `put-secret-value` into the **same** secret (CDK fixes the secret name; the Lambda never compares the CN with it). Recycle and verify. Then remove the old pair and apply again. Re-issuing the same CN would leave the leaked cert valid for the rest of its year. Note the CN-to-secret mismatch in the request.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| A whole operator laptop            | Besides its CNs, treat everything it held as exposed: any saved copy of the operator env (`CLICKHOUSE_PASSWORD`, the Borg passphrase, Hetzner tokens, the Storage Box password), the deploy SSH key and any `out/<CN>/` bundles. Rotate each, and check whether the CA key was read (the CloudTrail query in [Compromised CA key](#compromised-ca-key)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| The box (ch-prod-01 compromised)   | The CA key never touches the box (the rsync excludes `ca/*.key`; sessions run on laptops), so no CA rotation for that alone. Revoke, and re-issue under new CNs, every CN whose key was on it: the `stkrolikiewicz` (`dev_shared`) bundle copied there for backfill-runner, and anything under `/srv/app/infra-hetzner/ca/.trash`. The box's identity keys in `/etc/galexie-box/` and `/etc/indexer-box/` are exposed too: [disable](#revoke-or-contain-a-roles-anywhere-identity) both profiles. Their old certs stay valid until their end date, so before enabling again move each to a new CN (`certificateCn` in `infra/envs/production.json`, the role's `*_box_cn`, a CDK deploy). Tell x402 at once: root decrypts its `systemd-creds` (no TPM), so its agents' keys are exposed and it [contains](#revoke-or-contain-a-roles-anywhere-identity) its identities. |
+- **A developer's key:** [revoke](#revoke-a-developer-or-a-service) the CN,
+  then issue a new cert under a new CN (`<CN>-2`) and map that.
+- **A service bundle, without downtime:** issue a new CN, e.g.
+  `lambda-api-production-r2`. Map `<NEW_CN>:<same user>` and apply. Upload the
+  new bundle with `put-secret-value` into the **same** secret (CDK fixes the
+  secret name; the Lambda never compares the CN with it). Recycle and verify,
+  then remove the old pair and apply again. Re-issuing the same CN would leave
+  the leaked cert valid for the rest of its year. Note the CN-to-secret
+  mismatch in the request.
+- **A whole operator laptop:** besides its CNs, treat everything it held as
+  exposed: any saved copy of the operator env, the deploy SSH key and any
+  `out/<CN>/` keys. Rotate each, and check whether the CA key was read (the
+  CloudTrail query in [Compromised CA key](#compromised-ca-key)).
+- **The box (ch-prod-01 compromised):** the CA key never touches the box (the
+  rsync excludes `ca/*.key`; sessions run on laptops), so no CA rotation for
+  that alone. Revoke, and re-issue under new CNs, every CN whose key was on
+  it, such as bundles copied there for backfill runs. The box's identity keys
+  are exposed too: [disable](#revoke-or-contain-a-roles-anywhere-identity)
+  both profiles. Their old certs stay valid until their end date, so before
+  enabling again move each to a new CN (`certificateCn` in
+  `infra/envs/production.json`, the role's `*_box_cn`, a CDK deploy). Tell
+  x402 at once: root on the box reaches its credentials, and it
+  [contains](#revoke-or-contain-a-roles-anywhere-identity) its identities.
 
 After a rebuild without a compromise, the keys on the box are gone with it:
 `--tags galexie` and `--tags ingestion` make new ones (take Galexie's CSR by
-hand, see [Known issues](#known-issues-in-the-tooling-as-of-2026-11-06)), and
+hand, see [Known issues](#known-issues-in-the-tooling)), and
 x402 sends new CSRs. Sign each as a renewal. Then run the inode check in
 [Planned CA rotation](#planned-ca-rotation) step 5.
 
@@ -719,8 +801,8 @@ cert gets 403, while the new CN works. **Do not** re-issue a leaked key's CN.
 
 ## Compromised CA key
 
-Anyone with the key can mint any mapped CN, `dev_shared` included, and
-`CN=x402-cloudwatch-agent-production`.
+Anyone with the key can sign a cert for any mapped CN, `dev_shared` included,
+and for every Roles Anywhere CN.
 
 1. **Cut ClickHouse traffic.** Run this on the box (`ssh deploy@<SERVER_IP>`).
    The drop is scoped to traffic coming in on the public interface. An unscoped
@@ -894,10 +976,6 @@ Caddy's trust is a single file, so an overlap of old and new CAs is not set up.
 7. **Close the session.** After a soak, schedule the old key's deletion:
    `aws secretsmanager delete-secret --region eu-central-1 --secret-id soroban/production/ca/key-<OLD_CA_YEAR> --recovery-window-in-days 30`.
 
-**Do not** use `--tags mtls_ca,caddy` (no such tags) or the container name
-`caddy`, as older copies of the CA README did; they are `--tags app` and
-`app-caddy-1`.
-
 ## What was issued?
 
 No ledger exists. Rebuild the list from four places, then compare them.
@@ -934,24 +1012,19 @@ No ledger exists. Rebuild the list from four places, then compare them.
    ssh deploy@<SERVER_IP> "sudo docker exec app-clickhouse-1 clickhouse-client -q 'SELECT user, count(), max(event_time) FROM system.query_log WHERE event_date > today() - 30 GROUP BY user ORDER BY user'"
    ```
 
-Known from the repos and the box (as of 2026-12-18): `lambda-api-`, `lambda-ingestion-`,
-`lambda-enrichment-` and `galexie-production` (May 2026);
-`lambda-{api,ingestion,enrichment}-testnet` (2026-10-02);
-`prices-admin-production` (2026-09-21); `prices-ingestion-production` and
-`prices-api-production` (dates not recorded here);
-`x402-cloudwatch-agent-production` (2026-11-05); `x402-metrics-agent-production`
-(2026-11-18); `x402-monitoring-vm-production` (2026-11-24); `galexie-box-production`
-(2026-12-10); `indexer-box-production` (2026-12-18); `stkrolikiewicz`
-(`dev_shared`, issued by 2026-06-19; a copy was put on the box for
-backfill-runner); `test-rogue-cert` (live-tail D-7, if it ran: unmapped, never
-map it); developer CNs (see the live map). Secrets for the retired `lambda-partition-` and
+CNs issued so far: `lambda-{api,ingestion,enrichment}-{production,testnet}`,
+`galexie-production`, `prices-admin-production`, `prices-ingestion-production`,
+`prices-api-production`, the never-mapped CNs in
+[Where things live](#where-things-live), the operators' and developers' CNs in
+the live map, and `test-rogue-cert` if the live-tail runbook's D-8 ran
+(unmapped: never map it). Secrets for the retired `lambda-partition-` and
 `lambda-migration-production` may still exist; do not renew them.
 
 ## Expiry checks
 
-Nothing on the explorer side alarms on a client cert's end date; only
-`--tags ingestion` warns, during a run. An expired service cert is an outage
-between AWS and the box.
+Check end dates before they come: an expired service cert is an outage
+between AWS and the box. prices-api's and x402's certs have their own alarms;
+`--tags ingestion` warns during a run.
 
 ```bash
 openssl x509 -in <CERT_FILE> -noout -subject -enddate
@@ -980,66 +1053,76 @@ The box's identities:
 ssh deploy@<SERVER_IP> 'for c in /etc/galexie-box/galexie-box-production.crt /etc/indexer-box/indexer-box-production.crt; do sudo openssl x509 -in $c -noout -subject -enddate; done'
 ```
 
-Known end dates (as of 2026-12-18; `~` means estimated from the issue date):
-
-| Cert                                   | Ends                                         |
-| -------------------------------------- | -------------------------------------------- |
-| Let's Encrypt `ch.sorobanscan.com`     | 2027-02-04; Caddy renews about 30 days ahead |
-| Explorer production service certs      | ~2027-05-18 to 2027-05-29 (read the bundles) |
-| `stkrolikiewicz` (operator write cert) | ~2027-06-19 or earlier                       |
-| `prices-admin-production`              | ~2027-09-21                                  |
-| Testnet service certs                  | ~2027-10-02                                  |
-| `x402-cloudwatch-agent-production`     | 2027-11-05 11:17:43 UTC                      |
-| `x402-metrics-agent-production`        | 2027-11-18 14:24:12 UTC                      |
-| `x402-monitoring-vm-production`        | 2027-11-24 11:02:28 UTC                      |
-| `galexie-box-production`               | 2027-12-10 14:18:22 UTC                      |
-| `indexer-box-production`               | 2027-12-18 08:51:25 UTC                      |
-| prices-api Lambda certs                | Unknown here; their alarm watches them       |
-| `soroban-internal-ca-2026`             | 2036-05-15 13:55:07 UTC                      |
-
 ## Troubleshooting
 
-| Symptom                                                                                                             | Cause                                                                                                                                                         | Fix                                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| HTTP 403 `{"error":"unauthorized client"}` with a valid cert                                                        | The CN is not in the box's snippet; the subject has extra parts (`O=`, `C=`); the env changed but was not applied; or the snippet was edited without a reload | `openssl x509 -in <CERT_FILE> -noout -subject -nameopt RFC2253` must print exactly `subject=CN=<CN>`. Check the snippet with the `grep -cF` command, then [apply](#apply-the-map-to-the-box). |
-| curl exit 56, `alert certificate required` (reason 1116)                                                            | No client cert was sent                                                                                                                                       | Pass `--cert` and `--key`; check the paths; in a GUI, set the client cert and key.                                                                                                            |
-| `tlsv1 alert unknown ca` or a handshake failure                                                                     | The cert is not from `soroban-internal-ca-2026`: the wrong file, or an old-CA cert after a rotation                                                           | `openssl verify -CAfile infra-hetzner/ca/ca.crt <CERT_FILE>`; re-issue.                                                                                                                       |
-| `alert certificate expired` (expected from Caddy's TLS stack, not probed)                                           | The cert is past its end date, or not yet valid (a clock skew)                                                                                                | Check `-startdate` and `-enddate`, and the clock; [renew](#renewals).                                                                                                                         |
-| curl exit 60, `SSL certificate problem`                                                                             | The client checks the server against the internal CA (`--cacert ca.crt`); the server cert is Let's Encrypt                                                    | Drop `--cacert`. The internal CA only verifies clients.                                                                                                                                       |
-| curl exit 35, `alert internal error`                                                                                | Connected by IP or without SNI                                                                                                                                | Use the hostname `ch.sorobanscan.com`.                                                                                                                                                        |
-| HTTP 421                                                                                                            | The Host header differs from SNI (`strict_sni_host`)                                                                                                          | Use the same name for both.                                                                                                                                                                   |
-| `clickhouse-client` or port 9000/9440 does not connect                                                              | The native ports are loopback-only; only HTTPS through Caddy is public, and Caddy strips `?user=`/`?password=`                                                | Use the HTTP interface: `curl --cert … --key …`, or a GUI's HTTP driver with the cert. Fill in no user or password.                                                                           |
-| `Code: 516` (authentication failed)                                                                                 | The map points at a user that is not in `services.xml`                                                                                                        | Add the user first, or fix the pair.                                                                                                                                                          |
-| `Code: 497`, `164`, `201` or `159`                                                                                  | Missing grant; readonly user; hourly quota used up (shared by all `dev_read` holders); the 30 s `read_only` limit                                             | Expected for that user. Change the user in the map only by decision.                                                                                                                          |
-| Lambda init fails: `cause=mtls_init` (indexer) or `failed to build mTLS ClickHouse client` (API, enrichment worker) | The bundle is missing, malformed, unreadable or KMS-encrypted with a custom key                                                                               | [Read the bundle's cert](#expiry-checks); check `MTLS_SECRET_NAME` and the grant.                                                                                                             |
-| Roles Anywhere helper `AccessDenied` or `Expired`                                                                   | x402's side: CN, trust anchor, cert dates, clock, source IP                                                                                                   | [x402 runbook](https://github.com/rumblefishdev/stellar-x402/blob/develop/docs/runbook.md#the-cloudwatch-agent). The CA holder only checks the cert's issuer and dates.                       |
+- **HTTP 403 `{"error":"unauthorized client"}` with a valid cert:** the CN is
+  not in the box's snippet, the subject has extra parts (`O=`, `C=`), the env
+  changed but was not applied, or the snippet was edited without a reload.
+  `openssl x509 -in <CERT_FILE> -noout -subject -nameopt RFC2253` must print
+  exactly `subject=CN=<CN>`; check the snippet with the `grep -cF` command,
+  then [apply](#apply-the-map-to-the-box).
+- **curl exit 56, `alert certificate required` (reason 1116):** no client cert
+  was sent. Pass `--cert` and `--key`; in a GUI, set the client cert and key.
+- **`tlsv1 alert unknown ca` or a handshake failure:** the cert is not from
+  `soroban-internal-ca-2026` (the wrong file, or an old-CA cert after a
+  rotation). `openssl verify -CAfile infra-hetzner/ca/ca.crt <CERT_FILE>`;
+  re-issue.
+- **`alert certificate expired`** (expected from Caddy's TLS stack, not
+  probed): the cert is past its end date, or not yet valid (clock skew).
+  Check `-startdate`, `-enddate` and the clock; [renew](#renewals).
+- **curl exit 60, `SSL certificate problem`:** the client checks the server
+  against the internal CA (`--cacert ca.crt`), but the server cert is Let's
+  Encrypt. Drop `--cacert`: the internal CA only verifies clients.
+- **curl exit 35, `alert internal error`:** connected by IP or without SNI.
+  Use the hostname `ch.sorobanscan.com`.
+- **HTTP 421:** the Host header differs from SNI (`strict_sni_host`). Use the
+  same name for both.
+- **`clickhouse-client` or port 9000/9440 does not connect:** the native ports
+  are loopback-only; only HTTPS through Caddy is public, and Caddy strips
+  `?user=`/`?password=`. Use the HTTP interface (`curl --cert … --key …`, or a
+  GUI's HTTP driver with the cert), with no user or password.
+- **`Code: 516` (authentication failed):** the map points at a user that is not
+  in `services.xml`. Add the user first, or fix the pair.
+- **`Code: 497`, `164`, `201` or `159`:** a missing grant, a readonly user, the
+  hourly quota used up (shared by all `dev_read` holders) or the 30 s limit.
+  Expected for that user; change the user in the map only by decision.
+- **Lambda init fails** with `cause=mtls_init` (indexer) or
+  `failed to build mTLS ClickHouse client` (API, enrichment worker): the
+  bundle is missing, malformed, unreadable or encrypted with a custom KMS key.
+  [Read the bundle's cert](#expiry-checks); check `MTLS_SECRET_NAME` and the
+  grant.
+- **Roles Anywhere helper `AccessDenied` or `Expired`:** x402's side (CN,
+  trust anchor, cert dates, clock, source IP); see the
+  [x402 runbook](https://github.com/rumblefishdev/stellar-x402/blob/develop/docs/runbook.md#the-cloudwatch-agent).
+  The CA holder only checks the cert's issuer and dates.
 
 ## Other certificates and keys on the server
 
-None of these is signed by `soroban-internal-ca-2026`, and none needs its key.
-They are not internal-CA problems; this table only says whose they are. As of
-2026-11-06.
+None of these is signed by `soroban-internal-ca-2026` or needs its key; this
+list only says whose they are.
 
-| Item                                                                                      | Where                                                                                                                                                     | Issued and renewed by                                                                                    | Lifetime                                    | Expiry monitoring                                                         |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
-| Let's Encrypt server cert for `ch.sorobanscan.com`, and its ACME account key              | Volume `caddy-data` in `app-caddy-1`                                                                                                                      | Caddy, automatically over http-01: DNS must point at the box, the record must stay DNS-only, 80/tcp open | 90 days                                     | None. Let's Encrypt stopped expiry emails in 2025. Check with `s_client`. |
-| Cloudflare edge certs for the `sorobanscan.com` names (x402 facilitator, API, prices-api) | Cloudflare edge                                                                                                                                           | Cloudflare                                                                                               | Managed by Cloudflare                       | Cloudflare's own                                                          |
-| ACM certs (CloudFront in us-east-1, API Gateway in eu-central-1)                          | AWS ACM, account `750702271865`                                                                                                                           | Amazon, through DNS validation records that must stay                                                    | Set by ACM (`aws acm describe-certificate`) | None of ours                                                              |
-| SSH host key                                                                              | `/etc/ssh/ssh_host_ed25519_key`, pinned in x402's CI and in operators' `known_hosts`                                                                      | The OS, at install                                                                                       | No expiry                                   | Not applicable                                                            |
-| `deploy` SSH keys                                                                         | `/home/deploy/.ssh/authorized_keys` from `OPERATOR_SSH_PUBKEYS`; the shared private key in `soroban/production/ops/deploy-ssh-key`                        | Explorer operators, `--tags users`                                                                       | No expiry                                   | Not applicable                                                            |
-| x402 CI deploy key                                                                        | `/var/lib/x402-deploy/.ssh/authorized_keys`; the private key in GitHub                                                                                    | x402                                                                                                     | No expiry                                   | Not applicable                                                            |
-| Borg SSH key                                                                              | `/root/.ssh/borg_ed25519`                                                                                                                                 | The `backup` role                                                                                        | No expiry                                   | Fingerprint drift check at playbook time                                  |
-| Borg passphrase, Storage Box subaccount password                                          | `BORG_PASSPHRASE` and `STORAGEBOX_SUBACCOUNT_PASSWORD` in `soroban/production/operator/env`; the passphrase also in `/etc/soroban-backup/borg.passphrase` | Explorer operators ([`infra-hetzner/README.md`](../../infra-hetzner/README.md))                          | No expiry                                   | Not applicable                                                            |
-| versitygw root keys                                                                       | `/etc/versitygw/root.env`                                                                                                                                 | Made on the box by `--tags versitygw`; never leave it                                                    | No expiry                                   | Not applicable                                                            |
-| x402 Storage Box keys                                                                     | `systemd-creds` on the box; `x402/production/openbao-backup`                                                                                              | x402                                                                                                     | No expiry                                   | Not applicable                                                            |
-| `systemd-creds` host key                                                                  | `/var/lib/systemd/credential.secret` (no TPM)                                                                                                             | systemd; not backed up by design                                                                         | No expiry                                   | Not applicable                                                            |
-| Cloudflare tunnel token                                                                   | `/srv/x402/production/creds/tunnel-token.cred`                                                                                                            | x402, from Cloudflare                                                                                    | No expiry                                   | None                                                                      |
-| OpenBao seal key, AppRole secret IDs                                                      | `/srv/x402/openbao/creds/`, `/srv/x402/production/creds/`                                                                                                 | x402                                                                                                     | No expiry                                   | x402's                                                                    |
-| Roles Anywhere session keys                                                               | `/run/x402-cloudwatch/credentials`                                                                                                                        | AWS, refreshed hourly by x402's timer                                                                    | 12 hours                                    | A metric; its alarm is not deployed                                       |
-| Cloudflare API token                                                                      | Secrets Manager `soroban/cloudflare/infrastructure-api-token`                                                                                             | The Cloudflare dashboard                                                                                 | Not recorded                                | None                                                                      |
-| Domain `sorobanscan.com`                                                                  | Registrar OVH                                                                                                                                             | OVH                                                                                                      | Not recorded                                | None                                                                      |
+- **Let's Encrypt cert for `ch.sorobanscan.com`** and its ACME account key:
+  volume `caddy-data` in `app-caddy-1`. Caddy renews it over http-01, so DNS
+  must point at the box, the record must stay DNS-only and 80/tcp open. Let's
+  Encrypt sends no expiry emails; check with the `s_client` command in
+  [Expiry checks](#expiry-checks).
+- **Cloudflare edge certs** for the `sorobanscan.com` hosts: Cloudflare.
+- **ACM certs** (CloudFront in us-east-1, API Gateway in eu-central-1):
+  Amazon, through DNS validation records that must stay.
+- **SSH host key:** the OS. It is pinned in x402's CI and in operators'
+  `known_hosts`.
+- **`deploy` SSH keys:** `OPERATOR_SSH_PUBKEYS`, applied with `--tags users`.
+- **Borg SSH key and passphrase, Storage Box password:** the `backup` and
+  `hetzner_storagebox` roles, from the operator env
+  ([`infra-hetzner/README.md`](../../infra-hetzner/README.md)).
+- **versitygw root keys:** made on the box by `--tags versitygw`; they never
+  leave it.
+- **x402's credentials** (its Storage Box keys, tunnel token, OpenBao and
+  Roles Anywhere session keys): x402, see its runbook.
 
-## Known issues in the tooling (as of 2026-11-06)
+## Known issues in the tooling
+
+Each has a workaround here until it is fixed.
 
 Task 0700 tracks the fixes; until then, use the workaround in each item.
 
@@ -1059,21 +1142,16 @@ Task 0700 tracks the fixes; until then, use the workaround in each item.
   generate a CA on Linux.
 - **A new `ca.crt` needs a manual Caddy restart.** No handler watches it, so
   `--tags app` delivers the file and Caddy keeps the old CA.
-- **`.trash` under the repo is not excluded from the `infra-hetzner/` rsync.**
-  It is git-ignored, so the clean-tree check passes, and the next `--tags app`
-  copies what is in it to the box with mode 644 (checked with a local rsync dry
-  run of the playbook's exclude list). The live-tail runbook's
-  `mv out/test-rogue-cert .trash/` would ship that key. Never put key material
-  there; shred it.
 - **x402's runbook says the CA holder "reissues the CN (`--force`) from the
-  CSR".** Wrong: sign the CSR. `--force` would mint a second key for x402's CN.
+  CSR".** Sign the CSR instead: `--force` would make a second key for x402's
+  CN.
 - **`--tags galexie` installs the newest-named `.crt` in your
   `out/galexie-box-production/`** without checking that it carries the box's
-  key or ends after the box's own (found 2026-12-18; `--tags ingestion`
-  checks both). From a laptop with only last year's cert it puts the old one
-  back; after a rebuilt box it installs a cert for the old key, and every
-  session fails. Run it from the laptop that signed last, and after a rebuild
-  take the CSR from the box by hand ([Sign a CSR](#sign-a-csr)).
+  key or ends after the box's own (`--tags ingestion` checks both). From a
+  laptop with only last year's cert it puts the old one back; after a rebuilt
+  box it installs a cert for the old key, and every session fails. Run it from
+  the laptop that signed last, and after a rebuild take the CSR from the box by
+  hand ([Sign a CSR](#sign-a-csr)).
 - **`publish-version` does not recycle a Lambda** (live-tail runbook,
   disaster scenarios): nothing invokes versions. Use
   `update-function-configuration --description`.
