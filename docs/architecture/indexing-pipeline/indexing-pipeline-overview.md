@@ -421,7 +421,8 @@ What differs from the Lambda:
   `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and
   `CLICKHOUSE_DATABASE` must be set; there are no defaults.
 - **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`
-  and `ENRICHMENT_QUEUE_URL` are required too, and it exits without them. It reads our own bucket only and refuses the public data lake
+  and `ENRICHMENT_QUEUE_URL` are required too, and so is an AWS region
+  (`AWS_REGION`); it exits without them. It reads our own bucket only and refuses the public data lake
   or a `PUBLIC_ARCHIVE_PREFIX`. `LEDGER_S3_ENDPOINT` points it at another
   S3-compatible store, which then needs its own keys in
   `LEDGER_S3_ACCESS_KEY_ID` and `LEDGER_S3_SECRET_ACCESS_KEY`: the AWS
