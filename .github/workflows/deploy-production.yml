@@ -113,6 +113,9 @@ jobs:
   plan:
     name: Plan — resolve the deploy scope
     runs-on: ubuntu-24.04
+    # It only reads the tag or the inputs; no OIDC token.
+    permissions:
+      contents: read
     outputs:
       stacks: ${{ steps.plan.outputs.stacks }}
       exclusively: ${{ steps.plan.outputs.exclusively }}
@@ -122,6 +125,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Plan — resolve the deploy scope
         id: plan
+        # The free-text input reaches the script through the environment,
+        # never pasted into it: a quote in it would end the string and run
+        # the rest as shell.
+        env:
+          STACKS: ${{ inputs.stacks }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "push" ]; then
@@ -132,7 +140,7 @@ jobs:
               exit 1
             fi
           else
-            stacks='${{ inputs.stacks }}'
+            stacks="$STACKS"
             excl='${{ inputs.exclusively && '--exclusively' || '' }}'
             # A human can type `--all` into the input; cdk rejects it paired
             # with --exclusively. (An `if`, not `[ … ] && …`: under `set -e` a
@@ -235,12 +243,16 @@ jobs:
           cd infra && pnpm exec cdk --app "node dist/bin/production.js" diff --strict
       - name: CDK deploy
         if: needs.plan.outputs.stacks != ''
+        # Through the environment, like the input it may come from; unquoted
+        # on purpose, so space-separated stack ids split into arguments.
         run: |
           cd infra && pnpm exec cdk --app cdk.out \
-            deploy ${{ needs.plan.outputs.stacks }} ${{ needs.plan.outputs.exclusively }} \
+            deploy $STACKS $EXCLUSIVELY \
             --require-approval never
         env:
           CDK_DEFAULT_ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
+          STACKS: ${{ needs.plan.outputs.stacks }}
+          EXCLUSIVELY: ${{ needs.plan.outputs.exclusively }}
       # SPA content ships with the default and `-all` release sets (a release
       # the user can't see isn't shipped) and with the `-web` selector; a
       # single-stack tag leaves it alone, and dispatch opts in.
