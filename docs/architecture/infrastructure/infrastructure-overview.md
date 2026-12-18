@@ -353,9 +353,18 @@ multi-region failover plan.
 - the policy allows `sqs:ReceiveMessage` and `sqs:DeleteMessage` on
   `production-enrichment`, only from the box's IP. Nothing else: `serve`
   leaves a failed message for the queue's visibility timeout instead of
-  changing it, is given the queue URL, publishes no metric, and reaches
-  ClickHouse over the box's network with a password, not the Lambda's mTLS
-  secret
+  changing it, is given the queue URL, publishes no metric, and does not read
+  the Lambda's mTLS secret
+- ClickHouse as the indexer reaches it: plain HTTP on `app_default`, as
+  `ingestion_writer`, which has no password. ClickHouse takes any, but `serve`
+  refuses an empty one, so `CLICKHOUSE_PASSWORD` gets a placeholder. The
+  network is what lets a container in, and it lets one in as the admin
+  `dev_shared` too
+- unlike the indexer it fetches addresses that strangers write on chain
+  (`home_domain`, `token_uri`). What keeps such a fetch from ClickHouse is
+  TLS alone: the fetchers speak only `https://`, ClickHouse there only plain
+  HTTP (task 0695, `S-serve-as-built.md`, SSRF). A fetcher that spoke plain
+  HTTP would let a stranger run queries as that admin
 
 **ECS Galexie service (rollback)**
 

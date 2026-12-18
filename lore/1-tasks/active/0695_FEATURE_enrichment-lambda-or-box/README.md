@@ -71,6 +71,8 @@ cutover.
 - [x] **Docs updated** — `docs/architecture/indexing-pipeline/enrichment.md`
       (§2, §6), `docs/architecture/infrastructure/infrastructure-overview.md`
       (§5.1, §5.6, secrets), `docs/deployment.md` (stack table, IP change),
-      `docs/architecture/security/clickhouse-rbac.md` (CN list)
+      `docs/architecture/security/clickhouse-rbac.md` (CN list),
+      `docs/runbooks/internal-ca-and-certificates.md`, `infra-hetzner/ca/README.md`
+      and `infra/README.md` (the third box stack in a CA rotation)
 - [x] **API types regenerated** — `Cargo.lock` changed (the crate's new
       dependencies); regenerated, no change in `libs/api-types`.

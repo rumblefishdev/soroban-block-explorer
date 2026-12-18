@@ -69,7 +69,7 @@ Sections:
   `7F:FF:5A:BF:18:0F:F8:9D:A6:A2:CF:EB:EC:11:B9:7E:B0:1A:0A:B3:72:E1:3D:76:97:F8:5D:95:16:5B:F6:67`.
   Copies: x402's `infra/trust/soroban-internal-ca-2026.crt`,
   soroban-infrastructure's `monitoring/ansible/roles/monitoring/files/clients-ca.pem`
-  (the monitoring VM's Caddy) and the four trust anchors below.
+  (the monitoring VM's Caddy) and the trust anchors below.
 - **CA private key:** Secrets Manager `soroban/production/ca/key`. Whoever can
   read it can sign a cert for any mapped CN and for every Roles Anywhere CN.
   CDK grants nothing on it, so access rests on the account's SSO permission
@@ -81,10 +81,14 @@ Sections:
   ([`infra-hetzner/README.md`, "Prerequisites"](../../infra-hetzner/README.md#prerequisites))
   and keep no copy: a run from a stale copy reverts every change made since.
 - **Roles Anywhere trust anchors**, each with a copy of `ca.crt` and accepting
-  one CN (the table below): the explorer's `production-galexie-box` and
-  `production-indexer-box` (CDK stacks `Explorer-production-GalexieBox` and
-  `Explorer-production-IndexerBox`, which read `ca.crt` at synth); x402's
-  `x402-production-logging` and `x402-production-monitoring-vm`.
+  one CN (the table below): the explorer's `production-galexie-box`,
+  `production-indexer-box` and `production-enrichment-box` (CDK stacks
+  `Explorer-production-GalexieBox`, `Explorer-production-IndexerBox` and
+  `Explorer-production-EnrichmentBox`, which read `ca.crt` at synth); x402's
+  `x402-production-logging` and `x402-production-monitoring-vm`. The
+  enrichment worker's exists once its stack is deployed, and has no key on the
+  box before its container does (task 0695). Until then skip it in the steps
+  below: no certificate to re-issue, no profile to disable, no stack to deploy.
 - **Box identities:** key, CSR and cert in `/etc/galexie-box/` and
   `/etc/indexer-box/` on ch-prod-01, made by the Ansible roles `galexie` and
   `ingestion`. The key never leaves the box; the role installs the signed cert
@@ -128,7 +132,8 @@ signed. CN conventions:
   mapped to `prices_writer`, `prices_reader` or `prices_admin`; the live map is
   authoritative.
 - **Never mapped:** the Roles Anywhere identities `galexie-box-production`,
-  `indexer-box-production`, `x402-cloudwatch-agent-production` and
+  `indexer-box-production`, `enrichment-box-production`,
+  `x402-cloudwatch-agent-production` and
   `x402-monitoring-vm-production`, and `x402-metrics-agent-production` (the
   monitoring VM's `metrics_writer_cns`).
 
@@ -732,21 +737,21 @@ again. Issue under a new CN (`<CN>-2`).
 
 ## Revoke or contain a Roles Anywhere identity
 
-The four Roles Anywhere CNs are not in the CN map, so there is nothing to
+The Roles Anywhere CNs are not in the CN map, so there is nothing to
 revoke on the ClickHouse side; IAM Roles Anywhere decides their access. Sign
 nothing for these CNs outside their own CSR flow.
 
-**The box's identities** (`production-galexie-box`, `production-indexer-box`)
-are the explorer's. To cut one off:
+**The box's identities** (`production-galexie-box`, `production-indexer-box`,
+`production-enrichment-box`) are the explorer's. To cut one off:
 
 ```bash
 p=$(aws rolesanywhere list-profiles --region eu-central-1 \
-  --query "profiles[?name=='production-<galexie|indexer>-box'].profileId" --output text)
+  --query "profiles[?name=='production-<galexie|indexer|enrichment>-box'].profileId" --output text)
 aws rolesanywhere disable-profile --region eu-central-1 --profile-id "$p"
 ```
 
 Then revoke the role's active sessions (IAM console, role
-`production-<galexie|indexer>-box`, "Revoke active sessions"); a session lasts
+`production-<galexie|indexer|enrichment>-box`, "Revoke active sessions"); a session lasts
 up to 12 h and works only from the box's IP. Galexie on the box then stops
 exporting; its rollback is the ECS service (`galexieDesiredCount: 1`, see
 [`infrastructure-overview.md`](../architecture/infrastructure/infrastructure-overview.md)).
@@ -795,8 +800,8 @@ second identity for the role.
   that alone. Revoke, and re-issue under new CNs, every CN whose key was on
   it, such as bundles copied there for backfill runs. The box's identity keys
   are exposed too: [disable](#revoke-or-contain-a-roles-anywhere-identity)
-  both profiles. Their old certs stay valid until their end date, so before
-  enabling again move each to a new CN (`certificateCn` in
+  each of the box's profiles. Their old certs stay valid until their end
+  date, so before enabling again move each to a new CN (`certificateCn` in
   `infra/envs/production.json`, the role's `*_box_cn`, a CDK deploy). Tell
   x402 at once: root on the box reaches its credentials, and it
   [contains](#revoke-or-contain-a-roles-anywhere-identity) its identities.
@@ -845,7 +850,7 @@ and for every Roles Anywhere CN.
    ```
 
 2. **Contain Roles Anywhere, and tell x402 and prices-api at once.** Disable
-   the box's two profiles ([above](#revoke-or-contain-a-roles-anywhere-identity));
+   each of the box's profiles ([above](#revoke-or-contain-a-roles-anywhere-identity));
    x402 disables its trust anchors or profiles, and drops
    `x402-metrics-agent-production` from `metrics_writer_cns` if it wants the
    monitoring VM closed too. prices-api treats CA rotation as its revocation.
@@ -894,9 +899,9 @@ Caddy's trust is a single file, so an overlap of old and new CAs is not set up.
 1. **Announce it** and agree one window with x402 and prices-api. Build the
    list of every cert to re-issue with [What was issued?](#what-was-issued):
    explorer production and testnet services, prices, developers and operators,
-   the box's two identities, and x402's three CNs. Every copy of `ca.crt`
+   the box's identities, and x402's three CNs. Every copy of `ca.crt`
    ([Where things live](#where-things-live)) changes in the same window: the
-   explorer's two trust anchors, x402's two (its Telemetry and Heartbeat
+   explorer's trust anchors, x402's two (its Telemetry and Heartbeat
    stacks), and the monitoring VM's `clients-ca.pem` (soroban-infrastructure).
 2. **Keep the old key** under a new id before anything overwrites it:
 
@@ -939,7 +944,7 @@ Caddy's trust is a single file, so an overlap of old and new CAs is not set up.
    `--version-stages AWSPENDING --query VersionId --output text`, and note the
    version id. A plain `put-secret-value` makes the bundle `AWSCURRENT` at once,
    and every cold start before the cut would load a cert the old Caddy rejects.
-   Sign developers' new CSRs and the box's two CSRs (taken from the box as in
+   Sign developers' new CSRs and the box's CSRs (taken from the box as in
    [Sign a CSR](#sign-a-csr); the keys stay). Sign x402's new CSRs, which
    x402 ships together with its new trust anchors.
 5. **Cut over**, in the window. Deploy with `--tags app` as in
@@ -966,9 +971,9 @@ Caddy's trust is a single file, so an overlap of old and new CAs is not set up.
    ```
 
    Then recycle every Lambda, the ECS Galexie if it runs, and the prices
-   Lambdas. From the same branch commit, deploy the box's two stacks (in
+   Lambdas. From the same branch commit, deploy the box's stacks (in
    `infra/`, after `make -C infra build`:
-   `pnpm exec cdk --app "node dist/bin/production.js" deploy Explorer-production-GalexieBox Explorer-production-IndexerBox`;
+   `pnpm exec cdk --app "node dist/bin/production.js" deploy Explorer-production-GalexieBox Explorer-production-IndexerBox Explorer-production-EnrichmentBox`;
    their trust anchors take `ca.crt` at synth), then install the new certs
    with `--tags galexie` and `--tags ingestion`. x402 deploys its Telemetry
    and Heartbeat stacks and its agents' certs; soroban-infrastructure's
@@ -1026,7 +1031,8 @@ No ledger exists. Rebuild the list from four places, then compare them.
 CNs issued so far: `lambda-{api,ingestion,enrichment}-{production,testnet}`,
 `galexie-production`, `prices-admin-production`, `prices-ingestion-production`,
 `prices-api-production`, the never-mapped CNs in
-[Where things live](#where-things-live), the operators' and developers' CNs in
+[Where things live](#where-things-live) (`enrichment-box-production` only once
+its key is on the box), the operators' and developers' CNs in
 the live map, and `test-rogue-cert` if the live-tail runbook's D-8 ran
 (unmapped: never map it). Secrets for the retired `lambda-partition-` and
 `lambda-migration-production` may still exist; do not renew them.
