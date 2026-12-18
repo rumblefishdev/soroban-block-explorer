@@ -2,7 +2,7 @@
 id: '0700'
 title: 'Fix the CA and playbook tooling bugs the CA runbook works around'
 type: BUG
-status: backlog
+status: active
 related_adr: []
 related_tasks: ['0666', '0687', '0692']
 tags: [infra, mtls, ansible, priority-low, effort-small]
@@ -14,6 +14,13 @@ history:
     note: >
       Spawned from 0666 future work: the runbook's "Known issues in the
       tooling" lists them, with the workaround for each.
+  - date: '2026-12-18'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      Activated for the small part: `--tags caddy_reload`, the CN check in
+      `issue-client-cert.sh`, the AWS secret's description and x402's wording.
+      Role `galexie`'s certificate checks follow in their own PR.
 ---
 
 # Fix the CA and playbook tooling bugs the CA runbook works around
