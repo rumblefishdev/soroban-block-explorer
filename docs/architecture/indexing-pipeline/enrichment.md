@@ -91,8 +91,28 @@ the queue, fetches the data, and writes the typed columns.
 The worker dispatches each `SqsMessage` to a per-kind handler in
 `enrichment_shared::enrich_and_persist`. Kinds plug in by adding a new
 `EnrichmentMessage` enum variant + match arm in
-`crates/enrichment-worker/src/main.rs` — **no CDK change** (the same
+`crates/enrichment-worker/src/lib.rs` — **no CDK change** (the same
 queue / DLQ / alarm / concurrency cap absorbs every kind).
+
+**Two ways to run the worker (task 0695).** `lib.rs` holds what happens to
+one message: `handle_body`, then `acknowledge` decides whether it is deleted.
+Two binaries feed it:
+
+- `enrichment-worker`, the Lambda (`main.rs`): an event source mapping hands
+  it batches of up to 10, and a message not acknowledged goes back as a
+  `BatchItemFailure`. Runs in production today.
+- `serve` (`src/bin/serve.rs`, `serve.rs`), for `ch-prod-01`: long-polls
+  `ReceiveMessage` (20 s, one message at a time), gives each message at most
+  30 s (the Lambda's function timeout; a timeout is transient) and deletes it
+  only when acknowledged. A message not deleted comes back after the queue's
+  visibility timeout (180 s) and reaches the DLQ after 3 deliveries, as with
+  the Lambda: both settings are on the queue. After failures in a row it
+  waits 5, 10, 20, 40, then 60 s. ClickHouse over plain HTTP on the box's
+  network (`CLICKHOUSE_URL`/`USER`/`PASSWORD`/`DATABASE`, all required), AWS
+  through the Roles Anywhere role `production-enrichment-box` (receive and
+  delete only). SIGTERM ends it after the current message. Its container
+  belongs to the `ingestion` Ansible role (task 0694); the cutover turns the
+  Lambda's event source mapping off.
 
 ## 3. Enrichment kinds
 
@@ -208,8 +228,8 @@ because of an enrichment failure.
 
 | Knob                        | Value                                                                                                                             | Where                                                                                                                                                                                                                                               |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker reserved concurrency | 5                                                                                                                                 | CDK enrichment stack (task 0191)                                                                                                                                                                                                                    |
-| SQS visibility timeout      | 30 s                                                                                                                              | Same                                                                                                                                                                                                                                                |
+| Worker reserved concurrency | 1 (Lambda); `serve` works one message at a time                                                                                   | `enrichmentWorkerLambdaConcurrency` in `infra/envs/<env>.json`                                                                                                                                                                                      |
+| SQS visibility timeout      | 180 s (6 × the Lambda's 30 s timeout)                                                                                             | `compute-stack.ts`                                                                                                                                                                                                                                  |
 | Max receives → DLQ          | 3                                                                                                                                 | Same                                                                                                                                                                                                                                                |
 | DepthAlarm threshold        | inherited from 0191                                                                                                               | Same                                                                                                                                                                                                                                                |
 | Cache TTL (both kinds)      | 24 h                                                                                                                              | `Sep1Fetcher` / `NftTokenUriFetcher`                                                                                                                                                                                                                |

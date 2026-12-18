@@ -223,7 +223,7 @@ any name at all.
   A new value is not in `cdk diff`, which compares templates: it ships with
   the next deploy of that stack, whatever the tag was for. After the hub's
   host changes, deploy Delivery on purpose (`-Delivery`).
-  `GalexieBox` and `IndexerBox` read the box's IP the same way
+  `GalexieBox`, `IndexerBox` and `EnrichmentBox` read the box's IP the same way
   ([after an IP change](#galexie-live-ingestion--ingestion-stack)).
 - **The SPA step is not a Delivery deploy.** It reads that stack's
   `SpaBucketName` / `DistributionId` outputs and syncs S3. Changes to
@@ -324,6 +324,7 @@ the repo root as `make -C infra <target>` (or `cd infra && make <target>`).
 | `CloudWatch`                    | Alarms + dashboards                                     | `deploy-production-cloudwatch`    |
 | `GalexieBox`                    | Roles Anywhere role of Galexie on `ch-prod-01`          | none: `cdk deploy`, below         |
 | `IndexerBox`                    | Roles Anywhere role of the indexer on `ch-prod-01`      | none: `cdk deploy`, below         |
+| `EnrichmentBox`                 | Roles Anywhere role of the enrichment worker on the box | none: `cdk deploy`, below         |
 
 Frontend **content** is separate: `deploy-production-web`
 (build → S3 sync → CloudFront invalidation).
@@ -813,9 +814,11 @@ stellar/stellar-galexie@sha256:…`).
    your signal).
 
 If the box's IP changes (SSM `/soroban/production/ch-ip`), redeploy
-`Explorer-production-GalexieBox` and `Explorer-production-IndexerBox` (`pnpm exec
-cdk --app "node dist/bin/production.js" deploy Explorer-production-GalexieBox
-Explorer-production-IndexerBox` in `infra/` after `make -C infra build`): each
+`Explorer-production-GalexieBox`, `Explorer-production-IndexerBox` and
+`Explorer-production-EnrichmentBox` (`pnpm exec cdk --app "node
+dist/bin/production.js" deploy Explorer-production-GalexieBox
+Explorer-production-IndexerBox Explorer-production-EnrichmentBox` in `infra/`
+after `make -C infra build`): each
 role allows AWS calls only from the IP read at deploy, so until then every call
 from the box gets 403.
 

@@ -321,6 +321,24 @@ multi-region failover plan.
   CA holder, and once it is signed installs the certificate, `aws-config` and
   the same `credential-process` script as Galexie's
 
+**Enrichment worker identity on the box (task 0695)**
+
+- the AWS identity the enrichment worker's `serve` will run with on
+  `ch-prod-01` (its container and the cutover come later; until then the
+  worker is the Lambda): the CDK stack `Explorer-production-EnrichmentBox`
+  (`infra/src/lib/stacks/enrichment-box-stack.ts`), its own trust anchor on
+  `infra-hetzner/ca/ca.crt`, a profile with 12 h sessions, and the role
+  `production-enrichment-box`, trusted only for the certificate CN
+  `enrichment-box-production` through that anchor
+- its own certificate, never the indexer's: the indexer fills the queue this
+  role empties
+- the policy allows `sqs:ReceiveMessage` and `sqs:DeleteMessage` on
+  `production-enrichment`, only from the box's IP. Nothing else: `serve`
+  leaves a failed message for the queue's visibility timeout instead of
+  changing it, is given the queue URL, publishes no metric, and reaches
+  ClickHouse over the box's network with a password, not the Lambda's mTLS
+  secret
+
 **ECS Galexie service (rollback)**
 
 - the Ingestion stack still defines the ECS Fargate service
@@ -720,7 +738,8 @@ role fetches the CSR and stops; once the CA holder has signed it, a
 second `--tags galexie` run installs the certificate); it serves
 IAM Roles Anywhere only (§5.1) and needs no entry in
 `CLICKHOUSE_CN_USER_MAP`. The indexer's `indexer-box-production` is made
-the same way by the `ingestion` role (task 0692), for the same use.
+the same way by the `ingestion` role (task 0692), for the same use, and so
+will the enrichment worker's `enrichment-box-production` (task 0695).
 
 **Relationship to the AWS sections above:** §§3–5.5 describe the
 current topology, including production Galexie on `ch-prod-01`.
@@ -789,7 +808,8 @@ Production Galexie's AWS credential is not stored there: it is an IAM
 Roles Anywhere private key generated on `ch-prod-01` (root, `0600`) that
 never leaves the box, exchanged for sessions of at most 12 h (§5.1). The
 indexer's identity on the box (`/etc/indexer-box`, task 0692) is the same
-kind.
+kind, and so is the enrichment worker's (`enrichment-box-production`, task
+0695).
 
 Browser-delivered frontend bundles do not contain API keys or other shared secrets.
 
