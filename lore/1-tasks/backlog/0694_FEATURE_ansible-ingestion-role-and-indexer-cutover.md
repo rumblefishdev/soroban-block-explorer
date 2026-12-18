@@ -25,7 +25,8 @@ the plan (readers first, 2026-12-16).
 
 ## Current state
 
-- Next: needs 0693 and 0692; the processor part waits for stellar-prices-api
+- Next: ready to start for the indexer: 0692's role is on the box and 0693's
+  first image is on GHCR. The processor part waits for stellar-prices-api
   (0367, then its processor as a service).
 - In force: never the Lambda and the service at once. The processor never
   runs on the box while Galexie writes S3: it re-reads each file 6–7×, ~50–58
@@ -35,7 +36,10 @@ the plan (readers first, 2026-12-16).
 
 1. Role `infra-hetzner/ansible/roles/ingestion`: containers by digest,
    memory limits inside the box's budget (0687), restart policy, credentials
-   from 0692.
+   from 0692. The indexer's package on GHCR is public: no token, no login.
+   The first digest, and what the container needs, are in 0693's
+   `notes/S-image-as-built.md`; for the cutover pin the image of a release
+   tag, so the box runs the Lambda's commit.
 2. Cutover: disable the Lambda's event source mapping, then start the
    service; it continues from `max(sequence)`.
 3. Watch a few days: `IngestionLagSeconds`, gaps in `ledgers`.

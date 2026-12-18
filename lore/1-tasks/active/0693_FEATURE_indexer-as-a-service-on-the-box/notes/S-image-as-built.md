@@ -11,6 +11,10 @@ history:
     status: mature
     who: stkrolikiewicz
     note: 'Written with PR c).'
+  - date: '2026-12-18'
+    status: mature
+    who: stkrolikiewicz
+    note: 'The first image: its digest; the package is public and stays so.'
 ---
 
 # The image as built
@@ -34,6 +38,13 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
   `credential-process` script's `sed` and `date -u -d` steps run as on the
   box; `serve` links only glibc, and without its settings it exits with
   `ENV_NAME is not set`.
+- **The first image** (2026-12-18): [run 50277781914](https://github.com/rumblefishdev/soroban-block-explorer/actions/runs/50277781914),
+  a dispatch on `develop` at `1b2ca775`, deploy job skipped, image job
+  5 min 7 s. Tagged with the SHA only:
+  `ghcr.io/rumblefishdev/soroban-block-explorer/indexer@sha256:e9acc0b3632216576a1e96be154598a5fb570dcf0735ac3a148813d01e12417c`.
+  It pulls without a login. Beyond Debian it holds the CA bundle and `serve`;
+  a search for AWS and GitHub tokens and private keys in the binary, and for
+  key and credential files by name, found none.
 - **Docs**: `docs/deployment.md` (releases: the image column, the dispatch
   for an image alone), `indexing-pipeline-overview.md` §5.2.1,
   `infrastructure-overview.md` §5.1, the wiki snapshot.
@@ -42,7 +53,8 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
 
 ### From Plan
 
-1. **GHCR, a private package**, as prices-api's (its 0367, step 1b).
+1. **GHCR.** The plan said a private package, as prices-api's (its 0367,
+   step 1b); it is public, see 13.
 2. **Built by `deploy-production.yml` on the release tag** (variant A), on an
    x86_64 runner, pushed with `GITHUB_TOKEN` (`packages: write`), tagged with
    the release tag and the SHA, the digest in the summary. The image and the
@@ -104,26 +116,25 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
     it prints the access key id of every session it loads. `RUST_LOG`
     overrides the default, so a value for the box (0694) must keep
     `aws_config=warn`.
+13. **The package is public** (the user's decision, 2026-12-18). The first
+    push made it public, though GitHub's docs say a new package starts
+    private; the cause is not established. It stays: the repository is
+    public, so anyone can build the same image, and the box needs no GitHub
+    token, no login and no machine account. GitHub's docs also say a public
+    package cannot be made private again, only deleted and pushed anew. What
+    follows: no secret and no setting goes into the image.
 
 ## What is not verified
 
-- The push, the summary's digest and the package's visibility: only the first
-  run shows them. GitHub's docs disagree on whether a package pushed from a
-  public repository starts private.
+- The job on a release tag: the first run was a dispatch.
 - The `credential_process` with the real helper and key inside the container
   (0694).
 
 ## Left
 
-- **The first image**: `workflow_dispatch` on `develop` with `stacks: none`,
-  `indexer_image: true`, no SPA, after the user's go-ahead. Then check the
-  package is private, and note the digest for 0694.
-- **0694**: pin that digest in the role `ingestion`; log the box in to GHCR.
-  The box needs a token that can read the package: a personal access token
-  (classic) with `read:packages` only, since GHCR takes no fine-grained
-  token, from an account that can read the repository (a machine account,
-  not a person's). Prices-api's image (its 0367) needs the same, so one such
-  token can serve both packages if its account can read both repositories.
+- **0694**: pin a digest in the role `ingestion`; no login to GHCR. The first
+  image is enough to write and test the role; for the cutover take the image
+  of a release tag, so the box runs the Lambda's commit (decision 2).
   The container also needs `AWS_REGION` (the box's `aws-config` names none),
   the box's `/etc/indexer-box` and the helper mounted read-only, a restart
   policy, and a stop grace period of about 130 s (`stop_grace_period`):

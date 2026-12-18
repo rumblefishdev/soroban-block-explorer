@@ -249,9 +249,9 @@ any name at all.
     deploy job is skipped, and from `develop` it could not run anyway (the
     `production` environment admits only `master` and `production-*`). Such
     an image is tagged with the SHA only.
-  - The package is private. The box pulls it with a read-only GitHub token
-    (`read:packages`), whose login is the `ingestion` role's (0694). The
-    prices-api image on GHCR needs the same, so one token can serve both.
+  - The package is public, as the repository is, so the box pulls it without
+    a login. Nothing secret may go into the image: the settings, the
+    certificate and the key reach the container on the box.
   - No build cache: every release changes the sources, so cargo would build
     from cold under a layer cache too. The job runs beside the deploy and
     stops after 30 min.
