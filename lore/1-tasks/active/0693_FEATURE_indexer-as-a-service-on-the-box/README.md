@@ -26,6 +26,13 @@ history:
       PR a) (#803) and PR b) (#814, landed on develop by #821) merged. `serve`
       stored the same rows as production over four ranges, into a local
       ClickHouse. Left: PR c), the image.
+  - date: '2026-12-18'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      PR c) opened: the Dockerfile and the `indexer-image` job in
+      deploy-production.yml (GHCR, tags that deploy Compute, digest in the
+      summary). Left: the first run by dispatch, then 0694.
 ---
 
 # FEATURE: explorer indexer as a service
@@ -39,9 +46,14 @@ logic stays; what changes is the loop around it, the endpoints and the image.
 ## Current state
 
 - Done: PR a) and PR b) are on `develop`. `serve` is built, not deployed.
-- Next: PR c), the x86_64 image. The registry and the CI that builds it are
-  still open for the team (plan § Open for the team).
-- Then 0694 runs it on the box. Left for that first run, with 0692's role: a
+- In review: PR c), the x86_64 image: GHCR (private), built by
+  `deploy-production.yml` on the tags that deploy Compute, the digest in the
+  run's summary (`notes/S-image-as-built.md`).
+- Next, after the user's go-ahead: the first image, by `workflow_dispatch` on
+  `develop` (`stacks: none`, `indexer_image: true`); check the package is
+  private and note the digest.
+- Then 0694 runs it on the box, pinned by that digest, logged in to GHCR with
+  a read-only token. Left for that first run, with 0692's role: a
   real `PutMetricData`, and how `*-ingestion-stall` reads a series that
   arrives in 15 s parts.
 - In force: one runner at a time — two would race the cursor (why the Lambda
@@ -71,8 +83,8 @@ Three PRs, split by risk:
    store later, a
    ClickHouse client without the Lambda's mTLS bundle, `IngestionLagSeconds`
    published through 0692's role, enrichment messages to SQS.
-3. **c) image:** x86_64 container image; registry (GHCR or ECR) and which CI
-   builds it are decided with the team first (plan § Open for the team).
+3. **c) image:** x86_64 container image, private on GHCR (team decision),
+   built by the release workflow.
 
 ## Acceptance Criteria
 
@@ -81,14 +93,19 @@ Three PRs, split by risk:
       the Lambda over the same range (read-only check first). The read-only
       check is done, see Implementation Notes; against production ClickHouse
       it runs at the cutover (0694).
-- [ ] An x86_64 image is built by CI and pinned by digest
+- [ ] An x86_64 image is built by CI and pinned by digest. The job is in
+      PR c) and `docker build` for linux/amd64 passes locally; CI builds it
+      at the first run, the pin is 0694's.
 - [x] **Docs updated** — `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`
-      (§5.2.1), `docs/architecture/infrastructure/infrastructure-overview.md`,
-      `lore/3-wiki/project/architecture-snapshot-rust-backend.md`
+      (§5.2.1; step 6 in PR c), `docs/architecture/infrastructure/infrastructure-overview.md`
+      (§5.1 in PR c), `lore/3-wiki/project/architecture-snapshot-rust-backend.md`,
+      `docs/deployment.md` (PR c: releases, the image)
 - [x] **API types regenerated** — `Cargo.lock` changed (`aws-sdk-cloudwatch`);
-      the regeneration gave no diff.
+      the regeneration gave no diff. PR c): N/A — no change under
+      `crates/api/**`, `Cargo.{toml,lock}` or `libs/api-types/**`.
 
 ## Implementation Notes
 
 What PR a) and PR b) built, the read-only check and its limits, the decisions
-and what the reviews left: `notes/S-serve-as-built.md`.
+and what the reviews of #814 left (settled in PR c): `notes/S-serve-as-built.md`.
+The image, its CI job and their decisions: `notes/S-image-as-built.md`.
