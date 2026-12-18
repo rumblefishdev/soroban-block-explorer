@@ -45,10 +45,9 @@ name: Deploy Production
 #     `develop` or `master`; with `stacks: none` and no SPA it deploys nothing,
 #     which is how `develop` gets an image before a release: the `production`
 #     environment admits only `master` and `production-*`, and the image job
-#     does not bind it. The first push makes the package
-#     (`ghcr.io/rumblefishdev/soroban-block-explorer/indexer`). It must stay
-#     private: check it after that run, since GitHub's docs disagree on
-#     whether a package pushed from a public repository starts private.
+#     does not bind it. The package
+#     (`ghcr.io/rumblefishdev/soroban-block-explorer/indexer`) is public, as
+#     this repository is: never put a secret or a setting into the image.
 #   • Safety model:  build → `cdk diff` over ALL stacks → `cdk deploy` the
 #     SELECTED stacks → smoke tests. The diff is deliberately wider than the
 #     deploy: it is the release's drift record, and it is how a change parked
