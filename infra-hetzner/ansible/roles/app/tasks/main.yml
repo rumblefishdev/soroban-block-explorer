@@ -224,6 +224,7 @@
       - '--exclude=ansible/secrets*.yml'
       - '--exclude=**/.DS_Store'
       - '--exclude=**/Thumbs.db'
+      - '--exclude=.trash/'
 
 - name: Ensure parent directory exists for ClickHouse subtree syncs
   # rsync's `--archive` only creates the LAST path component;

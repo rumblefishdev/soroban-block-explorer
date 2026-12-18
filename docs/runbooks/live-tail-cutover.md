@@ -393,7 +393,7 @@ curl --cert out/test-rogue-cert/test-rogue-cert.crt \
 # Expected: HTTP 403, NOT 200.
 
 # Clean up.
-mv out/test-rogue-cert .trash/ 2>/dev/null || true
+shred -u out/test-rogue-cert/test-rogue-cert.key && trash out/test-rogue-cert
 ```
 
 ### D-9 — Close task 0239
