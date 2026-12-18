@@ -234,7 +234,8 @@ any name at all.
   in the `stacks` input (`--exclusively` on by default, `deploy_web` opt-in).
   Use it when the deploy should not mint a tag.
 - **The indexer image** (task 0693) is built on the tags that deploy Compute,
-  so the image of a tag is the code its indexer Lambda runs. The job
+  so the image of a tag is the code its indexer Lambda runs, once that run's
+  deploy job has succeeded: the image job does not wait for it. The job
   `indexer-image` builds [`crates/indexer/Dockerfile`](../crates/indexer/Dockerfile)
   (the `serve` binary) on an x86_64 runner, beside the deploy, and pushes
   `ghcr.io/rumblefishdev/soroban-block-explorer/indexer` tagged with the
@@ -242,8 +243,9 @@ any name at all.
   (“Indexer image”). The box pins that digest, never a tag, in the Ansible
   role `ingestion` (0694), so a new image reaches the box only through a
   change there.
-  - An image without a release: `workflow_dispatch` from the branch with
-    `stacks: none`, `indexer_image: true` and no SPA. It deploys nothing; the
+  - An image without a release: `workflow_dispatch` from `develop` or
+    `master` (the job refuses any other branch) with `stacks: none`,
+    `indexer_image: true` and no SPA. It deploys nothing; the
     deploy job is skipped, and from `develop` it could not run anyway (the
     `production` environment admits only `master` and `production-*`). Such
     an image is tagged with the SHA only.
