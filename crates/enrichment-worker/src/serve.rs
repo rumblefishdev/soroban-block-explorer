@@ -7,12 +7,16 @@
 //! `maxReceiveCount` deliveries, both set on the queue, so the DLQ and its
 //! alarm work as they did for the Lambda.
 
+use std::future::poll_fn;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
 use aws_sdk_sqs::Client as SqsClient;
 use aws_sdk_sqs::types::Message;
 use tokio::sync::watch;
-use tokio::time::timeout;
+use tokio::time::{error::Elapsed, timeout};
 use tracing::{debug, error};
 
 use crate::{RecordError, WorkerState, acknowledge, handle_body};
@@ -34,10 +38,21 @@ const MESSAGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The longest one `DeleteMessage` may take.
 const DELETE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Wait after a failure: a receive or delete that failed, or a message left
-/// for redelivery. Doubled for each failure in a row, up to
-/// [`RETRY_PAUSE_MAX`]: in a ClickHouse outage every message fails, and each
-/// one taken spends one of its three deliveries.
+/// How long `serve` reuses a fetched `stellar.toml`. An asset missing from the
+/// file gets an empty row and is not asked about again, so an old copy would
+/// blank an asset its issuer has just added. A minute still covers the assets
+/// one ledger brings from one issuer, and is about what the Lambda's container
+/// lived (median 0.6 min).
+pub const SEP1_CACHE_TTL: Duration = Duration::from_secs(60);
+
+/// Wait after a failure of what every message needs: a receive or delete that
+/// failed, a ClickHouse error, a message out of time. Doubled for
+/// each such failure in a row, up to [`RETRY_PAUSE_MAX`]: in a ClickHouse
+/// outage every message fails, and each one taken spends one of its three
+/// deliveries. A failed fetch is not one of them: mostly it is one host's
+/// trouble, and anyone can set such a host on chain. An RPC pool that answers
+/// 429 or 5xx, or not at all, is not told apart from that: its NFT messages
+/// end in the DLQ, as with the Lambda.
 const RETRY_PAUSE: Duration = Duration::from_secs(5);
 const RETRY_PAUSE_MAX: Duration = Duration::from_secs(60);
 
@@ -61,7 +76,7 @@ pub async fn run(queue: &Queue, state: &WorkerState, mut stop: watch::Receiver<b
             // `Err` is a dropped sender that never asked: keep waiting.
             Ok(_) = stop.wait_for(|asked| *asked) => return,
         };
-        let went_well = match received {
+        let take_next = match received {
             Ok(Ok(Some(message))) => work(queue, state, message).await,
             Ok(Ok(None)) => true,
             Ok(Err(e)) => {
@@ -76,7 +91,7 @@ pub async fn run(queue: &Queue, state: &WorkerState, mut stop: watch::Receiver<b
                 false
             }
         };
-        if went_well {
+        if take_next {
             failures_in_a_row = 0;
             continue;
         }
@@ -101,15 +116,29 @@ async fn receive(queue: &Queue) -> Result<Option<Message>, String> {
     Ok(output.messages.unwrap_or_default().into_iter().next())
 }
 
-/// Handle one message and delete it if it is done with. Whether it all went
-/// well: a message left for redelivery did not.
+/// Whether the queue waits after this ([`RETRY_PAUSE`]). A ClickHouse that
+/// hangs shows only as a message out of time.
+fn calls_for_a_pause(handled: &Result<Result<(), RecordError>, Elapsed>) -> bool {
+    matches!(
+        handled,
+        Err(_) | Ok(Err(RecordError::Transient(EnrichError::Database(_))))
+    )
+}
+
+/// Handle one message and delete it if it is done with. Whether the next one
+/// can be taken at once: `false` after a failure that calls for a pause
+/// ([`RETRY_PAUSE`]).
 async fn work(queue: &Queue, state: &WorkerState, message: Message) -> bool {
     let message_id = message.message_id().unwrap_or("-");
-    let outcome = timeout(MESSAGE_TIMEOUT, handle_body(message.body(), state))
-        .await
-        .unwrap_or_else(|_| Err(timed_out()));
+    let handled = timeout(
+        MESSAGE_TIMEOUT,
+        catch_panic(handle_body(message.body(), state)),
+    )
+    .await;
+    let take_next = !calls_for_a_pause(&handled);
+    let outcome = handled.unwrap_or_else(|_| Err(timed_out()));
     if !acknowledge(message_id, outcome) {
-        return false;
+        return take_next;
     }
     let Some(receipt) = message.receipt_handle() else {
         error!(
@@ -136,6 +165,28 @@ async fn work(queue: &Queue, state: &WorkerState, message: Message) -> bool {
     };
     error!(message_id, error = %failure, "deleting a handled message failed — it will come back");
     false
+}
+
+/// `handling`, with a panic in it made a transient failure of this message, as
+/// the Lambda runtime does: it is redelivered, then goes to the DLQ, and the
+/// process lives on. The panic itself is on stderr, from the default hook.
+async fn catch_panic(
+    handling: impl Future<Output = Result<(), RecordError>>,
+) -> Result<(), RecordError> {
+    let mut handling = pin!(handling);
+    poll_fn(|cx| {
+        // Unwind safe: the future is not polled again, and all it shares with
+        // the next message is clients and caches made to be shared by tasks.
+        catch_unwind(AssertUnwindSafe(|| handling.as_mut().poll(cx)))
+            .unwrap_or_else(|_| Poll::Ready(Err(panicked())))
+    })
+    .await
+}
+
+fn panicked() -> RecordError {
+    RecordError::Transient(EnrichError::Transient(
+        "panicked while handling the message".to_owned(),
+    ))
 }
 
 /// A message that ran out of time is transient, as a Lambda timeout was.

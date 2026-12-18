@@ -45,7 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let ch_config = db_clickhouse::Config::from_env();
     let state = WorkerState {
         client: db_clickhouse::client(&ch_config),
-        sep1: Sep1Fetcher::new()?,
+        sep1: Sep1Fetcher::with_cache_ttl(serve::SEP1_CACHE_TTL)?,
         nft_token_uri: NftTokenUriFetcher::new()?,
     };
 
