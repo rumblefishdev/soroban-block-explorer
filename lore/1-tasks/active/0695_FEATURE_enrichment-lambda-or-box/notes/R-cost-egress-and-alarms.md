@@ -66,8 +66,8 @@ decide this.
 What changes is **where the calls come from**: one fixed box IP, shared with
 ClickHouse, Galexie and the indexer, instead of Lambda's rotating AWS IPs. A
 per-IP rate limit (Pinata's public gateway has one) now hits one address. And
-the box has internal services the Lambda could not reach (see
-`S-serve-as-built.md`, SSRF).
+the box has internal services the Lambda could not reach; `S-serve-as-built.md`
+§ SSRF says why the worker's fetches do not reach them either.
 
 ## Why `production-enrichment-dlq-depth` is in ALARM since 2026-12-14
 

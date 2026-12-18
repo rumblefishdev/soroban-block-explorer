@@ -90,32 +90,43 @@ was written and deleted once ClickHouse resumed. Missing
 itself (the stand-in has no redrive), the Roles Anywhere credentials, a run on
 the box.
 
+## SSRF: checked, not a blocker
+
+`home_domain` and `token_uri` are written on chain by anyone. The fetchers
+refuse IP literals and (token URIs) dot-less hosts, but a DNS name that
+resolves to a private address passes (`sep1/client.rs` says so), and on the
+box private addresses hold ClickHouse, Caddy and the other services.
+
+No request gets through to them: every fetch is `https://`, redirects
+included, and the client verifies the certificate against the name it asked
+for (rustls; nothing in the crates turns that off). Caddy serves only our own
+names, with no on-demand certificates, and ClickHouse's 8123 speaks plain
+HTTP, so the handshake fails before a request is sent. (Read from the code and
+the Caddyfile; not tried on the box.)
+
+What is left is a TCP connect and a TLS hello to an internal address and port,
+with no answer for the sender. A DNS resolver that drops private addresses
+would close that too; it is worth adding if a fetcher ever speaks plain HTTP
+or stops verifying certificates.
+
 ## Left (in order)
 
-1. **SSRF guard before the cutover.** On the box the worker shares a network
-   with ClickHouse, Caddy and the other services; in Lambda it reached nothing
-   private. The fetchers refuse IP literals and (token URIs) dot-less hosts,
-   but a DNS name that resolves to a private address passes (`sep1/client.rs`
-   says so). It is an HTTPS GET only, so plain-HTTP ClickHouse answers nothing
-   useful, but anything with TLS inside is reachable. Fix: a `reqwest` DNS
-   resolver in `enrichment-shared` that drops loopback, private, link-local
-   and CGNAT addresses (it also guards the API's runtime fetches).
-2. **Image**, once 0693's indexer image PR is merged: a second image from this
+1. **Image**, once 0693's indexer image PR is merged: a second image from this
    crate's `serve` in the same job of `deploy-production.yml`.
-3. **0694 (`ingestion` Ansible role)**: the container (`mem_limit: 128m`, 3×
+2. **0694 (`ingestion` Ansible role)**: the container (`mem_limit: 128m`, 3×
    the Lambda's 42 MiB peak; `stop_grace_period` ≥ 45 s so SIGTERM can finish
    a message), the key in its own directory and the CSR for
    `enrichment-box-production`, the env above, and a ClickHouse user with
    SELECT/INSERT on `default` and a password, as the indexer's `serve` gets.
-4. **Deploy** `Explorer-production-EnrichmentBox` (user's go-ahead), sign the
+3. **Deploy** `Explorer-production-EnrichmentBox` (user's go-ahead), sign the
    CSR, receive one message from the box.
-5. **Alarm**: `ApproximateAgeOfOldestMessage` on `production-enrichment`
+4. **Alarm**: `ApproximateAgeOfOldestMessage` on `production-enrichment`
    (> 30 min), to replace `production-enrichment-worker-error-rate`, which
    goes quiet; remove that one with the Lambda.
-6. **Cutover**: start `serve`, set `enrichmentWorkerLambdaConcurrency` to 0
+5. **Cutover**: start `serve`, set `enrichmentWorkerLambdaConcurrency` to 0
    (removes the event source mapping; deploy Compute), watch the DLQ alarm.
    Then the Lambda and its `lambda-enrichment-production` mTLS secret go.
-7. **The DLQ now**: 2 NGACT messages, alarm latched since 2026-12-14; redrive
+6. **The DLQ now**: 2 NGACT messages, alarm latched since 2026-12-14; redrive
    or purge per `docs/runbooks/dlq.md`. Separately: should a SEP-1 timeout on
    its third delivery be a sentinel instead of a DLQ entry? (14 hosts in 30
    days.)

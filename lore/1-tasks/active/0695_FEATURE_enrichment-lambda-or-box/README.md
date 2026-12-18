@@ -32,8 +32,8 @@ cutover.
 
 - Done (this branch): `serve` in `crates/enrichment-worker`, the stack
   `Explorer-production-EnrichmentBox`, docs. Nothing deployed.
-- Next, in order: SSRF guard, image, 0694's container, deploy the role,
-  age alarm, cutover — `notes/S-serve-as-built.md` § Left.
+- Next, in order: image, 0694's container, deploy the role, age alarm,
+  cutover — `notes/S-serve-as-built.md` § Left.
 - In force: the Lambda consumes the queue; `production-enrichment-dlq-depth`
   is latched on 2 NGACT messages since 2026-12-14 (SEP-1 timeouts, not this
   work).
@@ -48,8 +48,8 @@ cutover.
   internet and an mTLS secret.
 - Egress does not decide it: bodies are capped, at most ~10 GB a month, under
   $1 on AWS. What changes is the source: one fixed, shared box IP (per-IP
-  limits such as Pinata's) and a private network next to it (SSRF, to close
-  before the cutover).
+  limits such as Pinata's) and a private network next to it (checked, no
+  guard needed: S- note § SSRF).
 - Memory: Lambda peak 42 MiB → container limit 128 MiB.
 - The DLQ alarm reads the DLQ, and the redrive is the queue's, so it works
   under `serve` as before. The worker's `Errors` alarm goes quiet; no metric
