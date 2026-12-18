@@ -387,6 +387,10 @@ carries forward to the ClickHouse schema per ADRs 0024 / 0026 / 0029 / 0030 / 00
 `crates/indexer` builds a second binary, `serve` (`src/bin/serve.rs`,
 `indexer::serve`), for running the indexer as a long-lived process beside
 ClickHouse (task 0693). Production runs the Lambda; `serve` is not deployed.
+Its image (`crates/indexer/Dockerfile`: linux/amd64, Debian slim, run as
+root) is built by the release workflow and pushed to GHCR
+([deployment guide](../../deployment.md#releases-and-the-ci-deploy-path));
+the box will run it pinned by digest (0694).
 
 It calls the same `reconcile()` in a loop, so every step above is the same code:
 a reconcile that stored ledgers is followed at once, one that found nothing by a

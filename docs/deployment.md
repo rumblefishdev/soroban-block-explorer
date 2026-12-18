@@ -173,8 +173,9 @@ step the backfilled assets and NFTs stay without icons, names and metadata.
 [`.github/workflows/deploy-production.yml`](../.github/workflows/deploy-production.yml):
 
 ```
-build → cdk diff (ALL stacks) → cdk deploy <selected> → make -C infra deploy-production-web
-      → smoke (API /health + frontend 200)
+plan ─┬─ build → cdk diff (ALL stacks) → cdk deploy <selected> → make -C infra deploy-production-web
+      │        → smoke (API /health + frontend 200)
+      └─ indexer image → GHCR (x86_64, beside the deploy; Compute tags only)
 ```
 
 ```bash
@@ -192,12 +193,13 @@ second release on the same day.
 
 **The optional selector puts the deploy's scope inside that same decision:**
 
-| Tag                                  | CDK deploy                                  | SPA content |
-| ------------------------------------ | ------------------------------------------- | ----------- |
-| `production-2026.08.18-1`            | `Explorer-production-Compute --exclusively` | yes         |
-| `production-2026.08.18-1-all`        | `--all` — every stack that differs          | yes         |
-| `production-2026.08.18-1-CloudWatch` | that stack, `--exclusively`                 | no          |
-| `production-2026.08.18-1-web`        | none                                        | yes         |
+| Tag                                  | CDK deploy                                  | SPA content | Indexer image |
+| ------------------------------------ | ------------------------------------------- | ----------- | ------------- |
+| `production-2026.08.18-1`            | `Explorer-production-Compute --exclusively` | yes         | yes           |
+| `production-2026.08.18-1-all`        | `--all` — every stack that differs          | yes         | yes           |
+| `production-2026.08.18-1-Compute`    | that stack, `--exclusively`                 | no          | yes           |
+| `production-2026.08.18-1-CloudWatch` | that stack, `--exclusively`                 | no          | no            |
+| `production-2026.08.18-1-web`        | none                                        | yes         | no            |
 
 A selector other than `all` / `web` is appended to `Explorer-production-`
 **verbatim**, so it carries the stack's own case (`CloudWatch`, `ApiGateway`,
@@ -231,6 +233,28 @@ any name at all.
 - **Surgical deploys can also stay on `workflow_dispatch`** — name the stack(s)
   in the `stacks` input (`--exclusively` on by default, `deploy_web` opt-in).
   Use it when the deploy should not mint a tag.
+- **The indexer image** (task 0693) is built on the tags that deploy Compute,
+  so the image of a tag is the code its indexer Lambda runs. The job
+  `indexer-image` builds [`crates/indexer/Dockerfile`](../crates/indexer/Dockerfile)
+  (the `serve` binary) on an x86_64 runner, beside the deploy, and pushes
+  `ghcr.io/rumblefishdev/soroban-block-explorer/indexer` tagged with the
+  release tag and the commit SHA. **The digest is in the run's summary**
+  (“Indexer image”). The box pins that digest, never a tag, in the Ansible
+  role `ingestion` (0694), so a new image reaches the box only through a
+  change there.
+  - An image without a release: `workflow_dispatch` from the branch with
+    `stacks: none`, `indexer_image: true` and no SPA. It deploys nothing; the
+    deploy job is skipped, and from `develop` it could not run anyway (the
+    `production` environment admits only `master` and `production-*`). Such
+    an image is tagged with the SHA only.
+  - The package is private. The box pulls it with a read-only GitHub token
+    (`read:packages`), whose login is the `ingestion` role's (0694). The
+    prices-api image on GHCR needs the same, so one token can serve both.
+  - No build cache: every release changes the sources, so cargo would build
+    from cold under a layer cache too. The job runs in parallel and delays
+    nothing.
+  - Locally: `docker build --platform linux/amd64 -f crates/indexer/Dockerfile .`
+    from the repository root.
 - **`cdk diff` covers ALL stacks, deliberately wider than the deploy** — it is
   printed into the job log, and it is how a delta parked in a stack this tag
   does not ship becomes visible at release time instead of being forgotten on

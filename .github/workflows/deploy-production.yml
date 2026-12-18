@@ -34,6 +34,19 @@ name: Deploy Production
 #     the same reason.
 #
 #   • `workflow_dispatch` stays for deploys that should not mint a tag.
+#   • The indexer image (task 0693): the `indexer-image` job builds `serve`
+#     for x86_64 beside the deploy and pushes it to GHCR, on the tags that
+#     deploy Compute (plain, `-all`, `-Compute`: they ship the indexer
+#     Lambda, so the image of a tag is the code its Lambda runs). Tagged with
+#     the release tag and the commit SHA; the box pins the digest the job
+#     prints (0694), never a tag. A dispatch builds it only when asked
+#     (`indexer_image`); with `stacks: none` and no SPA it deploys nothing,
+#     which is how `develop` gets an image before a release: the `production`
+#     environment admits only `master` and `production-*`, and that job does
+#     not bind it. The first push makes the package
+#     (`ghcr.io/rumblefishdev/soroban-block-explorer/indexer`). It must stay
+#     private: check it after that run, since GitHub's docs disagree on
+#     whether a package pushed from a public repository starts private.
 #   • Safety model:  build → `cdk diff` over ALL stacks → `cdk deploy` the
 #     SELECTED stacks → smoke tests. The diff is deliberately wider than the
 #     deploy: it is the release's drift record, and it is how a change parked
@@ -67,7 +80,7 @@ on:
   workflow_dispatch:
     inputs:
       stacks:
-        description: 'Stack id(s) to deploy, space-separated, or --all. Prefer ONE stack.'
+        description: 'Stack id(s) to deploy, space-separated, or --all, or none. Prefer ONE stack.'
         required: true
         default: 'Explorer-production-Compute'
       exclusively:
@@ -76,6 +89,10 @@ on:
         default: true
       deploy_web:
         description: 'Also build + sync the SPA content (S3 + CloudFront invalidation)'
+        type: boolean
+        default: false
+      indexer_image:
+        description: 'Build + push the indexer image to GHCR (alone: stacks none, no SPA)'
         type: boolean
         default: false
 
@@ -88,8 +105,59 @@ permissions:
   contents: read
 
 jobs:
+  # Resolve WHAT to deploy before spending 15 minutes building it, so a
+  # malformed tag fails in seconds rather than after the synth. Both event
+  # types land on the same four outputs, which is why every job below reads
+  # `plan` and never `github.event_name`. Its own job, so the indexer image
+  # starts beside the deploy rather than after it.
+  plan:
+    name: Plan — resolve the deploy scope
+    runs-on: ubuntu-24.04
+    outputs:
+      stacks: ${{ steps.plan.outputs.stacks }}
+      exclusively: ${{ steps.plan.outputs.exclusively }}
+      web: ${{ steps.plan.outputs.web }}
+      image: ${{ steps.plan.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Plan — resolve the deploy scope
+        id: plan
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # Grammar and mapping live in the script, which emits these exact
+            # `key=value` lines and pins them in its own `--self-check`.
+            if ! scope="$(./infra/scripts/deploy-scope.sh "${GITHUB_REF_NAME}")"; then
+              echo "::error::malformed release tag '${GITHUB_REF_NAME}' — expected production-YYYY.MM.DD-N[-SELECTOR]"
+              exit 1
+            fi
+          else
+            stacks='${{ inputs.stacks }}'
+            excl='${{ inputs.exclusively && '--exclusively' || '' }}'
+            # A human can type `--all` into the input; cdk rejects it paired
+            # with --exclusively. (An `if`, not `[ … ] && …`: under `set -e` a
+            # false test as the last statement of a block exits the step.)
+            if [ "$stacks" = '--all' ]; then excl=''; fi
+            # `none`: no CDK deploy, e.g. a run for the indexer image alone.
+            if [ "$stacks" = 'none' ]; then stacks='' excl=''; fi
+            scope="$(printf 'stacks=%s\nexclusively=%s\nweb=%s\nimage=%s\n' \
+              "$stacks" "$excl" '${{ inputs.deploy_web }}' '${{ inputs.indexer_image }}')"
+          fi
+          echo "$scope" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Deploy scope'
+            echo '```'
+            echo "$scope"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   deploy:
     name: Build + diff + deploy + smoke
+    needs: plan
+    # Nothing to deploy on a dispatch for the indexer image alone. Skipped,
+    # the job never meets the `production` environment, which would refuse a
+    # dispatch from `develop`.
+    if: needs.plan.outputs.stacks != '' || needs.plan.outputs.web == 'true'
     # arm, to match ci.yml's `rust-lambda` job — NOT an incidental choice.
     # That job runs `cargo lambda build --release --arm64` on every master
     # push and saves the result under rust-cache key `ci-rust-lambda`;
@@ -108,37 +176,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Resolve WHAT to deploy before spending 15 minutes building it, so a
-      # malformed tag fails in seconds rather than after the synth. Both event
-      # types land on the same three outputs, which is why every step below
-      # reads `plan` and never `github.event_name`.
-      - name: Plan — resolve the deploy scope
-        id: plan
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "push" ]; then
-            # Grammar and mapping live in the script, which emits these exact
-            # `key=value` lines and pins them in its own `--self-check`.
-            if ! scope="$(./infra/scripts/deploy-scope.sh "${GITHUB_REF_NAME}")"; then
-              echo "::error::malformed release tag '${GITHUB_REF_NAME}' — expected production-YYYY.MM.DD-N[-SELECTOR]"
-              exit 1
-            fi
-          else
-            excl='${{ inputs.exclusively && '--exclusively' || '' }}'
-            # A human can type `--all` into the input; cdk rejects it paired
-            # with --exclusively. (An `if`, not `[ … ] && …`: under `set -e` a
-            # false test as the last statement of a block exits the step.)
-            if [ '${{ inputs.stacks }}' = '--all' ]; then excl=''; fi
-            scope="$(printf 'stacks=%s\nexclusively=%s\nweb=%s\n' \
-              '${{ inputs.stacks }}' "$excl" '${{ inputs.deploy_web }}')"
-          fi
-          echo "$scope" >> "$GITHUB_OUTPUT"
-          {
-            echo '### Deploy scope'
-            echo '```'
-            echo "$scope"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
       # No node_modules cache: pnpm gives each workspace package (web/, infra/,
       # libs/*) its own node_modules, so caching the root directory alone would
@@ -159,7 +196,7 @@ jobs:
       # so a @stable toolchain fails every `cargo lambda build --arm64`. Unpin
       # both together once cargo-lambda depends on cargo-zigbuild >= 0.23.0.
       - uses: dtolnay/rust-toolchain@1.97.1
-        if: steps.plan.outputs.stacks != ''
+        if: needs.plan.outputs.stacks != ''
       # Same pinned version, same `shared-key` as ci.yml's `rust-lambda` job —
       # that pairing (with the arm runner above) is what makes the tag run
       # restore master's cache instead of building cold. `save-if: false`
@@ -167,19 +204,19 @@ jobs:
       # (nothing else runs on that ref) and 1-2 GB per release would evict the
       # useful master caches out of the repo's 10 GB quota.
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-        if: steps.plan.outputs.stacks != ''
+        if: needs.plan.outputs.stacks != ''
         with:
           shared-key: ci-rust-lambda
           save-if: 'false'
       - name: Install cargo-lambda
-        if: steps.plan.outputs.stacks != ''
+        if: needs.plan.outputs.stacks != ''
         run: pip3 install cargo-lambda
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: eu-central-1
       - name: Build CDK app
-        if: steps.plan.outputs.stacks != ''
+        if: needs.plan.outputs.stacks != ''
         run: pnpm nx build @rumblefish/soroban-block-explorer-aws-cdk
       # ALL stacks, not just the selected ones. This step is the release's
       # drift record: a delta parked in a stack this tag does not deploy shows
@@ -193,14 +230,14 @@ jobs:
       # skips a second synth and guarantees what deploys is byte-for-byte
       # what was diffed.
       - name: cdk diff — every stack, deployed or not
-        if: steps.plan.outputs.stacks != ''
+        if: needs.plan.outputs.stacks != ''
         run: |
           cd infra && pnpm exec cdk --app "node dist/bin/production.js" diff --strict
       - name: CDK deploy
-        if: steps.plan.outputs.stacks != ''
+        if: needs.plan.outputs.stacks != ''
         run: |
           cd infra && pnpm exec cdk --app cdk.out \
-            deploy ${{ steps.plan.outputs.stacks }} ${{ steps.plan.outputs.exclusively }} \
+            deploy ${{ needs.plan.outputs.stacks }} ${{ needs.plan.outputs.exclusively }} \
             --require-approval never
         env:
           CDK_DEFAULT_ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
@@ -208,7 +245,7 @@ jobs:
       # the user can't see isn't shipped) and with the `-web` selector; a
       # single-stack tag leaves it alone, and dispatch opts in.
       - name: Deploy SPA content (build → S3 sync → CloudFront invalidation)
-        if: steps.plan.outputs.web == 'true'
+        if: needs.plan.outputs.web == 'true'
         run: make -C infra deploy-production-web
       # Through the public host: the raw execute-api address answers 403 to
       # everything since task 0285 closed it.
@@ -222,3 +259,50 @@ jobs:
             echo "::error::frontend smoke failed: HTTP ${CODE}"; exit 1
           fi
           echo "frontend smoke OK: HTTP ${CODE}"
+
+  # The indexer as a service on the box (task 0693): the `serve` binary's
+  # image, `crates/indexer/Dockerfile`.
+  indexer-image:
+    name: Indexer image → GHCR
+    needs: plan
+    if: needs.plan.outputs.image == 'true'
+    # x86_64, as the box (ch-prod-01) is; the Lambdas above are arm64.
+    runs-on: ubuntu-24.04
+    # No `environment`: this token is the only secret it needs, and a
+    # dispatch from `develop` must be able to run it.
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/rumblefishdev/soroban-block-explorer/indexer
+    steps:
+      - uses: actions/checkout@v4
+      # No layer cache (`type=gha`): every release changes the sources, so it
+      # would hit only the apt layer and cargo would still build from cold.
+      # The job runs beside the deploy and lengthens nothing. If it becomes
+      # the slow path: cargo-chef for a dependency layer, plus that cache.
+      - name: Build, push, print the digest
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags=(-t "$IMAGE:$GITHUB_SHA")
+          # A release tag names the image too. A dispatch gets the SHA only,
+          # so a branch name never becomes a tag that moves.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tags+=(-t "$IMAGE:$GITHUB_REF_NAME"); fi
+          # The source label links the package to this repository.
+          docker build --platform linux/amd64 -f crates/indexer/Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            "${tags[@]}" .
+          docker push --all-tags "$IMAGE"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
+          {
+            echo '### Indexer image'
+            echo 'Pin the digest on the box (role `ingestion`, 0694), never a tag:'
+            echo '```'
+            echo "$digest"
+            echo '```'
+            echo "Built from \`$GITHUB_REF_NAME\` at \`$GITHUB_SHA\`."
+          } >> "$GITHUB_STEP_SUMMARY"
