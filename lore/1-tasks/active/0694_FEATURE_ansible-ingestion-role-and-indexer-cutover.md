@@ -80,7 +80,8 @@ switch window (0691), reading the box store, with its own cursor and alarms.
    `app_default`. The same network admits `dev_shared`, an admin. Accepted for
    the indexer (no port, reads only our bucket); a network of its own needs an
    ACL change and a ClickHouse recreate. 0695's worker fetches URLs that
-   issuers choose, so it should not simply follow this.
+   issuers choose, so it decides for itself: its fetchers take https only,
+   while ClickHouse on this network speaks plain HTTP.
 2. **Two switches, off by default.** `indexer_box_running` (inventory) starts
    the container, and the role first asks AWS that the Lambda's mapping is
    off. `indexerBox.live` (`production.json`) makes Compute deploy the mapping
