@@ -22,6 +22,8 @@ use enrichment_shared::nft_token_uri::NftTokenUriFetcher;
 use enrichment_shared::sep1::Sep1Fetcher;
 use tracing::error;
 
+pub mod serve;
+
 /// Built once per process and reused for every message: the fetchers keep
 /// their caches between messages.
 pub struct WorkerState {
