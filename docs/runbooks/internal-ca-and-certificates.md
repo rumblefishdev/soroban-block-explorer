@@ -86,12 +86,14 @@ Sections:
   `Explorer-production-GalexieBox`, `Explorer-production-IndexerBox` and
   `Explorer-production-EnrichmentBox`, which read `ca.crt` at synth); x402's
   `x402-production-logging` and `x402-production-monitoring-vm`. The
-  enrichment worker's exists once its stack is deployed, and has no key on the
-  box before its container does (task 0695). Until then skip it in the steps
-  below: no certificate to re-issue, no profile to disable, no stack to deploy.
-- **Box identities:** key, CSR and cert in `/etc/galexie-box/` and
-  `/etc/indexer-box/` on ch-prod-01, made by the Ansible roles `galexie` and
-  `ingestion`. The key never leaves the box; the role installs the signed cert
+  enrichment worker's exists once its stack is deployed, and its key once
+  `--tags ingestion` ran with the stack's outputs in the inventory (task 0695).
+  Until then skip it in the steps below: no certificate to re-issue, no profile
+  to disable, no stack to deploy.
+- **Box identities:** key, CSR and cert in `/etc/galexie-box/`,
+  `/etc/indexer-box/` and `/etc/enrichment-box/` on ch-prod-01, made by the
+  Ansible roles `galexie` and `ingestion` (the last two). The key never leaves
+  the box; the role installs the signed cert
   from the signing laptop's `out/<CN>/`.
 - **Deploy SSH key:** Secrets Manager `soroban/production/ops/deploy-ssh-key`.
   It logs in as `deploy`, which has passwordless sudo.
@@ -364,13 +366,13 @@ ansible-playbook -i inventory.ini site.yml --tags app
 ## Sign a CSR
 
 **When.** Someone keeps their own key and sends a CSR: the box's identities
-(`galexie-box-production`, `indexer-box-production`), x402's agents and
-monitoring VM, a developer, or yourself on macOS,
-where `issue-client-cert.sh` cannot run. `issue-client-cert.sh` cannot sign a
+(`galexie-box-production`, `indexer-box-production`,
+`enrichment-box-production`), x402's agents and monitoring VM, a developer, or
+yourself on macOS, where `issue-client-cert.sh` cannot run. `issue-client-cert.sh` cannot sign a
 CSR, because it always makes a new key.
 
 **The box's identities.** The Ansible role (`--tags galexie` or
-`--tags ingestion`) makes the key in `/etc/<galexie|indexer>-box/`, fetches
+`--tags ingestion`) makes the key in `/etc/<galexie|indexer|enrichment>-box/`, fetches
 the CSR into `out/<CN>/<CN>.<DATE>.csr`, prints the key's hash from the box and
 stops: that printed hash is the origin check. It fetches the CSR only while no
 certificate exists, neither in your `out/<CN>/` nor on the box. For a renewal,
@@ -379,7 +381,7 @@ prints the hash to compare:
 
 ```bash
 cd <SBE_CHECKOUT>/infra-hetzner/ca
-d=$(date -u +%F); b=/etc/<galexie|indexer>-box/<CN>
+d=$(date -u +%F); b=/etc/<galexie|indexer|enrichment>-box/<CN>
 install -d -m 0700 out/<CN>
 ssh deploy@<SERVER_IP> "sudo cat $b.csr" > "out/<CN>/<CN>.$d.csr"
 ssh deploy@<SERVER_IP> "sudo openssl pkey -in $b.key -pubout -outform DER | openssl dgst -sha256 -r"
@@ -802,7 +804,9 @@ second identity for the role.
   are exposed too: [disable](#revoke-or-contain-a-roles-anywhere-identity)
   each of the box's profiles. Their old certs stay valid until their end
   date, so before enabling again move each to a new CN (`certificateCn` in
-  `infra/envs/production.json`, the role's `*_box_cn`, a CDK deploy). Tell
+  `infra/envs/production.json`; `galexie_box_cn` in the role `galexie` and
+  `service_cn` in the role `ingestion`, both in `defaults/main.yml`; a CDK
+  deploy). Tell
   x402 at once: root on the box reaches its credentials, and it
   [contains](#revoke-or-contain-a-roles-anywhere-identity) its identities.
 
@@ -1067,7 +1071,7 @@ openssl s_client -connect ch.sorobanscan.com:443 -servername ch.sorobanscan.com 
 The box's identities:
 
 ```bash
-ssh deploy@<SERVER_IP> 'for c in /etc/galexie-box/galexie-box-production.crt /etc/indexer-box/indexer-box-production.crt; do sudo openssl x509 -in $c -noout -subject -enddate; done'
+ssh deploy@<SERVER_IP> 'for s in galexie indexer enrichment; do c=/etc/$s-box/$s-box-production.crt; sudo test -f $c && sudo openssl x509 -in $c -noout -subject -enddate; done'
 ```
 
 ## Troubleshooting

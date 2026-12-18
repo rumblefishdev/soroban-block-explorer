@@ -1,20 +1,24 @@
 ---
-# The explorer's indexer on ch-prod-01 (tasks 0692, 0694). Set in
-# inventory.ini, from the outputs of the CDK stack
-# Explorer-production-IndexerBox:
-#   indexer_box_trust_anchor_arn, indexer_box_profile_arn, indexer_box_role_arn
-# Its own certificate, never Galexie's: Galexie's container mounts its key,
-# and the CN is what keeps each from taking the other's role.
-indexer_box_cn: indexer-box-production
-# The CA checkout's out/<CN>: the CSR lands here, the signed <CN>.<date>.crt
-# is read from here (the issuance record, git-ignored).
-indexer_box_cert_src: '{{ playbook_dir }}/../ca/out/{{ indexer_box_cn }}'
-# For the indexer's container to mount read-only: the client certificate and
-# key, and aws-config, whose credential_process signs with them.
-indexer_box_etc: /etc/indexer-box
-indexer_box_region: eu-central-1
-# The Lambda that must not consume while the container runs.
-indexer_box_lambda: production-soroban-explorer-indexer
+# The explorer's ingestion services on ch-prod-01 (tasks 0692, 0694, 0695).
+# Set in inventory.ini, for each service <s> (indexer, enrichment), from the
+# outputs of its CDK stack (Explorer-production-IndexerBox, -EnrichmentBox):
+#   <s>_box_trust_anchor_arn, <s>_box_profile_arn, <s>_box_role_arn
+
 # false: install everything but never start the container. It does not stop a
 # running one: with one running, the run stops before it changes the box.
 indexer_box_running: false
+enrichment_box_running: false
+# The Lambda that must not consume while the indexer's container runs.
+indexer_box_lambda: production-soroban-explorer-indexer
+
+# For tasks/service.yml. service_name is also the Compose service.
+# A certificate of its own for each service, never another's: each container
+# mounts its own key, and the CN is what keeps each from taking another's role.
+service_cn: '{{ service_name }}-box-production'
+# The CA checkout's out/<CN>: the CSR lands here, the signed <CN>.<date>.crt
+# is read from here (the issuance record, git-ignored).
+service_cert_src: '{{ playbook_dir }}/../ca/out/{{ service_cn }}'
+# For the service's container to mount read-only: the client certificate and
+# key, and aws-config, whose credential_process signs with them.
+service_etc: '/etc/{{ service_name }}-box'
+service_region: eu-central-1

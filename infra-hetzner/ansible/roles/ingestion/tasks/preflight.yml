@@ -3,6 +3,38 @@
 # the role, which comes last, would drop the handlers earlier roles queued (a
 # ClickHouse restart, a Caddy reload), and the next run would not see them due.
 
+# The worker's block needs the indexer's beside it: site.yml skips the whole
+# role without those, which with the worker's switch on would be a green run
+# that updated nothing.
+- name: Check the Roles Anywhere ARNs of the services to install
+  ansible.builtin.assert:
+    that:
+      - item.anchor is match('^arn:aws:rolesanywhere:' ~ service_region ~ ':[0-9]{12}:trust-anchor/[0-9a-f-]{36}$')
+      - item.profile is match('^arn:aws:rolesanywhere:' ~ service_region ~ ':[0-9]{12}:profile/[0-9a-f-]{36}$')
+      - item.role is match('^arn:aws:iam::[0-9]{12}:role/production-' ~ item.name ~ '-box$')
+    fail_msg: >-
+      Copy TrustAnchorArn, ProfileArn and RoleArn from the outputs of
+      {{ item.stack }} into {{ item.name }}_box_trust_anchor_arn, _profile_arn
+      and _role_arn in inventory.ini. Nothing on the box was changed.
+  vars:
+    enrichment_wanted: "{{ enrichment_box_running | bool or 'REPLACE_WITH' not in enrichment_box_role_arn | default('REPLACE_WITH') }}"
+  when: item.wanted | bool
+  loop:
+    - name: indexer
+      stack: Explorer-production-IndexerBox
+      anchor: "{{ indexer_box_trust_anchor_arn | default('') }}"
+      profile: "{{ indexer_box_profile_arn | default('') }}"
+      role: "{{ indexer_box_role_arn | default('') }}"
+      wanted: "{{ 'ingestion' in ansible_run_tags or indexer_box_running | bool or enrichment_wanted | bool or 'REPLACE_WITH' not in indexer_box_role_arn | default('REPLACE_WITH') }}"
+    - name: enrichment
+      stack: Explorer-production-EnrichmentBox
+      anchor: "{{ enrichment_box_trust_anchor_arn | default('') }}"
+      profile: "{{ enrichment_box_profile_arn | default('') }}"
+      role: "{{ enrichment_box_role_arn | default('') }}"
+      wanted: '{{ enrichment_wanted }}'
+  loop_control:
+    label: '{{ item.name }}'
+
 # Two indexers race the cursor, so ask AWS instead of trusting the order of
 # the runbook: after a rollback, a forgotten indexer_box_running=true would
 # start this one beside the Lambda. The ARN names the account: with a
@@ -14,9 +46,9 @@
       - lambda
       - list-event-source-mappings
       - --region
-      - '{{ indexer_box_region }}'
+      - '{{ service_region }}'
       - --function-name
-      - "arn:aws:lambda:{{ indexer_box_region }}:{{ indexer_box_role_arn.split(':')[4] }}:function:{{ indexer_box_lambda }}"
+      - "arn:aws:lambda:{{ service_region }}:{{ indexer_box_role_arn.split(':')[4] }}:function:{{ indexer_box_lambda }}"
       - --query
       - "EventSourceMappings[?State!='Disabled'].[UUID,State]"
       - --output
@@ -42,22 +74,33 @@
 
 # inventory.ini is per laptop. With the switch off, a new digest would be
 # installed and never reach the running container, in a green run.
-- name: Look for a running indexer container
+- name: List the ingestion containers that run on the box
   ansible.builtin.command:
-    cmd: docker ps -q --filter label=com.docker.compose.project=ingestion --filter label=com.docker.compose.service=indexer
-  register: indexer_container
+    argv:
+      - docker
+      - ps
+      - --filter
+      - label=com.docker.compose.project=ingestion
+      - --format
+      - '{% raw %}{{.Label "com.docker.compose.service"}}{% endraw %}'
+  register: ingestion_containers
   changed_when: false
   # A new box has no docker yet.
   failed_when: false
   check_mode: false
-  when: not (indexer_box_running | bool)
 
-- name: Check the inventory agrees that the indexer runs here
+- name: Check the inventory agrees on what runs here
   ansible.builtin.assert:
-    that: indexer_container.stdout | default('') | trim == ''
+    that: item.running | bool or item.name not in ingestion_containers.stdout_lines | default([])
     fail_msg: >-
-      The indexer runs on this box, but your inventory.ini does not say
-      indexer_box_running=true, so this run would not update it. Set it, or
-      remove the container first (infra-hetzner/README.md, "Indexer on the
-      box"). Nothing on the box was changed.
-  when: not (indexer_box_running | bool)
+      Service {{ item.name }} runs on this box, but your inventory.ini does not
+      say {{ item.name }}_box_running=true, so this run would not update it. Set
+      it, or remove the container first (infra-hetzner/README.md, "Indexer on
+      the box", "Enrichment worker on the box"). Nothing on the box was changed.
+  loop:
+    - name: indexer
+      running: '{{ indexer_box_running }}'
+    - name: enrichment
+      running: '{{ enrichment_box_running }}'
+  loop_control:
+    label: '{{ item.name }}'

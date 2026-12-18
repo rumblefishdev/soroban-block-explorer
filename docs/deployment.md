@@ -243,8 +243,7 @@ any name at all.
   `…/enrichment-worker` tagged with the release tag and the commit SHA.
   **The digests are in the run's summary** (“Box image: …”). The box pins a
   digest, never a tag, in the Ansible role `ingestion` (0694), so a new image
-  reaches the box only through a change there. The enrichment worker has no
-  container there yet (0695).
+  reaches the box only through a change there.
   - Images without a release: `workflow_dispatch` from `develop` or
     `master` (the job refuses any other branch) with `stacks: none`,
     `box_images: true` and no SPA. It deploys nothing; the

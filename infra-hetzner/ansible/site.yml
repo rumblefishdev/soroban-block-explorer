@@ -23,7 +23,8 @@
 #                       authorised_keys + first-run validation
 #   --tags galexie      Galexie (task 0687)
 #   --tags versitygw    box store for raw ledger files (task 0690)
-#   --tags ingestion    the indexer: identity, container (tasks 0692, 0694)
+#   --tags ingestion    the indexer and the enrichment worker: identities,
+#                       containers (tasks 0692, 0694, 0695)
 #
 # `--check --diff` is supported on every task; use it before
 # applying real changes.
@@ -184,7 +185,7 @@
       when: not (force_root | default(false) | bool)
       tags: always
 
-    - name: Check the explorer's indexer may start, before anything changes
+    - name: Check the ingestion services may start, before anything changes
       ansible.builtin.import_role:
         name: ingestion
         tasks_from: preflight
@@ -215,8 +216,9 @@
     # container, which stays down unless inventory.ini says
     # indexer_box_running=true (task 0694). A full run skips the role until
     # inventory.ini has its ARNs (the stack's outputs, not the example's
-    # REPLACE_WITH_ values: a failed check would drop the handlers earlier
-    # roles queued); --tags ingestion without them fails on the check.
+    # REPLACE_WITH_ values); --tags ingestion without them fails on the
+    # preflight's check. The enrichment worker (task 0695) is the role's
+    # second service, skipped until its own ARNs are there too.
     - role: ingestion
       tags: [ingestion]
       when: (indexer_box_role_arn is defined and 'REPLACE_WITH' not in indexer_box_role_arn) or 'ingestion' in ansible_run_tags

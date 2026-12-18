@@ -19,6 +19,10 @@ history:
     status: developing
     who: stkrolikiewicz
     note: 'The image, built by the release workflow beside the indexer image.'
+  - date: '2026-12-18'
+    status: developing
+    who: stkrolikiewicz
+    note: 'The first image on GHCR; the container in the ingestion role.'
 ---
 
 # serve as built
@@ -45,6 +49,11 @@ history:
   `ghcr.io/rumblefishdev/soroban-block-explorer/enrichment-worker`; the same
   tags, triggers and public package as the indexer's (0693,
   `S-image-as-built.md`). The dispatch input is now `box_images`.
+- The container: service `enrichment` in `docker-compose.ingestion.yml`. The
+  role's steps for one service (identity, container) are now
+  `tasks/service.yml`, which `tasks/main.yml` imports for the indexer and for
+  the worker; the preflight looks for a running container of either. Runbook:
+  `infra-hetzner/README.md`, "Enrichment worker on the box".
 
 ## Design Decisions
 
@@ -101,6 +110,22 @@ history:
     share no compiled dependency (two `docker build`s, no layer in common
     after the crate's name) and double its time. A dispatch builds both: an
     image nobody pins costs nothing.
+16. **One task file for both services**, not a second copy of the indexer's
+    steps: the role had the third copy of the identity's steps coming
+    (Galexie's is the first, and stays its own). The indexer's rendered files
+    change only in comments, and its Compose configuration not at all.
+17. **No check of the Lambda before a start.** Two consumers of one queue are
+    what SQS is for, and the rows are written again unchanged. So the cutover
+    overlaps instead of leaving a gap, and the rollback has no order.
+18. **A missing ARN skips the worker** instead of failing the role: until the
+    stack is deployed, and on other operators' laptops, the indexer must stay
+    deployable. With `enrichment_box_running=true`, or with the container
+    running, the preflight stops the run instead. The ARNs of both services are
+    checked there now, not in the role: a wrong one found at the end of a full
+    run would drop the handlers of the roles before it.
+19. **`cap_drop: ALL` and `no-new-privileges`**, which the indexer does not
+    have: this one parses what strangers serve, next to a ClickHouse that
+    trusts its network.
 
 ## The check on real messages (2026-12-18)
 
@@ -145,6 +170,38 @@ pool, SQS a stand-in:
 - 19 MiB used; `docker stop` ends it at once with exit 0; without its settings
   it exits 1 with `ENRICHMENT_QUEUE_URL is not set`.
 
+The role, against a stand-in for the box (a container with its own Docker,
+our ClickHouse users, the images above, stand-ins for SQS and the signing
+helper, a throwaway CA), 2026-12-18:
+
+| Case                                                                          | Outcome                                                  |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------- |
+| inventory without the worker's ARNs                                           | the indexer as before, the worker skipped                |
+| ARNs, no certificate                                                          | key and CSR made, hash printed, nothing started          |
+| signed, `enrichment_box_running=false`                                        | files installed, nothing started                         |
+| `enrichment_box_running=true`                                                 | started; two messages written and deleted, 19 MiB of 128 |
+| the same again                                                                | `changed=0`, the same container                          |
+| running, inventory says `false` or has no ARNs                                | stops before any change                                  |
+| `true` without an ARN; the indexer's ARN in its place; only the worker's ARNs | stops before any change                                  |
+
+`--check` against the box, with the operator's inventory of 2026-12-18: three
+files change (two only in comments), `Bring up indexer` reports no change.
+
+The cutover's last step, `enrichmentWorkerLambdaConcurrency: 0`, failed
+`indexer-on-box.test.ts`, which looks for the worker's mapping; the test now
+sets the number itself, and the whole `infra` suite passes with 0 in
+`production.json`.
+
+The first images from `develop` (`6b5f34e7`, dispatch with `box_images`): both
+packages are public, pull without a login by digest and start (without settings:
+`ENRICHMENT_QUEUE_URL is not set`, exit 1). The enrichment worker's is
+`sha256:21f45daf…`, 117 MB. Its first push failed with `unknown blob` from GHCR,
+while the package did not exist yet; the same job run again pushed it.
+
+The hash of the indexer's Compose configuration is the same before and after,
+and the same as on the container running on the box, so installing the new file
+does not recreate it.
+
 **Not shown:** real SQS (a test queue would be an AWS write) and its DLQ move
 (only a stand-in's), the Roles Anywhere credentials, a run on the box.
 
@@ -175,27 +232,15 @@ or stops verifying certificates.
 
 ## Left (in order)
 
-1. **The first image on GHCR**: after the merge, a dispatch from `develop`
-   (`stacks: none`, `box_images: true`) or the next release tag. Check that the
-   new package is public, as the indexer's became. For the cutover pin the
-   image of a release tag.
-2. **0694 (`ingestion` Ansible role)**: the container (`mem_limit: 128m`, 3×
-   the Lambda's 42 MiB peak; `stop_grace_period` ≥ 45 s so SIGTERM can finish
-   a message), the key in its own directory and the CSR for
-   `enrichment-box-production`, and the env above. ClickHouse as in the
-   indexer's `docker-compose.ingestion.yml`: the network `app_default`, the
-   existing `ingestion_writer` (SELECT/INSERT on `default`, no password) and a
-   placeholder in `CLICKHOUSE_PASSWORD`, which `serve` refuses empty. No new
-   user and no ACL change.
-3. **Deploy** `Explorer-production-EnrichmentBox` (user's go-ahead), sign the
-   CSR, receive one message from the box.
-4. **Alarm**: `ApproximateAgeOfOldestMessage` on `production-enrichment`
+1. **Deploy** `Explorer-production-EnrichmentBox` (user's go-ahead), sign the
+   CSR, get a session from the box (README, "Prepare").
+2. **Pin the image of a release tag** in `docker-compose.ingestion.yml`.
+3. **Alarm**: `ApproximateAgeOfOldestMessage` on `production-enrichment`
    (> 30 min), to replace `production-enrichment-worker-error-rate`, which
    goes quiet; remove that one with the Lambda.
-5. **Cutover**: start `serve`, set `enrichmentWorkerLambdaConcurrency` to 0
-   (removes the event source mapping; deploy Compute), watch the DLQ alarm.
-   Then the Lambda and its `lambda-enrichment-production` mTLS secret go.
-6. **The DLQ now**: 2 NGACT messages, alarm latched since 2026-12-14; redrive
+4. **Cutover** (README, "Cut over"), watch the DLQ alarm. Then the Lambda and
+   its `lambda-enrichment-production` mTLS secret go.
+5. **The DLQ now**: 2 NGACT messages, alarm latched since 2026-12-14; redrive
    or purge per `docs/runbooks/dlq.md`. Separately: should a SEP-1 timeout on
    its third delivery be a sentinel instead of a DLQ entry? (14 hosts in 30
    days.)
