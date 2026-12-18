@@ -70,8 +70,8 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
    of any other branch would sit in the production package unreviewed.
 6. **No build cache.** Every release changes the sources, so a layer cache
    (`type=gha`) hits only the apt layer and cargo builds from cold anyway.
-   The job runs beside the deploy and delays nothing. If it becomes the slow
-   path: cargo-chef for a dependency layer, plus that cache.
+   The job runs beside the deploy. If it becomes the slow path: cargo-chef
+   for a dependency layer, plus that cache.
 7. **The docker CLI, no third-party actions**, in the one job holding
    `packages: write`. `docker/login-action`, `build-push-action` and
    `metadata-action` would be three more actions to pin and trust; the
@@ -92,6 +92,14 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
     ended the string and ran the rest: in `plan` with the workflow's
     `id-token: write`, in the deploy job with AWS credentials. The paste was
     older than this task; moving it made it visible.
+11. **A run for the image alone has its own concurrency group** (second
+    review of #824). GitHub keeps one waiting run per group and cancels it
+    when another arrives, so in `deploy-production` an image build could
+    cancel a waiting release. The group stays on the workflow, not on the
+    deploy job: a group is served in the order its members started waiting,
+    so two tags pushed seconds apart could deploy in the order their `plan`
+    jobs ended. The image job stops after 30 min, since a release holds the
+    group until it ends.
 
 ## What is not verified
 

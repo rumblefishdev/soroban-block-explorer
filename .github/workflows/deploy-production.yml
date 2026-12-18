@@ -98,8 +98,16 @@ on:
         type: boolean
         default: false
 
+# One deploy at a time, in the order the tags were pushed; hence the whole
+# workflow and not the deploy job, whose turn would depend on whose `plan`
+# finished first. GitHub keeps ONE waiting run per group and cancels it when
+# another arrives, so a run for the indexer image alone, which deploys
+# nothing, gets a group of its own: in this one it would cancel a release
+# waiting its turn.
 concurrency:
-  group: deploy-production
+  group: >-
+    ${{ inputs.stacks == 'none' && !inputs.deploy_web
+    && format('indexer-image-{0}', github.run_id) || 'deploy-production' }}
   cancel-in-progress: false
 
 permissions:
@@ -287,6 +295,9 @@ jobs:
       github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master')
     # x86_64, as the box (ch-prod-01) is; the Lambdas above are arm64.
     runs-on: ubuntu-24.04
+    # A cold build took 7 min locally. On a release the next one waits for
+    # this job too, so a hung build must not hold it for GitHub's 6 h.
+    timeout-minutes: 30
     # No `environment`: this token is the only secret it needs, and a
     # dispatch from `develop` must be able to run it.
     permissions:
@@ -298,8 +309,9 @@ jobs:
       - uses: actions/checkout@v4
       # No layer cache (`type=gha`): every release changes the sources, so it
       # would hit only the apt layer and cargo would still build from cold.
-      # The job runs beside the deploy and lengthens nothing. If it becomes
-      # the slow path: cargo-chef for a dependency layer, plus that cache.
+      # The job runs beside the deploy, so it costs time only where it is the
+      # longer of the two. If it becomes the slow path: cargo-chef for a
+      # dependency layer, plus that cache.
       - name: Build, push, print the digest
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}

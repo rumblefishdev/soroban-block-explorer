@@ -253,8 +253,10 @@ any name at all.
     (`read:packages`), whose login is the `ingestion` role's (0694). The
     prices-api image on GHCR needs the same, so one token can serve both.
   - No build cache: every release changes the sources, so cargo would build
-    from cold under a layer cache too. The job runs in parallel and delays
-    nothing.
+    from cold under a layer cache too. The job runs beside the deploy and
+    stops after 30 min.
+  - A run for the image alone has its own concurrency group, so it neither
+    waits for a release nor cancels one that is waiting.
   - Locally: `docker build --platform linux/amd64 -f crates/indexer/Dockerfile .`
     from the repository root.
 - **`cdk diff` covers ALL stacks, deliberately wider than the deploy** — it is
