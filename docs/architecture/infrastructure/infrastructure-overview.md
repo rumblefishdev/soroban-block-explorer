@@ -320,6 +320,14 @@ multi-region failover plan.
   makes the key in `/etc/indexer-box` (root `0700`), fetches the CSR for the
   CA holder, and once it is signed installs the certificate, `aws-config` and
   the same `credential-process` script as Galexie's
+- the image it will run (task 0693): `serve` for linux/amd64, built by the
+  release workflow into the private GHCR package
+  `ghcr.io/rumblefishdev/soroban-block-explorer/indexer`. Debian slim, not
+  distroless: the `credential-process` script runs inside the container and
+  needs `/bin/sh`, `sed`, GNU `date`, and glibc for the mounted
+  `aws_signing_helper`; root, to read the key. The box pulls it with a
+  read-only GitHub token (`read:packages`); the login and the digest pin are
+  the `ingestion` role's (0694)
 
 **ECS Galexie service (rollback)**
 

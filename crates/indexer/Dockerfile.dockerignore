@@ -1,0 +1,6 @@
+# The build context is the repository root; the image needs only the Rust
+# workspace (every member's manifest, since cargo loads the whole workspace).
+*
+!Cargo.toml
+!Cargo.lock
+!crates

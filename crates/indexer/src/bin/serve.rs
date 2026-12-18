@@ -15,7 +15,8 @@
 //! - `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
 //!   `CLICKHOUSE_DATABASE` — plain HTTP: the service reaches ClickHouse on the
 //!   box's own network, not through Caddy.
-//! - AWS region and credentials from the SDK's default chain.
+//! - AWS region and credentials from the SDK's default chain. The region is
+//!   required too: without one, every SQS and CloudWatch call fails.
 //!
 //! SIGTERM ends it after the file it is on (`serve::run`).
 
@@ -30,9 +31,11 @@ use tracing::info;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Without `RUST_LOG` the default filter passes only ERROR (lore-0455).
+    // `aws_config` logs the access key id it loaded at INFO.
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,aws_config=warn".into()),
         )
         .json()
         .init();
@@ -57,6 +60,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ch_client = db_clickhouse::client(&ch_config);
 
     let aws_config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    if aws_config.region().is_none() {
+        return Err("AWS region is not set (AWS_REGION)".into());
+    }
     let mut s3_config = aws_sdk_s3::config::Builder::from(&aws_config);
     let ledger_endpoint = std::env::var("LEDGER_S3_ENDPOINT")
         .ok()

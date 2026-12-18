@@ -312,9 +312,10 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    ledger's commit; CloudWatch Logs turns it into the custom metric, with
    no API call (task 0673). The service binary sends the same series itself
    (§5.2.1)
-6. **enrichment SQS publish is stubbed** (task 0241) — re-enablement
-   awaits the paired CH-aware rewrite of producer + `enrichment-worker`
-   write path. See [`enrichment.md`](./enrichment.md) for the design intent
+6. after a file's ledgers are stored, publish its enrichment candidates to
+   SQS: the classic/SAC assets and freshly minted NFTs that a ClickHouse
+   anti-join does not find enriched yet (task 0231, fail-open; a failed
+   publish never fails the file). See [`enrichment.md`](./enrichment.md)
    The per-table column-by-column write order, FK dependencies, and the
    `liquidity_pools` orphan sentinel handling (per
    [ADR 0041](../../../lore/2-adrs/0041_lp-positions-orphan-handling-state-filter-and-sentinel-pool.md))
@@ -387,6 +388,10 @@ carries forward to the ClickHouse schema per ADRs 0024 / 0026 / 0029 / 0030 / 00
 `crates/indexer` builds a second binary, `serve` (`src/bin/serve.rs`,
 `indexer::serve`), for running the indexer as a long-lived process beside
 ClickHouse (task 0693). Production runs the Lambda; `serve` is not deployed.
+Its image (`crates/indexer/Dockerfile`: linux/amd64, Debian slim, run as
+root) is built by the release workflow and pushed to GHCR
+([deployment guide](../../deployment.md#releases-and-the-ci-deploy-path));
+the box will run it pinned by digest (0694).
 
 It calls the same `reconcile()` in a loop, so every step above is the same code:
 a reconcile that stored ledgers is followed at once, one that found nothing by a
@@ -417,7 +422,8 @@ What differs from the Lambda:
   `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and
   `CLICKHOUSE_DATABASE` must be set; there are no defaults.
 - **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`
-  and `ENRICHMENT_QUEUE_URL` are required too, and it exits without them. It reads our own bucket only and refuses the public data lake
+  and `ENRICHMENT_QUEUE_URL` are required too, and so is an AWS region
+  (`AWS_REGION`); it exits without them. It reads our own bucket only and refuses the public data lake
   or a `PUBLIC_ARCHIVE_PREFIX`. `LEDGER_S3_ENDPOINT` points it at another
   S3-compatible store, which then needs its own keys in
   `LEDGER_S3_ACCESS_KEY_ID` and `LEDGER_S3_SECRET_ACCESS_KEY`: the AWS

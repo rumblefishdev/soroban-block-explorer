@@ -265,8 +265,7 @@ async fn process_s3_object(
     // Step 4: Per-ledger parse + persist with retry envelope. Aggregate
     // the enrichment-relevant slices so we pay the SQS lookup +
     // SendMessageBatch round-trips once per S3 record rather than once
-    // per ledger (matches the pre-cutover handler shape; today both
-    // publishes are stubbed, see `enrichment_publish.rs`).
+    // per ledger. Both publishes are live, see `enrichment_publish.rs`.
     let mut batch_extracted_assets: Vec<xdr_parser::types::ExtractedAsset> = Vec::new();
     let mut batch_minted_nfts: Vec<xdr_parser::types::ExtractedNft> = Vec::new();
 
