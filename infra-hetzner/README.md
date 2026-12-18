@@ -1058,9 +1058,16 @@ queue() { for q in production-enrichment production-enrichment-dlq; do aws sqs g
 
 4. Pin the image of a release tag (the run's summary, "Box image:
    enrichment-worker") by pull request, and install it as in step 2.
-5. An alarm on the age of the queue's oldest message must exist (task 0695).
-   `production-enrichment-worker-error-rate` reads the Lambda's errors and goes
-   quiet with it, and nothing else would notice a worker that stopped.
+5. The alarm `production-enrichment-stall` must be deployed (a release tag with
+   `-CloudWatch`). `production-enrichment-worker-error-rate` reads the Lambda's
+   errors and goes quiet with it, and nothing else would notice a worker that
+   stopped:
+
+   ```bash
+   aws cloudwatch describe-alarms --alarm-names production-enrichment-stall --query 'MetricAlarms[].StateValue' --output text
+   ```
+
+   Expect `OK`. No output means it is not deployed.
 
 **Cut over:**
 

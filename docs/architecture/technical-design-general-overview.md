@@ -693,13 +693,15 @@ to drop per-object request cost — task 0278); and TLS on public ingress.
 | Ledger Processor DLQ depth      | >0 messages                                                              | SNS → Slack |
 | Enrichment DLQ depth            | >0 messages                                                              | SNS → Slack |
 | Enrichment worker errors        | ≥1 Lambda invocation in error in 5 min                                   | SNS → Slack |
+| Enrichment stall                | oldest message in the enrichment queue >30 min old                       | SNS → Slack |
 | API Gateway 5xx                 | ≥1 5xx response in 5 min                                                 | SNS → Slack |
 | Origin-lock canary (flag-gated) | direct-origin bypass answers instead of 403                              | SNS → Slack |
 
 The thresholds above are the production baseline — and, since production is the only
 environment, the only baseline. The authoritative definitions (including each
 alarm's `treatMissingData` rationale) live in
-`infra/src/lib/stacks/cloudwatch-stack.ts`. ClickHouse host alarms (CPU, disk)
+`infra/src/lib/stacks/cloudwatch-stack.ts`, `ingestion-alarms.ts` and
+`enrichment-alarms.ts`. ClickHouse host alarms (CPU, disk)
 were removed from CloudWatch in task 0239 — the database box is monitored on the
 box itself, outside AWS (see `infra-hetzner/`).
 

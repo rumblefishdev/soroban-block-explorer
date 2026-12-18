@@ -33,9 +33,9 @@ cutover.
 - Done: `serve` in `crates/enrichment-worker`, the stack
   `Explorer-production-EnrichmentBox`, docs (PR 825); the image in the release
   workflow (PR 837), the first one on GHCR; the container in the Ansible role
-  `ingestion`, off. Nothing deployed.
-- Next, in order: deploy the AWS role and sign the CSR, a release's image, age
-  alarm, cutover — `notes/S-serve-as-built.md` § Left.
+  `ingestion`, off (PR 839); the alarm `enrichment-stall`. Nothing deployed.
+- Next, in order: deploy the AWS role and sign the CSR, a release's image, the
+  alarm's deploy, cutover — `notes/S-serve-as-built.md` § Left.
 - In force: the Lambda consumes the queue; `production-enrichment-dlq-depth`
   is latched on 2 NGACT messages since 2026-12-14 (SEP-1 timeouts, not this
   work).
@@ -55,7 +55,8 @@ cutover.
 - Memory: Lambda peak 42 MiB → container limit 128 MiB.
 - The DLQ alarm reads the DLQ, and the redrive is the queue's, so it works
   under `serve` as before. The worker's `Errors` alarm goes quiet; no metric
-  filter reads its log group. Replacement: the queue's oldest-message age.
+  filter reads its log group. Replacement: `enrichment-stall`, the queue's
+  oldest-message age.
 
 ## Implementation Plan
 
@@ -77,6 +78,7 @@ cutover.
       `docs/architecture/security/clickhouse-rbac.md` (CN list),
       `docs/runbooks/internal-ca-and-certificates.md`, `infra-hetzner/ca/README.md`
       and `infra/README.md` (the third box stack in a CA rotation);
-      `infra-hetzner/README.md` (cutover and rollback)
+      `infra-hetzner/README.md` (cutover and rollback); `docs/runbooks/health.md`
+      and `docs/architecture/technical-design-general-overview.md` (the alarm)
 - [x] **API types regenerated** — `Cargo.lock` changed (the crate's new
       dependencies); regenerated, no change in `libs/api-types`.

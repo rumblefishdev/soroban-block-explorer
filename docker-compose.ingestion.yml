@@ -38,8 +38,8 @@
 #   comes back when the queue's visibility timeout ends.
 # - **No healthcheck.** A failed ledger is retried for ever, a failed message
 #   comes back, and a dead process is restarted. What is left is a stuck one:
-#   the indexer's pages `production-ingestion-stall`; the worker's needs an
-#   alarm on the age of the oldest message before its cutover (0695).
+#   the indexer's pages `production-ingestion-stall`, the worker's
+#   `production-enrichment-stall` (the age of the oldest message).
 # - **Memory caps.** Indexer 512 MiB, the Lambda's size; the Lambda used at
 #   most 183 MiB over 517,000 runs (30 days to 2026-12-18). Worker 128 MiB,
 #   three times its Lambda's peak of 42. The container limits on the box were

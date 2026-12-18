@@ -15,7 +15,10 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 import { originLockCanaryCode } from '../canaries/origin-lock.js';
-import { addEnrichmentAlarms } from './enrichment-alarms.js';
+import {
+  addEnrichmentAlarms,
+  enrichmentQueueAge,
+} from './enrichment-alarms.js';
 import { addIngestionAlarms } from './ingestion-alarms.js';
 import type { EnvironmentConfig } from '../types.js';
 
@@ -417,7 +420,7 @@ export class CloudWatchStack extends cdk.Stack {
       })
     );
 
-    // Alarms 5b-5c: is the enrichment queue worked off?
+    // Alarms 5b-5d: is the enrichment queue worked off?
     addEnrichmentAlarms(this, {
       config,
       enrichmentDlq,
@@ -720,9 +723,10 @@ export class CloudWatchStack extends cdk.Stack {
           // ratio is unreadable at this worker's traffic (a 1-of-1 window is
           // 100%), and the count is what an operator compares against the DLQ
           // depth beside it — errors climbing while the DLQ stays flat means
-          // the retries are absorbing them.
+          // the retries are absorbing them. The queue's age beside it (5d)
+          // says whether anyone works it at all.
           new cloudwatch.GraphWidget({
-            title: 'Enrichment worker errors',
+            title: 'Enrichment worker errors + oldest message age',
             left: [
               enrichmentWorkerFunction.metricErrors({
                 period: cdk.Duration.minutes(5),
@@ -730,6 +734,7 @@ export class CloudWatchStack extends cdk.Stack {
                 label: 'Errors',
               }),
             ],
+            right: [enrichmentQueueAge(config)],
             width: 6,
             height: 6,
           }),
