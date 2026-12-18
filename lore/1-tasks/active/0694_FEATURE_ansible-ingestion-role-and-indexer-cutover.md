@@ -29,14 +29,12 @@ the plan (readers first, 2026-12-16).
 
 ## Current state
 
-- Written, nothing in production changed: the role's container, the two
-  switches, the cutover and rollback (`infra-hetzner/README.md`, "Indexer on
-  the box"). The Lambda is still production's indexer.
-- The compose file pins the image of `production-2026.12.18-1-Compute`
-  (`edb30398`), the commit the Lambda runs.
-- Next, each needs the user's go: `--tags ingestion` on the box and the
-  README's two checks from inside the container; the cutover;
-  `indexerBox.live: true`.
+- **The box is production's indexer since 2026-12-18 13:28:24 UTC**, on the
+  image of `production-2026.12.18-1-Compute` (`edb30398`). The Lambda's
+  mapping is disabled by hand; rollback: `infra-hetzner/README.md`, "Indexer
+  on the box".
+- Next: deploy Compute with `indexerBox.live: true`. Until then no other
+  Compute deploy: it may turn the Lambda back on. Then watch a few days.
 - In force: never the Lambda and the service at once. The processor part
   waits for stellar-prices-api (0367, then its processor as a service) and
   never runs on the box while Galexie writes S3: it re-reads each file 6–7×,
@@ -62,8 +60,7 @@ switch window (0691), reading the box store, with its own cursor and alarms.
 
 ## Acceptance Criteria
 
-- [ ] The role runs the indexer (written, `--check` on the box clean, not
-      started); the processor added in Galexie's switch window (0691), once
+- [ ] The role runs the indexer (since 2026-12-18); the processor added in Galexie's switch window (0691), once
       its image exists
 - [ ] Explorer indexer on the box for a few days, no gap, no lag alarm
 - [x] Rollback written in `infra-hetzner/README.md`
@@ -100,6 +97,11 @@ switch window (0691), reading the box store, with its own cursor and alarms.
 
 ## Findings
 
+- **The cutover (2026-12-18, UTC).** Mapping off asked 13:26:06, `Disabled`
+  by 13:26:21, the Lambda's last `REPORT` 13:26:47 (ledger 66061811), `serve`
+  started 13:28:24 at 66061812. Highest lag 94 s, 2 s a minute later, no gap,
+  no alarm. One more invocation ran after `Disabled` and after a `REPORT`:
+  only the second look, 30 s later, showed it, so keep both looks.
 - **"The next Compute deploy re-enables the ESM" was not what happens.** In 90
   days of CloudTrail CloudFormation made no `UpdateEventSourceMapping` over 40
   production Compute deploys; the last change is the hand one of 2026-12-07. No
