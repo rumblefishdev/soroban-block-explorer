@@ -118,6 +118,12 @@ Steps:
    before mainnet. Then mainnet's Compute stack, before the vote
    ([`docs/deployment.md`](../deployment.md)). The deploy sets the indexer's
    `STELLAR_XDR_MAJOR`; invoke the function and it logs `OK:`.
+5. **With `indexerBox.live: true`** (`infra/envs/production.json`) that `OK:`
+   is about the Lambda, which is off: the indexer is a container on
+   ch-prod-01 and still runs the old image. Before the vote, put the release's
+   image digest in `docker-compose.ingestion.yml` and run `--tags ingestion`
+   ([Indexer on the box](../../infra-hetzner/README.md#indexer-on-the-box-task-0694),
+   "A new version").
 
 ## cannot determine / cannot read — the watch could not check
 

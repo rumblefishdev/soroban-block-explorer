@@ -38,7 +38,7 @@
   "indexerBox": {
     "certificateCn": "indexer-box-production",
     "boxIpParameter": "/soroban/production/ch-ip",
-    "live": false
+    "live": true
   },
   "apiGatewayThrottleRate": 50,
   "apiGatewayThrottleBurst": 100,
