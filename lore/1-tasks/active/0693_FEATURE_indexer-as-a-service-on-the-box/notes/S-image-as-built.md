@@ -56,14 +56,18 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
    an image named after it would say otherwise. The rule is in
    `deploy-scope.sh` and pinned by its self-check.
 4. **`plan` is its own job**, so the image does not wait for the deploy (about
-   15 minutes) and does not fail with it.
+   15 minutes) and does not fail with it. So the summary says that on a
+   release the digest matches the Lambda only if the deploy job succeeded
+   (review of #824).
 5. **A dispatch builds the image only when asked** (`indexer_image`), and
    `stacks: none` deploys nothing. Found while wiring it: the `production`
    environment admits only `master` and `production-*` tags, so a dispatch
    from `develop` cannot run the deploy job at all. The image job binds no
    environment (its one secret is `GITHUB_TOKEN`), and the deploy job is
    skipped when there is nothing to deploy. A dispatch's image is tagged with
-   the SHA only, so no branch name becomes a tag that moves.
+   the SHA only, so no branch name becomes a tag that moves. Only `develop`,
+   `master` and `production-*` tags may build it (review of #824): an image
+   of any other branch would sit in the production package unreviewed.
 6. **No build cache.** Every release changes the sources, so a layer cache
    (`type=gha`) hits only the apt layer and cargo builds from cold anyway.
    The job runs beside the deploy and delays nothing. If it becomes the slow
@@ -82,6 +86,12 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
 9. **No init process.** `serve` handles SIGTERM itself, which PID 1 gets; the
    SDK waits for the `credential_process` it starts. `docker run --init` is
    the fix if zombies ever show.
+10. **The dispatch input reaches the shell through `env`**, in `plan` and in
+    the CDK deploy step, and `plan` has `contents: read` only (review of
+    #824). Before, `stacks` was pasted into both scripts, so a quote in it
+    ended the string and ran the rest: in `plan` with the workflow's
+    `id-token: write`, in the deploy job with AWS credentials. The paste was
+    older than this task; moving it made it visible.
 
 ## What is not verified
 
@@ -103,5 +113,8 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
   not a person's). Prices-api's image (its 0367) needs the same, so one such
   token can serve both packages if its account can read both repositories.
   The container also needs `AWS_REGION` (the box's `aws-config` names none),
-  the box's `/etc/indexer-box` and the helper mounted read-only, and a
-  restart policy.
+  the box's `/etc/indexer-box` and the helper mounted read-only, a restart
+  policy, and a stop grace period of about 130 s (`stop_grace_period`):
+  SIGTERM lets `serve` finish the file it is on, which may take up to 120 s
+  (`FILE_TIMEOUT`), and Docker's default 10 s would SIGKILL it in between,
+  losing that file's enrichment candidates (review of #824).
