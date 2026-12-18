@@ -4,7 +4,8 @@ type: synthesis
 status: mature
 spawned_from: '0693'
 tags: [indexer, serve, image, ci]
-links: []
+links:
+  - https://github.com/rumblefishdev/soroban-block-explorer/pull/824
 history:
   - date: '2026-12-18'
     status: mature

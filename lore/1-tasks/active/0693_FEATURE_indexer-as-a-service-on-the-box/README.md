@@ -10,6 +10,7 @@ links:
   - https://github.com/rumblefishdev/soroban-block-explorer/pull/803
   - https://github.com/rumblefishdev/soroban-block-explorer/pull/814
   - https://github.com/rumblefishdev/soroban-block-explorer/pull/821
+  - https://github.com/rumblefishdev/soroban-block-explorer/pull/824
 history:
   - date: '2026-12-16'
     status: backlog
@@ -46,7 +47,7 @@ logic stays; what changes is the loop around it, the endpoints and the image.
 ## Current state
 
 - Done: PR a) and PR b) are on `develop`. `serve` is built, not deployed.
-- In review: PR c), the x86_64 image: GHCR (private), built by
+- In review: PR c) (#824), the x86_64 image: GHCR (private), built by
   `deploy-production.yml` on the tags that deploy Compute, the digest in the
   run's summary (`notes/S-image-as-built.md`).
 - Next, after the user's go-ahead: the first image, by `workflow_dispatch` on
