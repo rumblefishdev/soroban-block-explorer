@@ -100,6 +100,10 @@ indexer --bin serve`); `debian:trixie-slim` with `ca-certificates` runs it,
     so two tags pushed seconds apart could deploy in the order their `plan`
     jobs ended. The image job stops after 30 min, since a release holds the
     group until it ends.
+12. **`aws_config` logs at WARN by default** (second review of #824): at INFO
+    it prints the access key id of every session it loads. `RUST_LOG`
+    overrides the default, so a value for the box (0694) must keep
+    `aws_config=warn`.
 
 ## What is not verified
 
