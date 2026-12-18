@@ -142,5 +142,5 @@
       Borg Storage Box subaccount reconciled:
         STORAGEBOX_SSH_USER={{ storagebox_discovered_user }}
         STORAGEBOX_SSH_HOST={{ storagebox_discovered_host }}
-      Export these in ~/.config/soroban-prod.env if you intend to run
+      Add these to soroban/production/operator/env if you intend to run
       `ansible-playbook ... --tags backup` on its own later.

@@ -277,16 +277,16 @@ them**. Left alone, the restored DB simply stays short.
 
 ## Where things live
 
-| Thing                   | Path                                                                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Backup script           | `/usr/local/bin/ch-backup` (rendered from `infra-hetzner/ansible/roles/backup/templates/ch-backup.sh.j2` — do not edit by hand) |
-| Cron                    | `/etc/cron.d/ch-backup`                                                                                                         |
-| Log                     | `/var/log/ch-backup.log` (rotated weekly, 26 weeks)                                                                             |
-| Borg passphrase         | `/etc/soroban-backup/borg.passphrase`                                                                                           |
-| Borg SSH key            | `/root/.ssh/borg_ed25519` (root has no default identity — `BORG_RSH` must point at it)                                          |
-| Local pre-op snapshots  | host `/srv/backups` (container `/backups/`)                                                                                     |
-| Disk config             | `crates/db-clickhouse/config.d/backups.xml`                                                                                     |
-| Storage Box / retention | `infra-hetzner/ansible/group_vars/all.yml` + the `soroban-prod / ansible-env` password-manager entry                            |
+| Thing                   | Path                                                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Backup script           | `/usr/local/bin/ch-backup` (rendered from `infra-hetzner/ansible/roles/backup/templates/ch-backup.sh.j2` — do not edit by hand)                                    |
+| Cron                    | `/etc/cron.d/ch-backup`                                                                                                                                            |
+| Log                     | `/var/log/ch-backup.log` (rotated weekly, 26 weeks)                                                                                                                |
+| Borg passphrase         | `/etc/soroban-backup/borg.passphrase`; its source is `BORG_PASSPHRASE` in the Secrets Manager secret `soroban/production/operator/env` (the only copy off the box) |
+| Borg SSH key            | `/root/.ssh/borg_ed25519` (root has no default identity — `BORG_RSH` must point at it)                                                                             |
+| Local pre-op snapshots  | host `/srv/backups` (container `/backups/`)                                                                                                                        |
+| Disk config             | `crates/db-clickhouse/config.d/backups.xml`                                                                                                                        |
+| Storage Box / retention | `infra-hetzner/ansible/group_vars/all.yml` + the Secrets Manager secret `soroban/production/operator/env`                                                          |
 
 Passphrase rotation (and the leak-response variant, which `borg key
 change-passphrase` does **not** cover) is documented in

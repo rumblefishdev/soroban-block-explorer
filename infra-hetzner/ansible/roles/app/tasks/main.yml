@@ -98,8 +98,8 @@
       before any deploy:
         cd infra-hetzner/ca/
         ./generate-ca.sh
-        # follow the on-screen instructions to move ca.key to the
-        # password manager, then:
+        # store ca.key in AWS Secrets Manager as
+        # soroban/production/ca/key (infra-hetzner/ca/README.md), then:
         git add infra-hetzner/ca/ca.crt
         git commit
       A teammate who has done this can also share `ca.crt` directly

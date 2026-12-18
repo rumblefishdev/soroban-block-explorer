@@ -40,9 +40,11 @@ every secret is in AWS Secrets Manager.
 
 ## Stan teraz
 
-- Done: the runbook (PR 1). Facts checked against develop on 2026-12-18, the
-  box, Roles Anywhere, stellar-x402 and soroban-infrastructure.
-- Next: the references (PR 2, on top of PR 1), then review of both.
+- Done: the runbook (PR 1) and the references (PR 2, on top of PR 1).
+  Facts checked against develop on 2026-12-18, the box, Roles Anywhere,
+  stellar-x402 and soroban-infrastructure; `site.yml --syntax-check` passes.
+- Next: review and merge of both, then archive this task. Docs only: no
+  deploy needed.
 - Found: the tooling bugs in the runbook's "Known issues" (e.g.
   `--tags caddy_reload` never renders the map; `--tags galexie` installs the
   newest-named cert without checking its key) are left for a separate task.
@@ -83,7 +85,7 @@ made on the box" and "Per-client rotation", which the roles' messages name),
 `infra-hetzner/README.md`, the Ansible comments and pre-flight message, both
 CA scripts' messages, `docs/deployment.md`, `docs/backups.md`,
 `clickhouse-rbac.md`, `infrastructure-overview.md`, `live-tail-cutover.md` and
-backlog task 0253. Every `source ~/.config/soroban-prod.env` becomes a fresh
+backlog task 0253. Every `source` of a saved env file becomes a fresh
 fetch from Secrets Manager.
 
 ## Acceptance Criteria
@@ -91,10 +93,10 @@ fetch from Secrets Manager.
 - [x] Every use case has its commands, checked against `issue-client-cert.sh`,
       the Caddyfile, the playbook, the roles `galexie` and `ingestion` and
       the RBAC users.
-- [ ] A `git grep` for the old vault, its products and its entry names finds
+- [x] A `git grep` for the old vault, its products and its entry names finds
       nothing outside `lore/1-tasks/archive`.
-- [ ] No doc tells the operator to source a saved env file.
-- [ ] **Docs updated** — `infrastructure-overview.md`, `clickhouse-rbac.md`:
+- [x] No doc tells the operator to source a saved env file.
+- [x] **Docs updated** — `infrastructure-overview.md`, `clickhouse-rbac.md`:
       where the CA key and the operator env live; the system's shape is
       unchanged.
 - [x] **API types regenerated** — N/A — no `crates/api/**` change.

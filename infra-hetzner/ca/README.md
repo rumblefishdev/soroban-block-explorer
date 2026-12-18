@@ -6,6 +6,12 @@ endpoint. The CA is the **root of trust** for all cross-cloud
 authentication; treat its private key with the same discipline
 as a database admin password.
 
+The operator procedures (the signing session on Linux and macOS,
+signing a CSR, every grant, renewal and revocation, CA rotation,
+troubleshooting) are in
+[`docs/runbooks/internal-ca-and-certificates.md`](../../docs/runbooks/internal-ca-and-certificates.md).
+Where this README and the runbook disagree, follow the runbook.
+
 ## What is in this directory
 
 ```
@@ -22,10 +28,14 @@ out/                   Issued client certificates land here.
                        Git-ignored; never commit private keys.
 ```
 
-The CA **private** key never lives in this directory. It is
-generated into a tmpfs (`/dev/shm/soroban-ca/ca.key`) and the
-operator's responsibility is to move it to the team password
-manager immediately after bootstrap.
+The CA **private** key never lives in this directory. It lives in
+AWS Secrets Manager as `soroban/production/ca/key` (eu-central-1,
+account `750702271865`); the team has no shared password store.
+It is generated into a tmpfs (`/dev/shm/soroban-ca/ca.key`) and the
+operator's responsibility is to store it in Secrets Manager
+immediately after bootstrap. To use it, fetch it straight into RAM
+as in the runbook's
+["Open and close a CA signing session"](../../docs/runbooks/internal-ca-and-certificates.md#open-and-close-a-ca-signing-session).
 
 ## First-time CA bootstrap
 
@@ -40,9 +50,14 @@ cd infra-hetzner/ca/
 
 The script prints next-step instructions on success. Summary:
 
-1. Copy `/dev/shm/soroban-ca/ca.key` into the password-manager
-   entry `soroban-prod / ca-key`.
-2. Verify the entry round-trips correctly.
+1. Store `/dev/shm/soroban-ca/ca.key` in AWS Secrets Manager as
+   `soroban/production/ca/key` (eu-central-1), without printing it.
+   The runbook's
+   ["Planned CA rotation"](../../docs/runbooks/internal-ca-and-certificates.md#planned-ca-rotation)
+   step 3 has the commands; a first-ever bootstrap uses
+   `create-secret --name` where it says `put-secret-value --secret-id`.
+2. Read it back and check that its public key matches the tmpfs
+   copy's.
 3. `shred -u /dev/shm/soroban-ca/ca.key && rmdir /dev/shm/soroban-ca`.
 4. `git add infra-hetzner/ca/ca.crt && git commit`.
 
@@ -57,10 +72,15 @@ CI runner — issue a dedicated certificate. Never share certs
 across consumers; revocation is per-CN.
 
 ```bash
-# Fetch the CA private key from the password manager into tmpfs.
+# Fetch the CA private key from AWS Secrets Manager
+# (soroban/production/ca/key, eu-central-1) straight into tmpfs.
+# Never paste it through the clipboard. macOS has no /dev/shm:
+# see docs/runbooks/internal-ca-and-certificates.md.
 mkdir -p /dev/shm/soroban-ca
 chmod 0700 /dev/shm/soroban-ca
-# (paste the key contents from the password manager)
+(umask 077; aws secretsmanager get-secret-value --region eu-central-1 \
+    --secret-id soroban/production/ca/key \
+    --query SecretString --output text > /dev/shm/soroban-ca/ca.key)
 chmod 0600 /dev/shm/soroban-ca/ca.key
 
 # Issue the certificate.
@@ -75,11 +95,11 @@ rmdir /dev/shm/soroban-ca
 
 ### CN conventions
 
-| Consumer kind | CN pattern           | Example           |
-| ------------- | -------------------- | ----------------- |
-| Dev laptop    | `<firstname>-laptop` | `alice-laptop`    |
-| AWS service   | `<service>-<env>`    | `lambda-api-prod` |
-| CI runner     | `ci-<purpose>`       | `ci-smoke`        |
+| Consumer kind | CN pattern            | Example                 |
+| ------------- | --------------------- | ----------------------- |
+| Dev laptop    | `<firstname>-laptop`  | `alice-laptop`          |
+| AWS service   | `<service>-<envName>` | `lambda-api-production` |
+| CI runner     | `ci-<purpose>`        | `ci-smoke`              |
 
 The CN is the unit of revocation. It surfaces in Caddy access
 logs via two forwarded headers (defined in `infra-hetzner/Caddyfile`):
@@ -108,9 +128,10 @@ mv <CN>.key ~/.certs/
 chmod 600 ~/.certs/<CN>.key
 ```
 
-The dev should also paste both file contents into a password-manager
-entry of their own (`soroban-prod / dev-cert-<CN>`) as a recovery
-backup if their laptop disk fails.
+There is no team backup location for developer certs. If a
+laptop's key is lost, revoke the CN and issue a new one, as in the
+runbook's
+["Lost or leaked client key"](../../docs/runbooks/internal-ca-and-certificates.md#lost-or-leaked-client-key).
 
 ### AWS service (Lambda, Galexie)
 
@@ -172,10 +193,9 @@ cd /
 shred -u /dev/shm/soroban-cert-upload/*
 rmdir /dev/shm/soroban-cert-upload
 
-# Also remove the persistent issuance output (the original
-# ./out/<CN>/ directory) for AWS service certs. Keep it for
-# dev-laptop certs that the developer needs locally.
-rm -rf infra-hetzner/ca/out/<CN>/
+# Shred the service key in the checkout's out/<CN>/ (absolute
+# path: this shell is in /). Keep the .crt as the issuance record.
+shred -u <SBE_CHECKOUT>/infra-hetzner/ca/out/<CN>/<CN>.key
 ```
 
 The AWS CDK app (`infra/src/`) wires the rest, out of scope for
@@ -192,6 +212,9 @@ The box's AWS identities (`galexie-box-production`, `indexer-box-production`,
 IAM Roles Anywhere) keep their key on `ch-prod-01`: the Ansible role
 (`galexie`, `ingestion`) makes it, fetches the CSR into
 `out/<CN>/<CN>.<date>.csr`, prints the key's hash and stops.
+The role fetches the CSR only while no certificate exists, in your
+`out/<CN>/` or on the box; for a renewal, or from another laptop, take it from
+the box as in the runbook's ["Sign a CSR"](../../docs/runbooks/internal-ca-and-certificates.md#sign-a-csr).
 `issue-client-cert.sh` cannot sign it, since it always makes a new key. With
 the CA key in tmpfs as above:
 
@@ -227,7 +250,8 @@ before expiry:
 
 This overwrites the previous output and re-issues. The new cert
 must then be redelivered through the same channel as the original
-(AWS SM for AWS services, `~/.certs/` + password manager for devs).
+(AWS SM for AWS services, `~/.certs/` for devs; see the runbook's
+["Renewals"](../../docs/runbooks/internal-ca-and-certificates.md#renewals)).
 
 The previous cert remains valid until its own expiry — Caddy
 accepts any non-expired CA-signed cert. For immediate cut-over
@@ -236,31 +260,22 @@ revocation, see below.
 The box's AWS identities (`galexie-box-production`,
 `indexer-box-production`) are not rotated with that script: it would make a
 new key on the laptop. Sign the box's CSR again
-([Signing a CSR made on the box](#signing-a-csr-made-on-the-box); run the
-role's tag first if `out/<CN>/` has no CSR), then run the tag again to install
-the certificate. The `ingestion` role warns when its certificate ends within
-30 days. A session lasts 12 h, so the service loses AWS within 12 h of the
+([Signing a CSR made on the box](#signing-a-csr-made-on-the-box), with the
+CSR taken from the box), then run the role's tag to install the certificate.
+The `ingestion` role warns when its certificate ends within 30 days. A session lasts 12 h, so the service loses AWS within 12 h of the
 end date.
 
 ### Revocation
 
 There is no CRL / OCSP infrastructure (deliberately out of scope
-for the team scale). Revocation is performed by removing the CN
-from the Caddy allowlist:
-
-1. Edit `infra-hetzner/ansible/group_vars/all.yml`, remove the
-   target CN from `allowed_client_cns`.
-2. `ansible-playbook ... --tags app` — re-renders the snippet,
-   compose handler restarts Caddy. Effective within seconds.
-
-For lost laptops:
-
-- Remove the laptop CN as above (~5 minutes including playbook
-  run).
-- Issue a new cert for the same dev under a new CN
-  (e.g. `alice-laptop-2`) to avoid a name collision in audit
-  logs.
-- Add the new CN to `allowed_client_cns` and re-run `--tags app`.
+for the team scale). Revocation is removing the CN from
+`CLICKHOUSE_CN_USER_MAP` in the operator env
+(`soroban/production/operator/env`). **Do not edit
+`allowed_client_cns`**: it is derived from that map and nothing reads
+it. Follow the runbook's
+["Revoke a developer or a service"](../../docs/runbooks/internal-ca-and-certificates.md#revoke-a-developer-or-a-service)
+and, for a lost laptop,
+["Lost or leaked client key"](../../docs/runbooks/internal-ca-and-certificates.md#lost-or-leaked-client-key).
 
 The box's AWS identities are not in that allowlist. To cut one off, disable
 its Roles Anywhere profile (`aws rolesanywhere disable-profile`) and revoke the
@@ -278,85 +293,25 @@ individual client cert.
 ### CA rotation
 
 A CA-level rotation invalidates every existing client certificate
-and is a planned, scheduled operation. Procedure:
-
-1. Announce in the team channel; coordinate a maintenance window.
-2. Move the existing `ca.crt` and `ca.key` aside:
-   ```bash
-   mv infra-hetzner/ca/ca.crt infra-hetzner/ca/ca.crt.old
-   # Rename the password-manager entry: 'soroban-prod / ca-key-OLD'.
-   ```
-3. Run `./generate-ca.sh` to generate the new CA.
-4. Re-issue **every** client certificate against the new CA.
-5. Distribute new certs to all consumers (AWS SM, dev laptops).
-6. Deploy the new `ca.crt` to Caddy:
-   `ansible-playbook ... --tags mtls_ca,caddy`.
-   Redeploy `Explorer-production-GalexieBox` and
-   `Explorer-production-IndexerBox` too: their Roles Anywhere trust anchors
-   hold `ca.crt` from the synth, and until then the box's new certificates
-   get no AWS session.
-7. Verify a synthetic mTLS canary works.
-8. After a soak period, delete the old CA entries.
+and is a planned, scheduled operation, with x402 and prices-api in
+the same window. Every copy of `ca.crt` changes with it, the Roles
+Anywhere trust anchors of `Explorer-production-GalexieBox` and
+`Explorer-production-IndexerBox` included (they take it at synth).
+Follow the runbook's
+["Planned CA rotation"](../../docs/runbooks/internal-ca-and-certificates.md#planned-ca-rotation).
+The steps this section used to give are wrong: the tags
+`mtls_ca,caddy` do not exist, and a `ca.crt.old` in the tree makes
+the deploy refuse.
 
 The 10-year CA validity means this should happen on the order
 of once a decade absent a compromise event.
 
 ## Compromise response
 
-If `ca.key` is suspected leaked:
-
-1. Treat the production endpoint as compromised — assume any
-   client cert can be forged until rotation completes.
-2. **Cut traffic immediately.** The naive `ufw deny 443/tcp`
-   blocks only _new_ connections; established TCP sessions stay
-   up for up to the kernel's TCP retransmit window. `docker
-compose stop` is also not instant — it sends SIGTERM and
-   grants Caddy a graceful-drain window. And `docker kill`
-   alone is insufficient because Caddy's `restart:
-unless-stopped` policy in `docker-compose.prod.yml` causes
-   the Docker daemon to **auto-restart the container after
-   SIGKILL** (the `unless-stopped` flag only suppresses
-   restart after an explicit `docker stop`, not after a kill).
-
-   The correct sequence, in this exact order:
-
-   ```bash
-   ssh deploy@ch-prod-01
-   sudo -i
-
-   # 1. Kernel-level packet drop on port 443. CRITICAL: must
-   #    target the DOCKER-USER chain, NOT INPUT. Docker's
-   #    port-publish creates DNAT rules in PREROUTING that
-   #    forward incoming :443 traffic into the container via
-   #    the FORWARD chain — bypassing INPUT entirely. A rule
-   #    in INPUT would block nothing for containerised Caddy.
-   #    Docker explicitly reserves DOCKER-USER as the chain
-   #    operators can append/insert into before its own rules.
-   iptables -I DOCKER-USER -p tcp --dport 443 -j DROP
-
-   # 2. Disable the Docker restart policy so the daemon will not
-   #    auto-bring-back Caddy after we kill it. Without this,
-   #    `docker kill` immediately respawns.
-   docker update --restart=no caddy
-
-   # 3. Now kill Caddy — SIGKILL, no graceful drain.
-   docker kill caddy
-
-   # 4. Forcibly close any TCP sessions that were already
-   #    established before step 1's iptables rule (the rule only
-   #    blocks NEW packets matching the filter; in-flight long-
-   #    poll connections survive). `ss -K` uses the kernel's
-   #    SOCK_DESTROY API and is part of iproute2 which ships in
-   #    every Ubuntu base install — no extra package needed.
-   ss -K state established '( dport = :443 or sport = :443 )'
-   ```
-
-   Verify: `ss -tnp | grep :443` should return nothing. Caddy
-   container should not be in the `docker ps` output. Test from
-   outside with `curl https://<domain>` — should fail to
-   connect (not 403, not handshake error — connection refused
-   or timeout).
-
-3. Execute the CA rotation procedure above with no maintenance
-   window — production is already effectively down.
-4. Postmortem in a separate document.
+If `ca.key` is suspected leaked, follow the runbook's
+["Compromised CA key"](../../docs/runbooks/internal-ca-and-certificates.md#compromised-ca-key)
+at once. **Do not run the commands this section used to give:**
+the unscoped `iptables -I DOCKER-USER -p tcp --dport 443 -j DROP`
+also drops every container's outbound HTTPS (the x402
+facilitator's included), `ss -K` kills host processes' :443
+connections, and the container is `app-caddy-1`, not `caddy`.

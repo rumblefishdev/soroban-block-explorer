@@ -18,7 +18,7 @@
 #
 # Inputs:
 #   The CA private key is read from a tmpfs path. The operator
-#   fetches it from the password manager into /dev/shm/soroban-ca/ca.key
+#   fetches it from AWS Secrets Manager into /dev/shm/soroban-ca/ca.key
 #   right before running this script, and shreds it right after.
 #
 #   To override the location, set CA_KEY_PATH in the environment.
@@ -86,7 +86,7 @@ fi
 
 if [[ ! -f "${CA_KEY_PATH}" ]]; then
     echo "ERROR: CA private key ${CA_KEY_PATH} not found." >&2
-    echo "       Fetch it from the password manager entry 'soroban-prod / ca-key' into" >&2
+    echo "       Fetch it from AWS Secrets Manager (soroban/production/ca/key, eu-central-1) into" >&2
     echo "       ${CA_KEY_PATH} (tmpfs), then re-run this script." >&2
     exit 1
 fi
@@ -285,12 +285,12 @@ NEXT STEPS — depending on the consumer:
     cp ${CLIENT_CRT} ~/.certs/${CN}.crt
     cp ${CLIENT_KEY} ~/.certs/${CN}.key
     chmod 600 ~/.certs/${CN}.key
-    # Also store both files in your password manager as a backup.
+    # No team backup: a lost key is revoked and a new cert issued.
 
   AWS service (Lambda / Galexie):
     Assemble a JSON bundle and upload to AWS Secrets Manager.
-    See infra-hetzner/ca/README.md "Issuing AWS service certs"
-    for the exact aws-cli invocation.
+    See docs/runbooks/internal-ca-and-certificates.md,
+    "New explorer AWS service cert", for the exact aws-cli invocation.
 
 When you are done, REMEMBER to:
   - shred the CA key from /dev/shm if you fetched it for this run
