@@ -2,7 +2,7 @@
 id: '0694'
 title: 'FEATURE: Ansible role ingestion — indexer and processor containers on the box; explorer indexer cutover (step 1)'
 type: FEATURE
-status: backlog
+status: active
 related_adr: ['0054', '0062']
 related_tasks: ['0685', '0691', '0692', '0693', '0696']
 tags: [priority-high, effort-medium, infra-hetzner, ingestion]
@@ -12,6 +12,10 @@ history:
     status: backlog
     who: stkrolikiewicz
     note: 'Filed from 0685 stage 2 build plan, task 6.'
+  - date: '2026-12-18'
+    status: active
+    who: stkrolikiewicz
+    note: 'Started: the role and the written cutover first, nothing that changes production.'
 ---
 
 # FEATURE: Ansible role `ingestion`; explorer indexer cutover
