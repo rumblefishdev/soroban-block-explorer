@@ -32,9 +32,11 @@ the plan (readers first, 2026-12-16).
 - Written, nothing in production changed: the role's container, the two
   switches, the cutover and rollback (`infra-hetzner/README.md`, "Indexer on
   the box"). The Lambda is still production's indexer.
-- Next, each needs the user's go: merge; a release with a Compute tag; a PR
-  with that release's digest; `--tags ingestion` on the box and the README's
-  two checks from inside the container; the cutover; `indexerBox.live: true`.
+- The compose file pins the image of `production-2026.12.18-1-Compute`
+  (`edb30398`), the commit the Lambda runs.
+- Next, each needs the user's go: `--tags ingestion` on the box and the
+  README's two checks from inside the container; the cutover;
+  `indexerBox.live: true`.
 - In force: never the Lambda and the service at once. The processor part
   waits for stellar-prices-api (0367, then its processor as a service) and
   never runs on the box while Galexie writes S3: it re-reads each file 6–7×,
@@ -83,13 +85,18 @@ switch window (0691), reading the box store, with its own cursor and alarms.
    issuers choose, so it decides for itself: its fetchers take https only,
    while ClickHouse on this network speaks plain HTTP.
 2. **Two switches, off by default.** `indexer_box_running` (inventory) starts
-   the container, and the role first asks AWS that the Lambda's mapping is
+   the container, and the playbook first asks AWS that the Lambda's mapping is
    off. `indexerBox.live` (`production.json`) makes Compute deploy the mapping
    disabled. Off, the template is as before: an explicit `Enabled: true` would
    be a change, and deploying it would turn on a mapping paused by hand.
 3. **`rm -sf` on rollback, not `stop`.** Left stopped, the container keeps the
    id of a network that the next reboot remakes, and does not start again
    (reproduced locally). Left running, it survives the stack's down and up.
+4. **The checks run before any role** (`tasks/preflight.yml`, from the review
+   of #832). Failing in the role, the last one, dropped the ClickHouse and
+   Caddy restarts that earlier roles had queued. A container running while the
+   inventory says `false` also stops the run: otherwise a new digest would be
+   installed and never reach it.
 
 ## Findings
 
@@ -105,4 +112,5 @@ switch window (0691), reading the box store, with its own cursor and alarms.
 - **"Planned reboot" would have started a second indexer**: its resume loop
   enables the Lambda's mapping. Corrected in the README.
 - The protocol watch compares the Lambda's `STELLAR_XDR_MAJOR`, not the box's
-  image: after the cutover it can pass while the box is behind. For 0696.
+  image: after the cutover it can pass while the box is behind. Its runbook
+  now has the box's step; the watch itself is in 0696's plan.

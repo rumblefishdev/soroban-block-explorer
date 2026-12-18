@@ -183,6 +183,12 @@
           bypass this check and re-run as root.
       when: not (force_root | default(false) | bool)
       tags: always
+
+    - name: Check the explorer's indexer may start, before anything changes
+      ansible.builtin.import_role:
+        name: ingestion
+        tasks_from: preflight
+      tags: [ingestion]
   roles:
     - role: base
       tags: [base]

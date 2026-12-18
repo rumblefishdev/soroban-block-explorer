@@ -258,9 +258,14 @@ Every change to anything under `infra-hetzner/` or to
 ```bash
 eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
   --secret-id soroban/production/operator/env --query SecretString --output text)"
+export AWS_PROFILE=soroban-admin
 cd infra-hetzner/ansible/
 ansible-playbook -i inventory.ini site.yml
 ```
+
+With `indexer_box_running=true` in the inventory, the run first asks AWS
+whether the indexer Lambda is off, hence `AWS_PROFILE`. Without an answer it
+stops before it changes the box.
 
 `--check --diff` is supported for a dry run; `--tags` scopes a
 re-run to a subset of roles. Common targeted commands:
@@ -869,7 +874,9 @@ runs:
 | `indexer_box_running` in `inventory.ini`          | the role installs files and starts nothing   | the role starts the container, after checking that the Lambda's mapping is off |
 | `indexerBox.live` in `infra/envs/production.json` | Compute leaves the Lambda's mapping as it is | Compute deploys the mapping disabled                                           |
 
-`false` in either does not stop what already runs. On your machine, for the
+`false` in either does not stop what already runs; with the container running
+and `indexer_box_running=false`, a full run or `--tags ingestion` stops before
+it changes the box. On your machine, for the
 commands below:
 
 ```bash
@@ -905,13 +912,21 @@ cursor() { ssh deploy@<ch-prod-01-ip> 'docker exec app-clickhouse-1 clickhouse-c
    aws lambda update-event-source-mapping --uuid "$(mapping | cut -f1)" --no-enabled --query State --output text
    ```
 
-3. Nothing writes any more: `cursor` twice, 30 seconds apart, gives the same
-   `max(sequence)`. An invocation already under way finishes first; one that
-   was catching up can take minutes.
+3. Wait for the invocation already under way. A still cursor alone does not
+   prove it ended: one file can hang for 120 s, and then the run goes on. The
+   Lambda's last line must be a `REPORT`, not a `START`:
+
+   ```bash
+   aws logs tail /aws/lambda/$F --since 15m --format short | grep -E ' (START|REPORT) ' | tail -1
+   ```
+
+   Then `cursor` twice, 30 seconds apart, gives the same `max(sequence)`. One
+   that was catching up can take minutes.
+
 4. Set `indexer_box_running=true` in `inventory.ini` and run
    `ansible-playbook -i inventory.ini site.yml --tags ingestion`, with the
-   `AWS_PROFILE` above. The role asks AWS for the mapping and stops if it is
-   not `Disabled`.
+   `AWS_PROFILE` above. The run first asks AWS for the mapping and stops if
+   it is not `Disabled`.
 5. The service continues from `max(sequence)`; it takes no start ledger.
    Check:
 
@@ -930,7 +945,9 @@ cursor() { ssh deploy@<ch-prod-01-ip> 'docker exec app-clickhouse-1 clickhouse-c
      ```
 
 6. Merge and deploy `indexerBox.live: true` soon after, so that the code says
-   where the indexer runs. Then watch for a few days.
+   where the indexer runs. In the same pull request set
+   `indexer_box_running=true` in `inventory.ini.example`, and tell the other
+   operators to set it in their own `inventory.ini`. Then watch for a few days.
 
 **The stall alarm meanwhile.** `production-ingestion-stall` wants three bad
 minutes in a row. While nothing writes there is no data at all, and that paged
@@ -972,13 +989,19 @@ still writes to S3):
 **While the indexer runs here**, what used to be done to the Lambda changes:
 
 - **A new version** is a new digest in `docker-compose.ingestion.yml` and
-  `--tags ingestion`; a Compute deploy no longer ships it. That includes a
-  `stellar-xdr` bump before a protocol vote.
+  `--tags ingestion`, with `indexer_box_running=true` in your inventory; a
+  Compute deploy no longer ships it. That includes a `stellar-xdr` bump before
+  a protocol vote, which the protocol watch does not check here: it reads the
+  Lambda. Afterwards `docker inspect -f '{{.Config.Image}}' ingestion-indexer-1`
+  on the box shows the new digest.
 - **After an `ALTER`** on a table it writes:
   `docker compose -f docker-compose.ingestion.yml restart indexer` (it caches
   the table's columns, like the Lambda).
-- **To pause it** (a backfill that needs it stopped): `rm -sf indexer`, and
-  `--tags ingestion` to resume.
+- **To pause it** (a backfill that needs it stopped): set
+  `indexer_box_running=false` in `inventory.ini`, then
+  `docker compose -f docker-compose.ingestion.yml rm -sf indexer`. Left at
+  `true`, any full run starts it again in the middle of the backfill, so tell
+  the other operators too. To resume: `true` and `--tags ingestion`.
 - **Logs** are `docker logs ingestion-indexer-1`, 500 MB of them.
   `production-indexer-failures` reads the Lambda's log group and stays quiet;
   `production-ingestion-stall` is the alarm that covers this.
