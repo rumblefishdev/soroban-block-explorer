@@ -1,218 +1,26 @@
 ---
-# The explorer's indexer on ch-prod-01: its identity (task 0692), that is its
-# client certificate and the credential_process that signs IAM Roles Anywhere
-# sessions with it, for the role in Explorer-production-IndexerBox; and its
-# container (task 0694, docker-compose.ingestion.yml). Run: ansible-playbook
-# ... --tags ingestion, with the inventory's indexer block
-# (inventory.ini.example). Only indexer_box_running=true brings the container
-# up or recreates it, and only while the Lambda's queue mapping is off.
-#
-# The identity's steps are role galexie's, with the indexer's own key.
+# The explorer's ingestion services on ch-prod-01 (tasks 0692, 0694, 0695):
+# tasks/service.yml once for each. Run: ansible-playbook ... --tags ingestion,
+# with the inventory's blocks (inventory.ini.example).
 
-- name: Check the Roles Anywhere ARNs from Explorer-production-IndexerBox
-  ansible.builtin.assert:
-    that:
-      - indexer_box_trust_anchor_arn is defined and indexer_box_profile_arn is defined and indexer_box_role_arn is defined
-      - indexer_box_trust_anchor_arn is match('^arn:aws:rolesanywhere:' ~ indexer_box_region ~ ':[0-9]{12}:trust-anchor/[0-9a-f-]{36}$')
-      - indexer_box_profile_arn is match('^arn:aws:rolesanywhere:' ~ indexer_box_region ~ ':[0-9]{12}:profile/[0-9a-f-]{36}$')
-      - indexer_box_role_arn is match('^arn:aws:iam::[0-9]{12}:role/production-indexer-box$')
-    fail_msg: Copy TrustAnchorArn, ProfileArn and RoleArn from the stack's outputs into inventory.ini.
+- name: The indexer
+  ansible.builtin.import_tasks: service.yml
+  vars:
+    service_name: indexer
+    service_trust_anchor_arn: '{{ indexer_box_trust_anchor_arn }}'
+    service_profile_arn: '{{ indexer_box_profile_arn }}'
+    service_role_arn: '{{ indexer_box_role_arn }}'
+    service_running: '{{ indexer_box_running }}'
 
-- name: Check the signing helper is installed (stellar-x402's playbook)
-  ansible.builtin.stat:
-    path: /usr/local/bin/aws_signing_helper
-  register: signing_helper
-
-- name: Fail if the signing helper is missing
-  ansible.builtin.assert:
-    that: signing_helper.stat.executable | default(false)
-    fail_msg: /usr/local/bin/aws_signing_helper is missing; stellar-x402's playbook installs it.
-
-- name: Directory for the box's client certificate
-  ansible.builtin.file:
-    path: '{{ indexer_box_etc }}'
-    state: directory
-    owner: root
-    group: root
-    mode: '0700'
-
-# The key is made on the box and never leaves it; the CA holder signs its
-# CSR (infra-hetzner/ca/README.md, "Signing a CSR made on the box"), as for
-# x402's CloudWatch agent. issue-client-cert.sh would make the key on a
-# laptop, and does not run on macOS.
-- name: Client private key, made on the box
-  ansible.builtin.shell:
-    cmd: umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out {{ indexer_box_etc }}/{{ indexer_box_cn }}.key
-    creates: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.key'
-
-# Made again when it is not for the key on the box: after a replaced key the
-# old CSR would stay, and with it the old certificate would still count.
-- name: CSR for the CA holder, for the key on the box
-  ansible.builtin.shell:
-    cmd: |
-      set -o pipefail
-      key={{ indexer_box_etc }}/{{ indexer_box_cn }}.key
-      csr={{ indexer_box_etc }}/{{ indexer_box_cn }}.csr
-      hash() { openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1; }
-      [ -f "$csr" ] && [ "$(openssl req -in "$csr" -noout -pubkey | hash)" = "$(openssl pkey -in "$key" -pubout | hash)" ] && exit 0
-      openssl req -new -key "$key" -subj /CN={{ indexer_box_cn }} -out "$csr" && echo made
-    executable: /bin/bash
-  register: indexer_csr
-  changed_when: "'made' in indexer_csr.stdout"
-
-# The key's hash, the one a certificate must carry; also what the CA holder
-# compares with the CSR they are given. From the key, not the CSR. Empty
-# only in --check on a box with no key yet. pipefail: without it a key that
-# cannot be read gives the hash of nothing, not an error.
-- name: Hash of the box's public key
-  ansible.builtin.shell:
-    cmd: >-
-      [ -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.key ] || exit 0; set -o pipefail;
-      openssl pkey -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.key -pubout -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
-    executable: /bin/bash
-  register: indexer_key_hash
-  changed_when: false
-  check_mode: false
-
-# A certificate counts only if it carries this key: after the key is made
-# again (a rebuilt box, a replaced key) the old one would install cleanly and
-# every session would fail.
-- name: Hash of the key in the certificate on the box
-  ansible.builtin.shell:
-    cmd: >-
-      [ -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt ] || exit 0; set -o pipefail;
-      openssl x509 -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
-    executable: /bin/bash
-  register: indexer_crt_on_box_hash
-  changed_when: false
-  check_mode: false
-
-- name: End date of the certificate on the box
-  ansible.builtin.shell:
-    cmd: >-
-      [ -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt ] || exit 0;
-      openssl x509 -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt -noout -enddate | cut -d= -f2
-  register: indexer_crt_on_box_end
-  changed_when: false
-  check_mode: false
-
-# The signed certificate lives in the CA checkout's out/ (git-ignored), so
-# only the laptop that issued it has it; the box keeps its own copy. The
-# newest one for this key, or none.
-- name: Find the signed certificate for the box's key
-  ansible.builtin.shell:
-    cmd: |
-      set -o pipefail
-      found=
-      for c in "{{ indexer_box_cert_src }}"/{{ indexer_box_cn }}.*.crt; do
-        [ -e "$c" ] || continue
-        h=$(openssl x509 -in "$c" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1) || continue
-        [ "$h" = "{{ indexer_key_hash.stdout }}" ] && found=$c
-      done
-      [ -n "$found" ] || exit 0
-      printf '%s\n' "$found"
-      openssl x509 -in "$found" -noout -enddate | cut -d= -f2
-    executable: /bin/bash
-  delegate_to: localhost
-  become: false
-  register: indexer_crt_found
-  changed_when: false
-  check_mode: false
-
-- name: Which certificate to use
-  ansible.builtin.set_fact:
-    indexer_box_crt: "{{ indexer_crt_found.stdout_lines[0] | default('') }}"
-    indexer_box_crt_end: "{{ indexer_crt_found.stdout_lines[1] | default('') }}"
-    indexer_crt_on_box_ok: "{{ indexer_key_hash.stdout != '' and indexer_crt_on_box_hash.stdout == indexer_key_hash.stdout }}"
-
-- name: Fetch the CSR into the CA checkout's out/ directory
-  ansible.builtin.fetch:
-    src: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.csr'
-    dest: '{{ indexer_box_cert_src }}/{{ indexer_box_cn }}.{{ ansible_date_time.date }}.csr'
-    flat: true
-  when: indexer_box_crt == '' and not (indexer_crt_on_box_ok | bool)
-
-# No end_host: it would drop the handlers earlier roles queued (a Caddy
-# reload, a compose restart). The steps below wait for the certificate.
-- name: Wait for the CSR to be signed
-  ansible.builtin.debug:
-    msg: >-
-      No certificate for the box's key in {{ indexer_box_cert_src }} or on the
-      box. Sign {{ indexer_box_cn }}.{{ ansible_date_time.date }}.csr (key hash
-      on the box: {{ indexer_key_hash.stdout }}) as in infra-hetzner/ca/README.md,
-      "Signing a CSR made on the box", then run --tags ingestion again.
-  when: indexer_box_crt == '' and not (indexer_crt_on_box_ok | bool)
-
-- name: Certificate and credentials
-  when: indexer_box_crt != '' or (indexer_crt_on_box_ok | bool)
-  block:
-    - name: Client certificate (public)
-      ansible.builtin.copy:
-        src: '{{ indexer_box_crt }}'
-        dest: '{{ indexer_box_etc }}/{{ indexer_box_cn }}.crt'
-        owner: root
-        group: root
-        mode: '0644'
-      # Never an older one over a newer: out/ is git-ignored, so another
-      # laptop may hold only last year's. openssl prints "Dec  7 12:00:00
-      # 2027 GMT" on both sides.
-      when: >-
-        indexer_box_crt != '' and (not (indexer_crt_on_box_ok | bool)
-        or (indexer_box_crt_end | to_datetime('%b %d %H:%M:%S %Y %Z'))
-        > (indexer_crt_on_box_end.stdout | to_datetime('%b %d %H:%M:%S %Y %Z')))
-
-    # A session lasts 12 h, so the indexer stops within 12 h of the end date.
-    - name: Does the certificate on the box end within 30 days
-      ansible.builtin.shell:
-        cmd: >-
-          [ ! -f {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt ] ||
-          openssl x509 -in {{ indexer_box_etc }}/{{ indexer_box_cn }}.crt -noout -checkend 2592000
-      register: indexer_crt_checkend
-      changed_when: false
-      failed_when: false
-      check_mode: false
-
-    - name: Warn that the certificate ends soon
-      ansible.builtin.debug:
-        msg: >-
-          {{ indexer_box_cn }}.crt on the box ends within 30 days. Sign its CSR
-          again (infra-hetzner/ca/README.md, "Per-client rotation"), then run
-          --tags ingestion again.
-      when: indexer_crt_checkend.rc != 0
-
-    # The helper signs each new session with the key (templates/indexer-aws-config.j2).
-    - name: The indexer's credential_process, Expiration reported 5 min early
-      ansible.builtin.template:
-        src: indexer-credential-process.j2
-        dest: '{{ indexer_box_etc }}/credential-process'
-        owner: root
-        group: root
-        mode: '0755'
-
-    - name: The indexer's AWS config (credential_process)
-      ansible.builtin.template:
-        src: indexer-aws-config.j2
-        dest: '{{ indexer_box_etc }}/aws-config'
-        owner: root
-        group: root
-        mode: '0644'
-
-    - name: Install the ingestion compose file
-      ansible.builtin.copy:
-        src: '{{ playbook_dir }}/../../docker-compose.ingestion.yml'
-        dest: '{{ app_repo_dest }}/docker-compose.ingestion.yml'
-        owner: root
-        group: root
-        mode: '0644'
-
-    # The Lambda's mapping is off: tasks/preflight.yml checked it at the start.
-    - name: Bring up the indexer
-      community.docker.docker_compose_v2:
-        project_src: '{{ app_repo_dest }}'
-        files:
-          - docker-compose.ingestion.yml
-        services:
-          - indexer
-        state: present
-        pull: missing
-      when: indexer_box_running | bool
+# Skipped until the inventory has its ARNs, so an operator without them can
+# still update the indexer. preflight.yml stops the run if the worker runs, or
+# should, and they are missing.
+- name: The enrichment worker
+  ansible.builtin.import_tasks: service.yml
+  vars:
+    service_name: enrichment
+    service_trust_anchor_arn: '{{ enrichment_box_trust_anchor_arn }}'
+    service_profile_arn: '{{ enrichment_box_profile_arn }}'
+    service_role_arn: '{{ enrichment_box_role_arn }}'
+    service_running: '{{ enrichment_box_running }}'
+  when: enrichment_box_role_arn is defined and 'REPLACE_WITH' not in enrichment_box_role_arn

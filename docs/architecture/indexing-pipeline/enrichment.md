@@ -119,8 +119,12 @@ Two binaries feed it:
   through the Roles Anywhere role `production-enrichment-box` (receive and
   delete only). SIGTERM ends it after the current message. Its image
   (`crates/Dockerfile`, as the indexer's) goes to GHCR from the release
-  workflow. Its container belongs to the `ingestion` Ansible role (task 0694);
-  the cutover turns the Lambda's event source mapping off.
+  workflow. Its container is the service `enrichment` of
+  `docker-compose.ingestion.yml`, installed by the Ansible role `ingestion`
+  and started only with `enrichment_box_running=true`. It may run beside the
+  Lambda, since both take from one queue; the cutover
+  (`infra-hetzner/README.md`, "Enrichment worker on the box") then turns the
+  Lambda's event source mapping off.
 
 ## 3. Enrichment kinds
 

@@ -180,8 +180,9 @@ Galexie on `ch-prod-01` presents to IAM Roles Anywhere for its S3 credentials
 `enrichment-box-production`, the enrichment worker's (task 0695). All three are
 AWS identities, not ClickHouse ones, and need no entry in the map.
 
-**The indexer on the box reaches ClickHouse without Caddy** (task 0694). Its
-container is on the Compose network `app_default` and calls
+**The indexer and the enrichment worker on the box reach ClickHouse without
+Caddy** (tasks 0694, 0695). Their containers are on the Compose network
+`app_default` and call
 `http://clickhouse:8123` as `ingestion_writer`. That user has
 `<no_password/>` and is admitted from `172.30.0.0/16`, which is that network:
 the same rule Caddy's forwarded requests pass. ClickHouse therefore accepts
