@@ -298,7 +298,7 @@ optional. The role itself is defined in
   ```
 
 **Hetzner plane:** `ansible-core`, `openssl`, `hcloud` (pip), plus the
-password-manager entries and your mTLS cert — full list in
+operator env and CA key in AWS Secrets Manager and your mTLS cert — full list in
 [`infra-hetzner/README.md` § Prerequisites](../infra-hetzner/README.md#prerequisites).
 
 **Cloudflare plane:** Terraform and soroban-infrastructure's
@@ -872,7 +872,8 @@ The production data plane runs on the Hetzner dedicated server
 `docker-compose.prod.yml`. **Deploy is Ansible from a laptop — not CI.**
 
 ```bash
-source ~/.config/soroban-prod.env                   # secrets from password manager
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"   # fresh, never a saved copy
 cd infra-hetzner/ansible
 ansible-playbook -i inventory.ini site.yml          # full run (idempotent)
 ansible-playbook -i inventory.ini site.yml --tags app   # after a docker-compose.prod.yml / .env change
@@ -889,8 +890,10 @@ here**:
 
 ➡️ **[`infra-hetzner/README.md`](../infra-hetzner/README.md)**
 
-Machine access = your personal SSH key + mTLS client cert, both distributed
-via the team password manager (see that README).
+Machine access = your SSH key in `OPERATOR_SSH_PUBKEYS` (or the shared deploy
+key, `soroban/production/ops/deploy-ssh-key` in Secrets Manager) + your mTLS
+client cert, signed from your own CSR
+([`runbooks/internal-ca-and-certificates.md`](runbooks/internal-ca-and-certificates.md)).
 
 ---
 
@@ -952,9 +955,9 @@ the API hosts' edge rules and the SPA's Turnstile widget are in
 - **Non-secret config** — `infra/envs/production.json` (domains, sizes,
   thresholds, Galexie digest, concurrency knobs). Committed; changing it +
   redeploying is how you tune prod.
-- **Secrets** — AWS Secrets Manager (per-service mTLS bundles) + the team
-  password manager (box env). **Never** in the repo, CDK context, or
-  workflow YAML.
+- **Secrets** — AWS Secrets Manager: per-service mTLS bundles, the box's
+  operator env (`soroban/production/operator/env`), the CA key and the deploy
+  SSH key. **Never** in the repo, CDK context, or workflow YAML.
 - **CI deploy secrets** — the GitHub `production` environment carries only
   `AWS_DEPLOY_ROLE_ARN` (+ `AWS_ACCOUNT_ID`) for OIDC role assumption. No
   application secret and no `VITE_*` value belongs there: the SPA build reads

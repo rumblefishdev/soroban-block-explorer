@@ -2,9 +2,9 @@
 # Group variables shared across every host in the inventory.
 #
 # Per-deployment values are sourced from the operator's shell
-# environment via the `lookup('env', ...)` plugin. The canonical
-# password-manager entry `soroban-prod / ansible-env` is the
-# single source of truth — every value listed here that is
+# environment via the `lookup('env', ...)` plugin. The AWS Secrets
+# Manager secret `soroban/production/operator/env` (eu-central-1) is
+# the single source of truth — every value listed here that is
 # "required" must be exported before invoking ansible-playbook.
 #
 # `error_on_undefined_vars = true` in ansible.cfg ensures any task
@@ -44,7 +44,7 @@ storagebox_id: "{{ lookup('env', 'STORAGEBOX_ID') }}"
 # password at subaccount-create time; we also use it for the
 # transient SFTP login that installs the cron's authorised_keys
 # (no API surface manages SSH keys). Random 32-byte base64, stored
-# in the password manager alongside the other secrets. Borg itself
+# in the operator env secret alongside the other secrets. Borg itself
 # authenticates with the ed25519 key once authorised — this
 # password is never used by the daily cron.
 #
@@ -77,7 +77,7 @@ acme_email: "{{ lookup('env', 'ACME_EMAIL') }}"
 # coupling to GitHub account state. The `users` role writes
 # this verbatim to /home/<deploy_user>/.ssh/authorized_keys.
 #
-# Multi-line example (in ~/.config/soroban-prod.env):
+# Multi-line example (in soroban/production/operator/env):
 #   export OPERATOR_SSH_PUBKEYS="$(cat <<'EOF'
 #   ssh-ed25519 AAAA... alice@laptop
 #   ssh-rsa     AAAA... bob@laptop

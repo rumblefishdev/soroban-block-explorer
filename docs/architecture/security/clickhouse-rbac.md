@@ -249,18 +249,22 @@ roles for the host hardening details.
 
 ### `CLICKHOUSE_PASSWORD` (default user)
 
-1. Update the `soroban-prod / ansible-env` entry in the password
-   manager with the new value (random 32-byte base64).
-2. Each operator re-fetches the entry into their
-   `~/.config/soroban-prod.env`.
+1. Put the new value (random 32-byte base64) in `CLICKHOUSE_PASSWORD`
+   in the Secrets Manager secret `soroban/production/operator/env`, as in
+   the runbook's
+   ["Change the CN map"](../../runbooks/internal-ca-and-certificates.md#change-the-cn-map)
+   steps 1–3.
+2. Source the secret fresh before the run (`infra-hetzner/README.md`,
+   "Prerequisites").
 3. `ansible-playbook ... --tags app` re-renders `/srv/app/.env`,
    `/etc/clickhouse-backup/client.xml`, and recreates the CH
    container so the new password takes effect at the engine level.
 
 ### Cert revocation (any user)
 
-1. Edit `CLICKHOUSE_CN_USER_MAP` in `~/.config/soroban-prod.env` —
-   remove the line whose CN is being revoked.
+1. Edit `CLICKHOUSE_CN_USER_MAP` in `soroban/production/operator/env` —
+   remove the line whose CN is being revoked
+   ([runbook](../../runbooks/internal-ca-and-certificates.md#revoke-a-developer-or-a-service)).
 2. `ansible-playbook ... --tags caddy_reload` re-renders the
    Caddy `cn_user_map.snippet` and reloads Caddy. The revoked CN
    resolves to empty `{ch_user}` → 403 at the Caddy layer; the
@@ -285,7 +289,8 @@ rotation.
    AWS service, upload it to Secrets Manager as
    `infra-hetzner/ca/README.md` describes.
 3. Append `<cn>:<ch_user>` to `CLICKHOUSE_CN_USER_MAP` in
-   `~/.config/soroban-prod.env`.
+   `soroban/production/operator/env`
+   ([runbook](../../runbooks/internal-ca-and-certificates.md#change-the-cn-map)).
 4. `ansible-playbook ... --tags caddy_reload` to render and reload.
 
 Do not ship a `users.d` change with `--tags app`. It runs the whole app

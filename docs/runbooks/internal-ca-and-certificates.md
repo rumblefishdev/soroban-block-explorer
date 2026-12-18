@@ -1122,7 +1122,7 @@ list only says whose they are.
 
 ## Known issues in the tooling
 
-Each has a workaround here until it is fixed.
+Task 0700 tracks the fixes; until then, use the workaround in each item.
 
 - **`--tags caddy_reload` fails before it renders the map.** "Record Caddyfile
   checksum" reads a variable set by the task before it, which carries only the

@@ -2,9 +2,9 @@
 id: '0666'
 title: 'Runbook: the internal CA, client certificates and mTLS on ch-prod-01'
 type: DOCS
-status: active
+status: completed
 related_adr: []
-related_tasks: ['0227', '0239', '0253', '0661', '0687', '0692']
+related_tasks: ['0227', '0239', '0253', '0661', '0687', '0692', '0700']
 tags: [infra, mtls, security, docs, priority-medium, effort-small]
 links: []
 history:
@@ -24,6 +24,13 @@ history:
       domain. The 0692 playbook run failed on a README that sent the operator
       to a shared-vault entry that does not exist, so every such reference in
       the repo is fixed too.
+  - date: '2026-12-18'
+    status: completed
+    who: stkrolikiewicz
+    note: >
+      Two stacked PRs: the runbook (1 new file, ~1080 lines) and the
+      references (15 files: 2 READMEs, 5 docs, 4 Ansible files, 2 CA
+      scripts, 2 lore tasks). Tooling bugs spawned as 0700.
 ---
 
 # Runbook: the internal CA, client certificates and mTLS on ch-prod-01
@@ -40,12 +47,10 @@ every secret is in AWS Secrets Manager.
 
 ## Stan teraz
 
-- Done: the runbook (PR 1). Facts checked against develop on 2026-12-18, the
-  box, Roles Anywhere, stellar-x402 and soroban-infrastructure.
-- Next: the references (PR 2, on top of PR 1), then review of both.
-- Found: the tooling bugs in the runbook's "Known issues" (e.g.
-  `--tags caddy_reload` never renders the map; `--tags galexie` installs the
-  newest-named cert without checking its key) are left for a separate task.
+- Done: the runbook (PR 1) and the references (PR 2, on top of PR 1).
+  Facts checked against develop on 2026-12-18, the box, Roles Anywhere,
+  stellar-x402 and soroban-infrastructure; `site.yml --syntax-check` passes.
+- Next: nothing here; docs only, no deploy. The tooling bugs are 0700.
 - In force: the operator env is `soroban/production/operator/env`, sourced
   fresh for every run; the CA key `soroban/production/ca/key`; the deploy
   SSH key `soroban/production/ops/deploy-ssh-key` (eu-central-1, account
@@ -83,7 +88,7 @@ made on the box" and "Per-client rotation", which the roles' messages name),
 `infra-hetzner/README.md`, the Ansible comments and pre-flight message, both
 CA scripts' messages, `docs/deployment.md`, `docs/backups.md`,
 `clickhouse-rbac.md`, `infrastructure-overview.md`, `live-tail-cutover.md` and
-backlog task 0253. Every `source ~/.config/soroban-prod.env` becomes a fresh
+backlog task 0253. Every `source` of a saved env file becomes a fresh
 fetch from Secrets Manager.
 
 ## Acceptance Criteria
@@ -91,10 +96,48 @@ fetch from Secrets Manager.
 - [x] Every use case has its commands, checked against `issue-client-cert.sh`,
       the Caddyfile, the playbook, the roles `galexie` and `ingestion` and
       the RBAC users.
-- [ ] A `git grep` for the old vault, its products and its entry names finds
+- [x] A `git grep` for the old vault, its products and its entry names finds
       nothing outside `lore/1-tasks/archive`.
-- [ ] No doc tells the operator to source a saved env file.
-- [ ] **Docs updated** — `infrastructure-overview.md`, `clickhouse-rbac.md`:
+- [x] No doc tells the operator to source a saved env file.
+- [x] **Docs updated** — `infrastructure-overview.md`, `clickhouse-rbac.md`:
       where the CA key and the operator env live; the system's shape is
       unchanged.
 - [x] **API types regenerated** — N/A — no `crates/api/**` change.
+
+## Design Decisions
+
+### From Plan
+
+1. **The runbook is the procedure; READMEs point to it.** The CA README
+   keeps its overview and the sections the Ansible roles' messages name.
+
+### Emerged
+
+2. **Two stacked PRs** (runbook, then references) to keep each reviewable.
+3. **No saved env file.** Every run sources the secret fresh; an edit goes
+   through a `mktemp` file, written back only if the secret's version is
+   unchanged, then shredded.
+4. **Three more CA consumers documented**: the box's two Roles Anywhere
+   identities and x402's metrics agent and monitoring VM (found in Roles
+   Anywhere and soroban-infrastructure); a CA rotation now lists every copy
+   of `ca.crt`.
+5. **"Adding/Removing a developer" in `infra-hetzner/README.md` became
+   pointers** to the runbook: their steps defaulted to `dev_shared` and
+   handed keys over.
+6. **`--tags caddy_reload` left in `clickhouse-rbac.md` and the live-tail
+   runbook**: a tooling bug, out of scope (0700).
+7. **No dated state in the runbook.** The repo is public: end dates, issue
+   dates and gaps went, since the runbook's commands read them live, and
+   tables became lists.
+
+## Issues Encountered
+
+- `source <(…)` loads nothing in macOS `/bin/bash` 3.2 (zsh works), so
+  every doc loads the env with `eval "$(…)"`.
+- The first draft said x402's certificate alarm was not deployed;
+  `x402-production-certificate` exists. Removed.
+- This task file matched its own grep criterion; reworded to name no vault.
+
+## Future Work
+
+- 0700: the tooling bugs in the runbook's "Known issues".

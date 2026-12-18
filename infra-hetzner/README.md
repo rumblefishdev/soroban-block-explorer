@@ -66,15 +66,21 @@ On the deploy operator's laptop:
 | `aws` CLI      | upload AWS service certs to SM                              | v2     |
 | `hcloud` (pip) | `hetzner.hcloud` Storage Box modules (`pip install hcloud`) | recent |
 
-In the team password manager (entries named exactly as below):
+In AWS Secrets Manager (account `750702271865`, eu-central-1). The team
+has no shared password store.
 
-| Entry                           | Contents                        |
-| ------------------------------- | ------------------------------- |
-| `soroban-prod / ca-key`         | The CA private key (PEM)        |
-| `soroban-prod / ansible-env`    | Shell-sourceable env-var block  |
-| `soroban-prod / dev-cert-<you>` | Personal mTLS cert + key backup |
+| Secret                                   | Contents                                    |
+| ---------------------------------------- | ------------------------------------------- |
+| `soroban/production/operator/env`        | The operator env: a block of `export` lines |
+| `soroban/production/ca/key`              | The CA private key (PEM)                    |
+| `soroban/production/ops/deploy-ssh-key`  | The private SSH key for `deploy@ch-prod-01` |
+| `soroban/{production,testnet}/mtls/<CN>` | The AWS services' mTLS bundles              |
 
-The `ansible-env` entry contains a shell block of the form:
+Your own mTLS cert and key stay on your laptop (`~/.certs/`), with no
+backup: a lost key is revoked and a new cert issued
+([`docs/runbooks/internal-ca-and-certificates.md`](../docs/runbooks/internal-ca-and-certificates.md)).
+
+The operator env secret holds a shell block of the form:
 
 ```bash
 # Source this before running ansible-playbook.
@@ -125,8 +131,20 @@ PUBKEYS
 # export HETZNER_SERVER_NAME="ch-prod-01"
 ```
 
-Each operator copies it to `~/.config/soroban-prod.env` (or wherever
-they prefer) with `chmod 600` and sources it before deploys.
+Load it fresh before every `ansible-playbook` run, straight from
+Secrets Manager (`soroban-admin` is an SSO profile for account
+`750702271865`; use your own profile's name):
+
+```bash
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
+```
+
+Never run from a saved copy: it goes stale, and a run from it reverts
+every change made to the secret since (a stale `CLICKHOUSE_CN_USER_MAP`
+silently revokes the certs granted since). To change a value, use
+the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map)
+steps 1–3 (they work for any value in the secret).
 
 In the Hetzner Robot UI:
 
@@ -146,7 +164,7 @@ in 2025):
 ## First-time setup (per environment)
 
 These run exactly once per environment (`production`). Subsequent
-operators inherit the artefacts via the password manager and git
+operators inherit the artefacts via AWS Secrets Manager and git
 history.
 
 ### 1. Bootstrap the mTLS CA
@@ -155,8 +173,8 @@ history.
 cd infra-hetzner/ca/
 ./generate-ca.sh
 # Follow the on-screen instructions:
-#   - Move /dev/shm/soroban-ca/ca.key to password manager entry
-#     'soroban-prod / ca-key'.
+#   - Store /dev/shm/soroban-ca/ca.key in AWS Secrets Manager as
+#     soroban/production/ca/key (see infra-hetzner/ca/README.md).
 #   - shred the tmpfs copy.
 #   - Commit infra-hetzner/ca/ca.crt.
 ```
@@ -164,9 +182,11 @@ cd infra-hetzner/ca/
 ### 2. Issue your first developer cert
 
 ```bash
-# Fetch CA private key from password manager into tmpfs.
+# Fetch the CA private key from AWS Secrets Manager into tmpfs.
 mkdir -p /dev/shm/soroban-ca && chmod 0700 /dev/shm/soroban-ca
-# (paste the key contents from the password manager)
+(umask 077; aws secretsmanager get-secret-value --region eu-central-1 \
+  --secret-id soroban/production/ca/key --query SecretString --output text \
+  > /dev/shm/soroban-ca/ca.key)
 chmod 0600 /dev/shm/soroban-ca/ca.key
 
 cd infra-hetzner/ca/
@@ -197,10 +217,10 @@ ansible-galaxy collection install -r requirements.yml
 ### 4. Configure the storage box and domain values
 
 These are NOT edited in `group_vars/all.yml` — `all.yml` reads
-them via `lookup('env', '...')`. Set them in
-`~/.config/soroban-prod.env` (the canonical block lives in the
-`soroban-prod / ansible-env` password-manager entry, copied from
-the template in the "Prerequisites" section above):
+them via `lookup('env', '...')`. Set them in the operator env
+secret, `soroban/production/operator/env` (the template is in the
+"Prerequisites" section above), with the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map)
+steps 1–3 (they work for any value in the secret):
 
 - `CH_DOMAIN` → real DNS name pointed at the server IP (matches
   `chDomainName` in the CDK env config; the record is in
@@ -215,15 +235,15 @@ the template in the "Prerequisites" section above):
 - `OPERATOR_SSH_PUBKEYS` → multi-line block of OpenSSH public
   keys; one per operator authorised to SSH the box
 
-Source the env file (`source ~/.config/soroban-prod.env`) before
-each `ansible-playbook` run. Adding a new operator = append their
-pubkey to the env block in the password manager + each operator
-re-fetches the entry locally.
+Source the secret fresh (see "Prerequisites") before each
+`ansible-playbook` run. Adding a new operator = append their pubkey
+to `OPERATOR_SSH_PUBKEYS` in the secret, then `--tags users`.
 
 ### 5. Smoke-test SSH connectivity
 
 ```bash
-source ~/.config/soroban-prod.env
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible/
 ansible -i inventory.ini all -m ping
 # Expected: ch-prod-01 | SUCCESS => { "ping": "pong" }
@@ -235,7 +255,8 @@ Every change to anything under `infra-hetzner/` or to
 `docker-compose.prod.yml` lands via this flow:
 
 ```bash
-source ~/.config/soroban-prod.env
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible/
 ansible-playbook -i inventory.ini site.yml
 ```
@@ -349,42 +370,26 @@ curl -sSI "https://${CH_DOMAIN}/ping"
 
 ## Adding a developer
 
-Two env vars in the operator's `~/.config/soroban-prod.env` drive
-this (no group_vars edit, no commit):
-
-1. Append the new dev's SSH public key to `OPERATOR_SSH_PUBKEYS`
-   (one OpenSSH key per line in the heredoc — see the
-   group_vars/all.yml comment for the multi-line shape).
-2. Append `<newdev>-laptop:dev_shared` to `CLICKHOUSE_CN_USER_MAP`
-   — this both adds the cert to the mTLS allowlist (Caddy `map`)
-   and tells Caddy which CH user to forward the request as
-   (`dev_shared` — admin, no_password, loopback/bridge-restricted).
-   See [`docs/architecture/security/clickhouse-rbac.md`](../docs/architecture/security/clickhouse-rbac.md)
-   for the full user matrix.
-
-Then:
-
-3. Each operator re-fetches the password-manager entry into their
-   `~/.config/soroban-prod.env`.
-4. `ansible-playbook ... --tags users,caddy_reload`.
-5. Issue the new dev's mTLS cert:
-   ```bash
-   ./infra-hetzner/ca/issue-client-cert.sh <newdev>-laptop
-   ```
-   Hand the cert bundle over via password manager.
+Two values in the operator env secret drive this (no group_vars
+edit, no commit): `CLICKHOUSE_CN_USER_MAP` for ClickHouse and,
+only for people who operate the box, `OPERATOR_SSH_PUBKEYS` for SSH.
+Follow the runbook
+[`docs/runbooks/internal-ca-and-certificates.md`](../docs/runbooks/internal-ca-and-certificates.md):
+["Developer read-only (dev_read)"](../docs/runbooks/internal-ca-and-certificates.md#developer-read-only-dev_read),
+the default, or
+["Developer admin (dev_shared) and SSH"](../docs/runbooks/internal-ca-and-certificates.md#developer-admin-dev_shared-and-ssh)
+by team decision. The developer makes their key and sends a CSR;
+the key never leaves their laptop.
 
 ## Removing a developer
 
-1. Remove the dev's SSH key line from `OPERATOR_SSH_PUBKEYS` and
-   the matching `<dev>-laptop:dev_shared` entry from
-   `CLICKHOUSE_CN_USER_MAP` in `~/.config/soroban-prod.env`.
-   Each operator re-fetches.
-2. `ansible-playbook ... --tags users,caddy_reload`.
-3. The `users` role rebuilds `authorized_keys` from scratch each
-   run, so removing the line evicts SSH access. The Caddy `map`
-   snippet is re-rendered from `CLICKHOUSE_CN_USER_MAP`, so
-   removing the CN evicts mTLS access — effective on Caddy
-   reload (triggered by the snippet-change handler).
+Remove their pair from `CLICKHOUSE_CN_USER_MAP` and their key from
+`OPERATOR_SSH_PUBKEYS`, then apply both, as in the runbook's
+["Revoke a developer or a service"](../docs/runbooks/internal-ca-and-certificates.md#revoke-a-developer-or-a-service).
+The `users` role rebuilds `authorized_keys` from scratch each run, so
+removing the line evicts SSH access; the Caddy `map` snippet is
+re-rendered from `CLICKHOUSE_CN_USER_MAP`, so removing the CN evicts
+mTLS access.
 
 If the offboarding is hostile (laptop unreturned), the CN
 removal is the immediate access cut — no CA rotation needed, no
@@ -750,10 +755,10 @@ only: sidecar `db-clickhouse-init`, backup script, operator after
 Caddy proxy-trust without ever touching this password — see the
 RBAC doc above.
 
-1. Update the `soroban-prod / ansible-env` entry in the password
-   manager with the new value.
-2. Each operator re-fetches the entry into their
-   `~/.config/soroban-prod.env`.
+1. Put the new value in `CLICKHOUSE_PASSWORD` in
+   `soroban/production/operator/env`, with
+   the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map) steps 1–3.
+2. Source the secret fresh (see "Prerequisites").
 3. `ansible-playbook ... --tags app` re-renders `/srv/app/.env`
    and recreates the CH container so the new password takes
    effect at the engine level.
@@ -779,8 +784,9 @@ accessible to anyone who knows the new passphrase.
    ```
    (Without `BORG_NEW_PASSCOMMAND` the command prompts
    interactively, which does not work over `ansible exec`.)
-3. Update the `soroban-prod / ansible-env` password-manager
-   entry with the new value.
+3. Put the new value in `BORG_PASSPHRASE` in
+   `soroban/production/operator/env`, with
+   the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map) steps 1–3, and load it fresh.
 4. Re-deploy `--tags backup` to write the new passphrase to
    `/etc/soroban-backup/borg.passphrase`.
 
@@ -808,8 +814,8 @@ To truly revoke historical access:
    The old repo still exists on BX21 but new backups land in
    the new one.
 3. Update `borg_repo_path` in `group_vars/all.yml` to point at
-   the new path; update the passphrase in the password manager
-   and re-run `--tags backup`.
+   the new path; put the new passphrase in `BORG_PASSPHRASE` in
+   `soroban/production/operator/env` and re-run `--tags backup`.
 4. Hold the old repo for a short retention window (recovery
    from the period before the leak detection), then `borg
 delete` it.

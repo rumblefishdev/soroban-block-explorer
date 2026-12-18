@@ -704,11 +704,13 @@ workload that talks to Hetzner CH has a dedicated mTLS bundle
 `<service>-<environment>` (e.g. `lambda-api-production`,
 `galexie-production`). Secrets are issued by
 `infra-hetzner/ca/issue-client-cert.sh` on the operator laptop
-(Linux-only, CA key sourced from the team password manager onto
-`/dev/shm`), then uploaded via `aws secretsmanager put-secret-value`
-and registered on the box by appending the CN to
-`CLICKHOUSE_CN_USER_MAP` in `~/.config/soroban-prod.env` and replaying
-`ansible-playbook --tags caddy_reload`. Lambdas read their bundle via
+(Linux-only, CA key fetched from AWS Secrets Manager,
+`soroban/production/ca/key`, onto `/dev/shm`), then uploaded via
+`aws secretsmanager create-secret` and registered on the box by
+appending the CN to `CLICKHOUSE_CN_USER_MAP` in the operator env secret
+(`soroban/production/operator/env`) and replaying
+`ansible-playbook --tags app` (procedures:
+[`docs/runbooks/internal-ca-and-certificates.md`](../../runbooks/internal-ca-and-certificates.md)). Lambdas read their bundle via
 the AWS-managed "Parameters and Secrets Lambda Extension" layer
 (in-memory cache at `http://localhost:2773`); the ECS Galexie task
 definition injects its bundle natively (per-field env vars
