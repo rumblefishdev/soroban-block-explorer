@@ -22,7 +22,7 @@ history:
   - date: '2026-12-18'
     status: developing
     who: stkrolikiewicz
-    note: 'The first image on GHCR; the container in the ingestion role.'
+    note: 'The first image on GHCR; the container in the ingestion role; the stall alarm.'
 ---
 
 # serve as built
@@ -126,6 +126,14 @@ history:
 19. **`cap_drop: ALL` and `no-new-privileges`**, which the indexer does not
     have: this one parses what strangers serve, next to a ClickHouse that
     trusts its network.
+20. **The alarm is in both environments and names its queue by a literal**, as
+    the role's policy does. Compute's queue construct would add an export to
+    Compute, and a `-CloudWatch` release alone would fail until Compute had
+    shipped it. A test ties the name to the queue in Compute's template and the
+    threshold to its redrive: a failing message is 540 s old when it moves to
+    the DLQ, and must not page here. Measured over 60 days to 2026-12-18 (5-minute
+    maxima, 17,280 of 17,280 points each): production at most 538 s; testnet
+    over 30 minutes once, 2026-11-10, ~2,100 messages queued, at most 2,831 s.
 
 ## The check on real messages (2026-12-18)
 
@@ -235,9 +243,11 @@ or stops verifying certificates.
 1. **Deploy** `Explorer-production-EnrichmentBox` (user's go-ahead), sign the
    CSR, get a session from the box (README, "Prepare").
 2. **Pin the image of a release tag** in `docker-compose.ingestion.yml`.
-3. **Alarm**: `ApproximateAgeOfOldestMessage` on `production-enrichment`
-   (> 30 min), to replace `production-enrichment-worker-error-rate`, which
-   goes quiet; remove that one with the Lambda.
+3. **Deploy the alarm** `enrichment-stall` (`-CloudWatch` tag; testnet from a
+   laptop), see one
+   message in Slack (ADR 0054 rule 5). Remove
+   `production-enrichment-worker-error-rate`, which goes quiet, with the
+   Lambda.
 4. **Cutover** (README, "Cut over"), watch the DLQ alarm. Then the Lambda and
    its `lambda-enrichment-production` mTLS secret go.
 5. **The DLQ now**: 2 NGACT messages, alarm latched since 2026-12-14; redrive

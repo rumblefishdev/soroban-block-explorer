@@ -1083,7 +1083,8 @@ for why each was adopted and what it cost:
    sending something found it.
 
 The deployed alarms (production; authoritative definitions in
-`infra/src/lib/stacks/cloudwatch-stack.ts` and `ingestion-alarms.ts`):
+`infra/src/lib/stacks/cloudwatch-stack.ts`, `ingestion-alarms.ts` and
+`enrichment-alarms.ts`):
 
 - Ingestion stall — the newest indexed ledger over 60 s old for 3 minutes
   (custom `IngestionLagSeconds`, an EMF line from the indexer Lambda, task 0673; the `serve` binary sends it with `PutMetricData`, task 0693), missing data treated as breaching. The one
@@ -1111,6 +1112,9 @@ The deployed alarms (production; authoritative definitions in
 - Ledger Processor DLQ depth above 0
 - Type-1 enrichment DLQ depth above 0
 - Enrichment worker errors — any Lambda `Errors` in 5 minutes (task 0672)
+- Enrichment stall — the oldest message in the enrichment queue over 30 minutes
+  old (task 0695), in both environments. It reads the queue, so it sees a
+  worker that stopped wherever it runs, the Lambda or `ch-prod-01`
 - API Gateway 5xx — **any single** 5xx in a 5-minute window (zero tolerance;
   the response to a page is to fix the class, not to raise a threshold — see
   [`docs/runbooks/api-5xx.md`](../../runbooks/api-5xx.md))
