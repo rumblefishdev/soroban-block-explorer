@@ -312,9 +312,10 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    ledger's commit; CloudWatch Logs turns it into the custom metric, with
    no API call (task 0673). The service binary sends the same series itself
    (§5.2.1)
-6. **enrichment SQS publish is stubbed** (task 0241) — re-enablement
-   awaits the paired CH-aware rewrite of producer + `enrichment-worker`
-   write path. See [`enrichment.md`](./enrichment.md) for the design intent
+6. after a file's ledgers are stored, publish its enrichment candidates to
+   SQS: the classic/SAC assets and freshly minted NFTs that a ClickHouse
+   anti-join does not find enriched yet (task 0231, fail-open; a failed
+   publish never fails the file). See [`enrichment.md`](./enrichment.md)
    The per-table column-by-column write order, FK dependencies, and the
    `liquidity_pools` orphan sentinel handling (per
    [ADR 0041](../../../lore/2-adrs/0041_lp-positions-orphan-handling-state-filter-and-sentinel-pool.md))
