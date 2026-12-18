@@ -67,7 +67,7 @@ On the deploy operator's laptop:
 | `hcloud` (pip) | `hetzner.hcloud` Storage Box modules (`pip install hcloud`) | recent |
 
 In AWS Secrets Manager (account `750702271865`, eu-central-1). The team
-has no shared password store: these secrets are the only copies.
+has no shared password store.
 
 | Secret                                   | Contents                                    |
 | ---------------------------------------- | ------------------------------------------- |
@@ -131,13 +131,13 @@ PUBKEYS
 # export HETZNER_SERVER_NAME="ch-prod-01"
 ```
 
-Source it fresh before every `ansible-playbook` run, straight from
+Load it fresh before every `ansible-playbook` run, straight from
 Secrets Manager (`soroban-admin` is an SSO profile for account
 `750702271865`; use your own profile's name):
 
 ```bash
-source <(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
-  --secret-id soroban/production/operator/env --query SecretString --output text)
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 ```
 
 Never run from a saved copy: it goes stale, and a run from it reverts
@@ -242,8 +242,8 @@ to `OPERATOR_SSH_PUBKEYS` in the secret, then `--tags users`.
 ### 5. Smoke-test SSH connectivity
 
 ```bash
-source <(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
-  --secret-id soroban/production/operator/env --query SecretString --output text)
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible/
 ansible -i inventory.ini all -m ping
 # Expected: ch-prod-01 | SUCCESS => { "ping": "pong" }
@@ -255,8 +255,8 @@ Every change to anything under `infra-hetzner/` or to
 `docker-compose.prod.yml` lands via this flow:
 
 ```bash
-source <(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
-  --secret-id soroban/production/operator/env --query SecretString --output text)
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible/
 ansible-playbook -i inventory.ini site.yml
 ```
@@ -786,7 +786,7 @@ accessible to anyone who knows the new passphrase.
    interactively, which does not work over `ansible exec`.)
 3. Put the new value in `BORG_PASSPHRASE` in
    `soroban/production/operator/env`, with
-   the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map) steps 1–3, and source it fresh.
+   the runbook's ["Change the CN map"](../docs/runbooks/internal-ca-and-certificates.md#change-the-cn-map) steps 1–3, and load it fresh.
 4. Re-deploy `--tags backup` to write the new passphrase to
    `/etc/soroban-backup/borg.passphrase`.
 

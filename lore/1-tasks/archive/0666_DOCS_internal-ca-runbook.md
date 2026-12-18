@@ -126,13 +126,17 @@ fetch from Secrets Manager.
    handed keys over.
 6. **`--tags caddy_reload` left in `clickhouse-rbac.md` and the live-tail
    runbook**: a tooling bug, out of scope (0700).
+7. **No dated state in the runbook.** The repo is public: end dates, issue
+   dates and gaps went, since the runbook's commands read them live, and
+   tables became lists.
 
 ## Issues Encountered
 
-- The lore MCP tools fail from a session folder without `lore/`; the
-  session files were set by hand in the worktree.
+- `source <(…)` loads nothing in macOS `/bin/bash` 3.2 (zsh works), so
+  every doc loads the env with `eval "$(…)"`.
+- The first draft said x402's certificate alarm was not deployed;
+  `x402-production-certificate` exists. Removed.
 - This task file matched its own grep criterion; reworded to name no vault.
-- ID 0699 was taken by another session's uncommitted task, so 0700.
 
 ## Future Work
 

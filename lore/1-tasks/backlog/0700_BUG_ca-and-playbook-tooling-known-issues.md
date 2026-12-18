@@ -26,7 +26,8 @@ each workaround and its bullet from the runbook.
 
 ## Current state
 
-- Done: nothing; each bug is described in the runbook with its workaround.
+- Done: `.trash` excluded from the `infra-hetzner/` rsync, and the live-tail
+  runbook's D-8 shreds its throwaway key (#829).
 - Next: pick the bugs that bite in routine work first (`caddy_reload`,
   `--tags galexie`).
 
@@ -46,9 +47,6 @@ Found while writing and rechecking the runbook (task 0666, 2026-11-06 and
   `ingestion`'s checks.
 - `issue-client-cert.sh` takes `--force` only as the second argument
   (`--force <CN>` issues `CN=--force`); reject a CN that starts with `-`.
-- `.trash` under `infra-hetzner/` is not excluded from the `--tags app`
-  rsync; exclude it, and fix `live-tail-cutover.md`'s
-  `mv out/test-rogue-cert .trash/`.
 - No handler restarts Caddy when `ca.crt` changes.
 - The description of the Secrets Manager secret
   `soroban/production/operator/env` still names `~/.config/soroban-prod.env`.

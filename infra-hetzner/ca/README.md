@@ -299,9 +299,6 @@ Anywhere trust anchors of `Explorer-production-GalexieBox` and
 `Explorer-production-IndexerBox` included (they take it at synth).
 Follow the runbook's
 ["Planned CA rotation"](../../docs/runbooks/internal-ca-and-certificates.md#planned-ca-rotation).
-The steps this section used to give are wrong: the tags
-`mtls_ca,caddy` do not exist, and a `ca.crt.old` in the tree makes
-the deploy refuse.
 
 The 10-year CA validity means this should happen on the order
 of once a decade absent a compromise event.
@@ -310,8 +307,4 @@ of once a decade absent a compromise event.
 
 If `ca.key` is suspected leaked, follow the runbook's
 ["Compromised CA key"](../../docs/runbooks/internal-ca-and-certificates.md#compromised-ca-key)
-at once. **Do not run the commands this section used to give:**
-the unscoped `iptables -I DOCKER-USER -p tcp --dport 443 -j DROP`
-also drops every container's outbound HTTPS (the x402
-facilitator's included), `ss -K` kills host processes' :443
-connections, and the container is `app-caddy-1`, not `caddy`.
+at once.

@@ -84,10 +84,10 @@
           the `storagebox` play discovers them from the Cloud API. Set them
           in env only to pin/override or to enable a `--tags backup`-only
           re-run (see group_vars/all.yml).
-          They all live in AWS Secrets Manager; source them fresh with:
-            source <(aws secretsmanager get-secret-value --region eu-central-1 \
+          They all live in AWS Secrets Manager; load them fresh with:
+            eval "$(aws secretsmanager get-secret-value --region eu-central-1 \
               --secret-id soroban/production/operator/env \
-              --query SecretString --output text)
+              --query SecretString --output text)"
           (infra-hetzner/README.md, "Prerequisites").
 
     - name: Every clickhouse_cn_user_pairs entry must be `<cn>:<user>` with safe chars

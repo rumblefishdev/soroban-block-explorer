@@ -872,8 +872,8 @@ The production data plane runs on the Hetzner dedicated server
 `docker-compose.prod.yml`. **Deploy is Ansible from a laptop — not CI.**
 
 ```bash
-source <(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
-  --secret-id soroban/production/operator/env --query SecretString --output text)   # fresh, never a saved copy
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"   # fresh, never a saved copy
 cd infra-hetzner/ansible
 ansible-playbook -i inventory.ini site.yml          # full run (idempotent)
 ansible-playbook -i inventory.ini site.yml --tags app   # after a docker-compose.prod.yml / .env change

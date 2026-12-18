@@ -315,8 +315,8 @@ CN map snippet and reloads Caddy without touching the rest of the
 container stack:
 
 ```bash
-source <(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
-  --secret-id soroban/production/operator/env --query SecretString --output text)
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible
 ansible-playbook -i inventory.ini site.yml --tags caddy_reload
 ```
