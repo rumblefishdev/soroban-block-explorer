@@ -1,16 +1,18 @@
-# The explorer's indexer as a service on the box (task 0693): the `serve`
-# binary for linux/amd64. `deploy-production.yml` (job `indexer-image`)
-# builds it and pushes it to GHCR; the box runs it pinned by digest (0694).
+# The services on the box, one image each: the `serve` binary of the crate in
+# `CRATE`, for linux/amd64. `indexer` (task 0693) and `enrichment-worker`
+# (0695). `deploy-production.yml` (job `box-images`) builds both and pushes
+# them to GHCR; a container on the box pins its image by digest (0694).
 #
 # From the repository root:
-#   docker build --platform linux/amd64 -f crates/indexer/Dockerfile .
+#   docker build --platform linux/amd64 --build-arg CRATE=indexer -f crates/Dockerfile .
 
 # The builder's Debian release is the runtime's, so the binary's glibc is.
 FROM rust:1.97.1-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-RUN cargo build --release --locked -p indexer --bin serve
+ARG CRATE
+RUN cargo build --release --locked -p "${CRATE:?}" --bin serve
 
 # Debian, not distroless or alpine: the SDK's `credential_process` runs the
 # box role's script in here (0692, role `ingestion`), which needs /bin/sh, sed,

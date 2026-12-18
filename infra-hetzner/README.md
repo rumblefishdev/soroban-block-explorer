@@ -887,8 +887,8 @@ cursor() { ssh deploy@<ch-prod-01-ip> 'docker exec app-clickhouse-1 clickhouse-c
 
 **Prepare** (changes nothing that runs):
 
-1. Release with a Compute tag. Its run's summary, "Indexer image", has the
-   digest: the box then runs the Lambda's commit.
+1. Release with a Compute tag. Its run's summary, "Box image: indexer", has
+   the digest: the box then runs the Lambda's commit.
 2. Put that digest in `docker-compose.ingestion.yml` by pull request, then
    install it: `ansible-playbook -i inventory.ini site.yml --tags ingestion`,
    with `indexer_box_running=false`.

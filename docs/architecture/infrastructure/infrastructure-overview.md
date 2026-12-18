@@ -365,6 +365,8 @@ multi-region failover plan.
   TLS alone: the fetchers speak only `https://`, ClickHouse there only plain
   HTTP (task 0695, `S-serve-as-built.md`, SSRF). A fetcher that spoke plain
   HTTP would let a stranger run queries as that admin
+- the image is built as the indexer's, into the public GHCR package
+  `ghcr.io/rumblefishdev/soroban-block-explorer/enrichment-worker`
 
 **ECS Galexie service (rollback)**
 

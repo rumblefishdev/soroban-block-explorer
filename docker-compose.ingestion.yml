@@ -37,10 +37,10 @@ name: ingestion
 
 services:
   indexer:
-    # crates/indexer/Dockerfile, built by the release workflow; the digest is
-    # in the run's summary ("Indexer image"). Pin the image of a release tag,
-    # so the box runs the commit the Lambda runs and a rollback changes only
-    # the place. This one: production-2026.12.18-1-Compute (edb30398).
+    # crates/Dockerfile, built by the release workflow; the digest is in the
+    # run's summary. Pin the image of a release tag, so the box runs the commit
+    # the Lambda runs and a rollback changes only the place. This one:
+    # production-2026.12.18-1-Compute (edb30398).
     image: ghcr.io/rumblefishdev/soroban-block-explorer/indexer@sha256:5357574d7773da809e4e42bdcc4d47886ea7583a0172047a7bdc727b587de740
     environment:
       ENV_NAME: production

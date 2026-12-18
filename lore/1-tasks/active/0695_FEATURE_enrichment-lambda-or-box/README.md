@@ -30,10 +30,11 @@ cutover.
 
 ## Current state
 
-- Done (this branch): `serve` in `crates/enrichment-worker`, the stack
-  `Explorer-production-EnrichmentBox`, docs. Nothing deployed.
-- Next, in order: image, 0694's container, deploy the role, age alarm,
-  cutover — `notes/S-serve-as-built.md` § Left.
+- Done: `serve` in `crates/enrichment-worker`, the stack
+  `Explorer-production-EnrichmentBox`, docs (PR 825); the image in the release
+  workflow. Nothing deployed.
+- Next, in order: the first image on GHCR, 0694's container, deploy the role,
+  age alarm, cutover — `notes/S-serve-as-built.md` § Left.
 - In force: the Lambda consumes the queue; `production-enrichment-dlq-depth`
   is latched on 2 NGACT messages since 2026-12-14 (SEP-1 timeouts, not this
   work).
@@ -67,10 +68,11 @@ cutover.
 
 - [x] The decision and its numbers are recorded
 - [ ] If moved: the worker runs on the box, the Lambda is off, the DLQ alarm
-      still works (code and role ready; image, container, cutover left)
+      still works (code, role and image ready; container, cutover left)
 - [x] **Docs updated** — `docs/architecture/indexing-pipeline/enrichment.md`
       (§2, §6), `docs/architecture/infrastructure/infrastructure-overview.md`
-      (§5.1, §5.6, secrets), `docs/deployment.md` (stack table, IP change),
+      (§5.1, §5.6, secrets), `docs/deployment.md` (stack table, IP change,
+      the box's images),
       `docs/architecture/security/clickhouse-rbac.md` (CN list),
       `docs/runbooks/internal-ca-and-certificates.md`, `infra-hetzner/ca/README.md`
       and `infra/README.md` (the third box stack in a CA rotation)

@@ -388,7 +388,7 @@ carries forward to the ClickHouse schema per ADRs 0024 / 0026 / 0029 / 0030 / 00
 
 `crates/indexer` builds a second binary, `serve` (`src/bin/serve.rs`,
 `indexer::serve`), for running the indexer as a long-lived process beside
-ClickHouse (task 0693). Its image (`crates/indexer/Dockerfile`: linux/amd64,
+ClickHouse (task 0693). Its image (`crates/Dockerfile`: linux/amd64,
 Debian slim, run as root) is built by the release workflow and pushed to GHCR
 ([deployment guide](../../deployment.md#releases-and-the-ci-deploy-path)).
 The Ansible role `ingestion` installs it on `ch-prod-01`, pinned by digest in
