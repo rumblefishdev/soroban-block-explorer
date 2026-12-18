@@ -258,9 +258,8 @@ Every change to anything under `infra-hetzner/` or to
 ```bash
 eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
   --secret-id soroban/production/operator/env --query SecretString --output text)"
-export AWS_PROFILE=soroban-admin
 cd infra-hetzner/ansible/
-ansible-playbook -i inventory.ini site.yml
+AWS_PROFILE=soroban-admin ansible-playbook -i inventory.ini site.yml
 ```
 
 With `indexer_box_running=true` in the inventory, the run first asks AWS
