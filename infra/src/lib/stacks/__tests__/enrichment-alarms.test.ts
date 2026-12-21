@@ -8,8 +8,9 @@ import { expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import type { EnvironmentConfig } from '../../types.js';
 
-// The stall alarm names its queue by a literal (enrichment-alarms.ts), so
-// nothing but this test ties it to the queue Compute creates.
+// The stall alarm and Compute both name the queue by `enrichmentQueueName`.
+// The full synth stays: it checks that the alarm reads the queue Compute
+// creates, and its threshold against that queue's redrive.
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 

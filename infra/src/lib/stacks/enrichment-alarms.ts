@@ -4,6 +4,7 @@ import type * as lambda from 'aws-cdk-lib/aws-lambda';
 import type * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
+import { enrichmentQueueName } from '../enrichment-queue.js';
 import type { EnvironmentConfig } from '../types.js';
 
 export interface EnrichmentAlarmsProps {
@@ -26,7 +27,7 @@ export function enrichmentQueueAge(
   return new cloudwatch.Metric({
     namespace: 'AWS/SQS',
     metricName: 'ApproximateAgeOfOldestMessage',
-    dimensionsMap: { QueueName: `${config.envName}-enrichment` },
+    dimensionsMap: { QueueName: enrichmentQueueName(config) },
     period: cdk.Duration.minutes(5),
     statistic: cloudwatch.Stats.MAXIMUM,
     label: 'Oldest message age (s)',

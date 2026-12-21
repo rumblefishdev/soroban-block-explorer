@@ -10,6 +10,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 import type { EnvironmentConfig } from '../types.js';
+import { enrichmentQueueName } from '../enrichment-queue.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The CA that signs the box's mTLS client certificates, as GalexieBox's.
@@ -69,7 +70,7 @@ export class IndexerBoxStack extends cdk.Stack {
     // By name, not a Compute prop: a cross-stack reference would export it.
     const enrichmentQueueArn = this.formatArn({
       service: 'sqs',
-      resource: `${config.envName}-enrichment`,
+      resource: enrichmentQueueName(config),
     });
 
     const role = new iam.CfnRole(this, 'Role', {
