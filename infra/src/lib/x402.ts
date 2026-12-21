@@ -18,9 +18,9 @@ export interface X402Config {
 /**
  * The Secrets Manager secret whose whole text is our API key for the x402
  * facilitator. The API Lambda reads it at cold start, as it reads its mTLS
- * bundle (`crates/api/src/x402.rs`). Created by hand; until it exists,
- * payments go without a key and each cold start logs one warning. A new value
- * reaches the Lambda at its next cold start, with no deploy.
+ * bundle (`crates/api/src/x402.rs`). Created by hand, before the
+ * deploy: the Lambda does not start without it. A new value reaches it at its
+ * next cold start, with no deploy.
  *
  * @example
  *   x402ApiKeySecretName('testnet') // 'soroban/testnet/x402/api-key'

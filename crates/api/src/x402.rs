@@ -46,6 +46,7 @@ use axum::Router;
 use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::{MethodRouter, get};
+use db_clickhouse::mtls::{MtlsError, fetch_secret_string};
 use serde_json::json;
 use stellar_x402::axum::{PaidRoute, PaymentEvent, PaymentGate};
 use stellar_x402::{Facilitator, Listing, Network, Price};
@@ -80,7 +81,7 @@ pub struct Settings {
     pub price_usd: String,
     /// Sent to the facilitator's `/verify` and `/settle` as
     /// `Authorization: Bearer`. `None` = no such header. A secret: on the
-    /// Lambda from Secrets Manager ([`with_key_from_lambda`]), in a local run
+    /// Lambda from Secrets Manager ([`with_key_from_secret`]), in a local run
     /// from `X402_API_KEY`.
     pub api_key: Option<String>,
 }
@@ -152,7 +153,7 @@ impl Settings {
                 "X402_NETWORK is {network} and this deployment indexes {indexed}"
             ));
         }
-        let api_key = api_key_from(api_key)?;
+        let api_key = api_key_from("X402_API_KEY", api_key)?;
         Ok(Some(Self {
             pay_to: pay_to.trim().to_owned(),
             network,
@@ -163,43 +164,50 @@ impl Settings {
     }
 }
 
-/// The API key from its text; an empty one is unset. A key that cannot be
-/// sent in a header is an error: every payment would fail on it. The key
-/// itself is never in the error, which is logged.
-fn api_key_from(text: &str) -> Result<Option<String>, String> {
+/// The API key from the text `source` holds, a variable or a secret; an empty
+/// one is unset. A key that cannot be sent in a header is an error: every
+/// payment would fail on it. The error, which is logged, names the source and
+/// never the key.
+fn api_key_from(source: &str, text: &str) -> Result<Option<String>, String> {
     match text.trim() {
         "" => Ok(None),
-        key if HeaderValue::from_str(key).is_err() => {
-            Err("the API key cannot be sent in a header".to_owned())
-        }
+        key if HeaderValue::from_str(key).is_err() => Err(format!(
+            "the API key in {source} cannot be sent in a header"
+        )),
         key => Ok(Some(key.to_owned())),
     }
 }
 
-/// The settings with the API key the Lambda reads at cold start: on the
-/// Lambda no secret value is an environment variable, and
-/// `X402_API_KEY_SECRET_NAME` names the Secrets Manager secret whose whole
-/// text is the key. A key that cannot be read is logged and payments go
-/// without one, as before the facilitator asked for keys. One that cannot be
-/// sent in a header removes the paid routes, as in [`Settings::from_env`].
-pub async fn with_key_from_lambda(settings: Option<Settings>) -> Option<Settings> {
-    let mut settings = settings?;
-    let Ok(name) = std::env::var("X402_API_KEY_SECRET_NAME") else {
-        return Some(settings);
+/// The settings with the API key from the Secrets Manager secret `name`, whose
+/// whole text is the key: on the Lambda no secret value is an environment
+/// variable. Without a name, as in a local run, they stay as they are.
+///
+/// Any failed read is an error, and the Lambda does not start on it: without
+/// the key the facilitator refuses every payment, and the next start reads it
+/// again. The extension answers a throttled read and a missing secret with the
+/// same status, so the secret must exist before the Lambda is deployed.
+///
+/// A key that cannot be sent in a header removes the paid routes, as in
+/// [`Settings::from_env`].
+pub async fn with_key_from_secret(
+    settings: Option<Settings>,
+    name: Option<String>,
+) -> Result<Option<Settings>, MtlsError> {
+    let Some(mut settings) = settings else {
+        return Ok(None);
     };
-    match db_clickhouse::mtls::fetch_secret_string(&name).await {
-        Ok(text) => match api_key_from(&text) {
-            Ok(key) => settings.api_key = key,
-            Err(error) => {
-                tracing::error!(%error, "x402: a setting is wrong, the paid routes are not served");
-                return None;
-            }
-        },
+    let Some(name) = name else {
+        return Ok(Some(settings));
+    };
+    let text = fetch_secret_string(&name).await?;
+    match api_key_from(&name, &text) {
+        Ok(key) => settings.api_key = key,
         Err(error) => {
-            tracing::warn!(%error, "x402: no API key was read, payments go without one");
+            tracing::error!(%error, "x402: a setting is wrong, the paid routes are not served");
+            return Ok(None);
         }
     }
-    Some(settings)
+    Ok(Some(settings))
 }
 
 /// `router` with the paid routes, when there are settings and they are valid.
