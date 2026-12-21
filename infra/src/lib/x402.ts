@@ -13,14 +13,20 @@ export interface X402Config {
   readonly network: 'stellar:testnet' | 'stellar:pubnet';
   /** USD for one request, as a decimal: `"0.001"`. */
   readonly priceUsd: string;
-  /**
-   * The name of the Secrets Manager secret that holds our API key for the
-   * facilitator, as plain text, e.g. `soroban/testnet/x402/api-key`. Created by
-   * hand and before this is set: a deploy that names a missing secret fails.
-   * Unset = the Lambda sends no key. After the value changes, raise
-   * `SECRETS_REVISION` in `compute-stack.ts`.
-   */
-  readonly apiKeySecretName?: string;
+}
+
+/**
+ * The Secrets Manager secret whose whole text is our API key for the x402
+ * facilitator. The API Lambda reads it at cold start, as it reads its mTLS
+ * bundle (`crates/api/src/x402.rs`). Created by hand; until it exists,
+ * payments go without a key and each cold start logs one warning. A new value
+ * reaches the Lambda at its next cold start, with no deploy.
+ *
+ * @example
+ *   x402ApiKeySecretName('testnet') // 'soroban/testnet/x402/api-key'
+ */
+export function x402ApiKeySecretName(envName: string): string {
+  return `soroban/${envName}/x402/api-key`;
 }
 
 const TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
@@ -35,8 +41,7 @@ export function x402Errors(x402: unknown, passphrase: string): string[] {
   if (x402 === null || typeof x402 !== 'object') {
     return [`x402 must be an object or absent, got: ${JSON.stringify(x402)}`];
   }
-  const { payTo, network, priceUsd, apiKeySecretName } =
-    x402 as Partial<X402Config>;
+  const { payTo, network, priceUsd } = x402 as Partial<X402Config>;
   const errors: string[] = [];
   if (!isAccountAddress(payTo)) {
     errors.push(
@@ -67,12 +72,6 @@ export function x402Errors(x402: unknown, passphrase: string): string[] {
       `x402.priceUsd must be a positive decimal with at most 7 decimals, ` +
         `as a string, got: ${JSON.stringify(priceUsd)}`
     );
-  }
-  if (
-    apiKeySecretName !== undefined &&
-    (typeof apiKeySecretName !== 'string' || !apiKeySecretName.trim())
-  ) {
-    errors.push(`x402.apiKeySecretName must be a secret's name or absent.`);
   }
   return errors;
 }

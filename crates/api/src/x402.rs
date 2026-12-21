@@ -79,8 +79,9 @@ pub struct Settings {
     /// USD for one request, as a decimal.
     pub price_usd: String,
     /// Sent to the facilitator's `/verify` and `/settle` as
-    /// `Authorization: Bearer`. `None` = no such header. A secret: from
-    /// `X402_API_KEY`, set by the Lambda from Secrets Manager.
+    /// `Authorization: Bearer`. `None` = no such header. A secret: on the
+    /// Lambda from Secrets Manager ([`with_key_from_lambda`]), in a local run
+    /// from `X402_API_KEY`.
     pub api_key: Option<String>,
 }
 
@@ -151,14 +152,7 @@ impl Settings {
                 "X402_NETWORK is {network} and this deployment indexes {indexed}"
             ));
         }
-        let api_key = match api_key.trim() {
-            "" => None,
-            // Every payment would fail on it; the key itself is not logged.
-            key if HeaderValue::from_str(key).is_err() => {
-                return Err("X402_API_KEY cannot be sent in a header".to_owned());
-            }
-            key => Some(key.to_owned()),
-        };
+        let api_key = api_key_from(api_key)?;
         Ok(Some(Self {
             pay_to: pay_to.trim().to_owned(),
             network,
@@ -167,6 +161,45 @@ impl Settings {
             api_key,
         }))
     }
+}
+
+/// The API key from its text; an empty one is unset. A key that cannot be
+/// sent in a header is an error: every payment would fail on it. The key
+/// itself is never in the error, which is logged.
+fn api_key_from(text: &str) -> Result<Option<String>, String> {
+    match text.trim() {
+        "" => Ok(None),
+        key if HeaderValue::from_str(key).is_err() => {
+            Err("the API key cannot be sent in a header".to_owned())
+        }
+        key => Ok(Some(key.to_owned())),
+    }
+}
+
+/// The settings with the API key the Lambda reads at cold start: on the
+/// Lambda no secret value is an environment variable, and
+/// `X402_API_KEY_SECRET_NAME` names the Secrets Manager secret whose whole
+/// text is the key. A key that cannot be read is logged and payments go
+/// without one, as before the facilitator asked for keys. One that cannot be
+/// sent in a header removes the paid routes, as in [`Settings::from_env`].
+pub async fn with_key_from_lambda(settings: Option<Settings>) -> Option<Settings> {
+    let mut settings = settings?;
+    let Ok(name) = std::env::var("X402_API_KEY_SECRET_NAME") else {
+        return Some(settings);
+    };
+    match db_clickhouse::mtls::fetch_secret_string(&name).await {
+        Ok(text) => match api_key_from(&text) {
+            Ok(key) => settings.api_key = key,
+            Err(error) => {
+                tracing::error!(%error, "x402: a setting is wrong, the paid routes are not served");
+                return None;
+            }
+        },
+        Err(error) => {
+            tracing::warn!(%error, "x402: no API key was read, payments go without one");
+        }
+    }
+    Some(settings)
 }
 
 /// `router` with the paid routes, when there are settings and they are valid.

@@ -190,13 +190,13 @@ async fn main() {
         .json()
         .init();
 
-    let config = AppConfig::from_env();
+    let mut config = AppConfig::from_env();
     tracing::info!("api cold start");
 
-    // Overlap the two independent cold-start network fetches: the mTLS bundle
-    // fetch from the Secrets Lambda Extension and the AWS SDK config load. Both
-    // are tens to hundreds of milliseconds; running them sequentially would
-    // double the cold-start budget.
+    // Overlap the independent cold-start network fetches: the mTLS bundle and
+    // the x402 facilitator key from the Secrets Lambda Extension, and the AWS
+    // SDK config load. Each is tens to hundreds of milliseconds; running them
+    // sequentially would add up the cold-start budget.
     let database = db_clickhouse::database_from_env();
     let ch_fut = db_clickhouse::mtls::client_from_lambda_env(&database);
     let aws_config_fut = aws_config::defaults(aws_config::BehaviorVersion::latest())
@@ -206,7 +206,9 @@ async fn main() {
         ))
         .timeout_config(runtime_enrichment::stellar_archive::default_timeout_config())
         .load();
-    let (ch, aws_config) = tokio::join!(ch_fut, aws_config_fut);
+    let x402_fut = x402::with_key_from_lambda(config.x402.take());
+    let (ch, aws_config, x402) = tokio::join!(ch_fut, aws_config_fut, x402_fut);
+    config.x402 = x402;
     let ch = ch.expect("failed to build mTLS ClickHouse client");
 
     let s3_client = aws_sdk_s3::Client::new(&aws_config);
