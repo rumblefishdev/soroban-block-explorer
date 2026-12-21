@@ -246,8 +246,8 @@ or stops verifying certificates.
 2. ~~**Pin the image of a release tag**~~: done, PR 845
    (`production-2026.12.21-1-Compute`, `sha256:577a31bf…`).
 3. **The alarm** `enrichment-stall`: deployed on production 2026-12-21
-   (`-2-CloudWatch`), `OK`. Left: testnet from a laptop, one message in Slack
-   (ADR 0054 rule 5). Remove
+   (`-2-CloudWatch`), `OK`. Its message reached Slack (forced `ALARM`
+   2026-12-21 14:20 UTC; ADR 0054 rule 5). Left: testnet from a laptop. Remove
    `production-enrichment-worker-error-rate`, which goes quiet, with the
    Lambda.
 4. **Cutover** (README, "Cut over"), watch the DLQ alarm. Then the Lambda and
