@@ -21,6 +21,12 @@ history:
       The Lambda reads the key at cold start from a fixed secret name, as it
       reads its mTLS bundle and as the Prices API reads its key; no config
       field and no deploy-time reference.
+  - date: 2026-12-21
+    status: active
+    who: karolkow
+    note: >
+      A failed read of the key stops the Lambda's start, as with its mTLS
+      bundle. The secret therefore comes before the deploy.
 ---
 
 # FEATURE: the paid routes send the x402 facilitator an API key
@@ -34,9 +40,9 @@ testnet. The API must send one before that day, or every payment fails.
 ## Current state
 
 - Done: the API reads a key at cold start and sends it (#812).
-- Next: review and merge, then a key and its secret.
-- In force: no key is sent until the secret exists; each cold start without it
-  logs one warning.
+- Next: review and merge, then a key and its secret, then the deploy.
+- In force: a Lambda deployed with #812 does not start without the secret, and
+  the whole testnet API is then down.
 
 ## Context
 
@@ -49,14 +55,16 @@ Prices API both send a key.
 1. The API Lambda reads the key at cold start from the secret
    `soroban/<env>/x402/api-key`, through the same extension as its mTLS bundle
    (#812). A local run takes `X402_API_KEY`.
-2. Compute is deployed with #812, which grants the Lambda read access.
-3. A person creates the secret `soroban/testnet/x402/api-key` with a testnet key
-   as plain text. The next cold start picks it up; no deploy.
+2. A person creates the secret `soroban/testnet/x402/api-key` with an API key as
+   plain text.
+3. Compute is deployed with #812, which grants the Lambda read access. The
+   secrets extension answers a missing secret and a throttled read with the same
+   status, so the Lambda cannot tell them apart and starts on neither.
 
 ## Acceptance Criteria
 
-- [ ] With a key, the facilitator gets it as `Authorization: Bearer`; without
-      one the API behaves as before
+- [ ] With a key, the facilitator gets it as `Authorization: Bearer`; a
+      failed read stops the Lambda's start
 - [ ] The key shows in no log, template or commit
 - [ ] The testnet API sends a key, and a payment with it settles
 - [ ] **Docs updated** — `docs/architecture/backend/backend-overview.md` and
