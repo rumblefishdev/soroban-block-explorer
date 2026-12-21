@@ -268,6 +268,15 @@ any name at all.
 - **Tag runs execute the workflow file _at the tagged commit_.** The workflow
   has to be on `master` before the first tag, and fixing the workflow means
   cutting a new tag, not re-running the old one.
+- **At most two tag runs at once: one running, one waiting.** Release runs
+  share the concurrency group `deploy-production`, and GitHub keeps one waiting
+  run per group: a third tag cancels the waiting one before any of its jobs
+  start (2026-12-21: with `-1-Compute` running, `-3-EnrichmentBox` cancelled
+  `-2-CloudWatch` 4 s after it was pushed). The cancelled run deployed nothing,
+  yet its tag looks like a release that went out. Push the next tag once the
+  waiting one has started, or then re-run the cancelled run
+  (`gh run rerun <id>`): it deploys the same tag, so the rule above does not
+  apply, as nothing needs fixing.
 - **Issues close at deploy, not at merge** — run `/issues` after a release.
 - **Budget ~15 min per tag run; expect much less when the cache holds.**
   `cdk diff` builds all three Lambdas during synth (`cargo-lambda-cdk`'s
