@@ -104,9 +104,8 @@ services:
 
   enrichment:
     # Pinned as the indexer's, from the summary's "Box image:
-    # enrichment-worker". This one is from `develop` (6b5f34e7), built before
-    # any release had it: pin a release tag's before the cutover.
-    image: ghcr.io/rumblefishdev/soroban-block-explorer/enrichment-worker@sha256:21f45dafd97b7807e13137147133981e0d727f6d8e176536f18658bbd1f7f049
+    # enrichment-worker". This one: production-2026.12.21-1-Compute (3d4e0fef).
+    image: ghcr.io/rumblefishdev/soroban-block-explorer/enrichment-worker@sha256:577a31bf6a061342ad431fcf8622e6538358be054d2fdf3192ee73b1b6d2a1f2
     environment:
       ENRICHMENT_QUEUE_URL: https://sqs.eu-central-1.amazonaws.com/750702271865/production-enrichment
       # `sorobanRpcUrls` in infra/envs/production.json, as the Lambda's.
