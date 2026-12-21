@@ -100,7 +100,8 @@ impl std::fmt::Debug for Settings {
 impl Settings {
     /// The settings from the environment. `None` without `X402_PAY_TO`, and,
     /// with an error logged, when the settings name another network than
-    /// `STELLAR_NETWORK_PASSPHRASE`'s: the paid routes then do not exist.
+    /// `STELLAR_NETWORK_PASSPHRASE`'s or `X402_API_KEY` cannot be sent in a
+    /// header: the paid routes then do not exist.
     pub fn from_env() -> Option<Self> {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
         match Self::read(
