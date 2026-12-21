@@ -1,7 +1,8 @@
 /**
  * An IAM Roles Anywhere role for one service on ch-prod-01: Galexie's (task
- * 0687) or the indexer's (task 0692). Each trusts one client certificate CN
- * signed by `infra-hetzner/ca`, and only calls from the box's IP.
+ * 0687), the indexer's (task 0692) or the enrichment worker's (task 0695).
+ * Each trusts one client certificate CN signed by `infra-hetzner/ca`, and only
+ * calls from the box's IP.
  */
 export interface BoxRoleConfig {
   /** CN of the service's client certificate, signed by `infra-hetzner/ca`. */
@@ -20,13 +21,12 @@ export interface BoxRoleConfig {
 export function boxRoleErrors(roles: {
   readonly galexieBox?: BoxRoleConfig;
   readonly indexerBox?: BoxRoleConfig;
+  readonly enrichmentBox?: BoxRoleConfig;
 }): string[] {
-  const { galexieBox, indexerBox } = roles;
   const errors: string[] = [];
-  for (const [key, box] of [
-    ['galexieBox', galexieBox],
-    ['indexerBox', indexerBox],
-  ] as const) {
+  const cns = new Map<string, string>();
+  for (const key of ['galexieBox', 'indexerBox', 'enrichmentBox'] as const) {
+    const box = roles[key];
     if (!box) continue;
     if (!/^\/[A-Za-z0-9_.\-/]+$/.test(box.boxIpParameter)) {
       errors.push(
@@ -36,15 +36,13 @@ export function boxRoleErrors(roles: {
     if (!box.certificateCn.trim()) {
       errors.push(`${key}.certificateCn is empty.`);
     }
-  }
-  if (
-    galexieBox &&
-    indexerBox &&
-    galexieBox.certificateCn === indexerBox.certificateCn
-  ) {
-    errors.push(
-      `indexerBox.certificateCn must differ from galexieBox's: the CN is what keeps each from taking the other's role.`
-    );
+    const holder = cns.get(box.certificateCn);
+    if (holder) {
+      errors.push(
+        `${key}.certificateCn must differ from ${holder}'s: the CN is what keeps each from taking the other's role.`
+      );
+    }
+    cns.set(box.certificateCn, key);
   }
   return errors;
 }

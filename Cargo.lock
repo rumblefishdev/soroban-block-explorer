@@ -1879,6 +1879,8 @@ dependencies = [
 name = "enrichment-worker"
 version = "0.1.0"
 dependencies = [
+ "aws-config",
+ "aws-sdk-sqs",
  "aws_lambda_events 0.16.1",
  "clickhouse",
  "db-clickhouse",
@@ -1890,6 +1892,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wiremock",
 ]
 
 [[package]]

@@ -43,3 +43,12 @@ indexer_box_trust_anchor_arn=REPLACE_WITH_TrustAnchorArn
 indexer_box_profile_arn=REPLACE_WITH_ProfileArn
 indexer_box_role_arn=REPLACE_WITH_RoleArn
 indexer_box_running=true
+
+# The enrichment worker on the box (role `ingestion`, task 0695): the outputs
+# of the CDK stack Explorer-production-EnrichmentBox, as above. Without them
+# the role skips the worker. It may run beside its Lambda:
+# infra-hetzner/README.md, "Enrichment worker on the box".
+enrichment_box_trust_anchor_arn=REPLACE_WITH_TrustAnchorArn
+enrichment_box_profile_arn=REPLACE_WITH_ProfileArn
+enrichment_box_role_arn=REPLACE_WITH_RoleArn
+enrichment_box_running=false

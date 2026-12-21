@@ -339,6 +339,41 @@ multi-region failover plan.
   login, pinned by digest in the compose file. No secret and no setting is in
   the image: the key comes from the box, the settings from the compose file
 
+**Enrichment worker on the box (task 0695)**
+
+- the enrichment worker's `serve` as a container on `ch-prod-01`, an
+  alternative to the Lambda below. Production's worker is the Lambda until the
+  cutover; the two may run at once, since both take from one queue
+- the service `enrichment` of `docker-compose.ingestion.yml`, installed and
+  started by the Ansible role `ingestion` as the indexer's, with its own switch
+  (`enrichment_box_running`). 128 MiB, read-only root, no capabilities, no
+  published port, restarted unless removed
+- its AWS identity is the CDK stack `Explorer-production-EnrichmentBox`
+  (`infra/src/lib/stacks/enrichment-box-stack.ts`), its own trust anchor on
+  `infra-hetzner/ca/ca.crt`, a profile with 12 h sessions, and the role
+  `production-enrichment-box`, trusted only for the certificate CN
+  `enrichment-box-production` through that anchor
+- its own certificate, never the indexer's: the indexer fills the queue this
+  role empties. The Ansible role makes the key in `/etc/enrichment-box`, with
+  the same steps and files as `/etc/indexer-box`
+- the policy allows `sqs:ReceiveMessage` and `sqs:DeleteMessage` on
+  `production-enrichment`, only from the box's IP. Nothing else: `serve`
+  leaves a failed message for the queue's visibility timeout instead of
+  changing it, is given the queue URL, publishes no metric, and does not read
+  the Lambda's mTLS secret
+- ClickHouse as the indexer reaches it: plain HTTP on `app_default`, as
+  `ingestion_writer`, which has no password. ClickHouse takes any, but `serve`
+  refuses an empty one, so `CLICKHOUSE_PASSWORD` gets a placeholder. The
+  network is what lets a container in, and it lets one in as the admin
+  `dev_shared` too
+- unlike the indexer it fetches addresses that strangers write on chain
+  (`home_domain`, `token_uri`). What keeps such a fetch from ClickHouse is
+  TLS alone: the fetchers speak only `https://`, ClickHouse there only plain
+  HTTP (task 0695, `S-serve-as-built.md`, SSRF). A fetcher that spoke plain
+  HTTP would let a stranger run queries as that admin
+- the image is built as the indexer's, into the public GHCR package
+  `ghcr.io/rumblefishdev/soroban-block-explorer/enrichment-worker`
+
 **ECS Galexie service (rollback)**
 
 - the Ingestion stack still defines the ECS Fargate service
@@ -740,7 +775,8 @@ role fetches the CSR and stops; once the CA holder has signed it, a
 second `--tags galexie` run installs the certificate); it serves
 IAM Roles Anywhere only (§5.1) and needs no entry in
 `CLICKHOUSE_CN_USER_MAP`. The indexer's `indexer-box-production` is made
-the same way by the `ingestion` role (task 0692), for the same use.
+the same way by the `ingestion` role (task 0692), for the same use, and so is
+the enrichment worker's `enrichment-box-production` (task 0695).
 
 **Relationship to the AWS sections above:** §§3–5.5 describe the
 current topology, including production Galexie on `ch-prod-01`.
@@ -809,7 +845,7 @@ Production Galexie's AWS credential is not stored there: it is an IAM
 Roles Anywhere private key generated on `ch-prod-01` (root, `0600`) that
 never leaves the box, exchanged for sessions of at most 12 h (§5.1). The
 indexer's identity on the box (`/etc/indexer-box`, task 0692) is the same
-kind.
+kind, and so is the enrichment worker's (`/etc/enrichment-box`, task 0695).
 
 Browser-delivered frontend bundles do not contain API keys or other shared secrets.
 
@@ -1047,7 +1083,8 @@ for why each was adopted and what it cost:
    sending something found it.
 
 The deployed alarms (production; authoritative definitions in
-`infra/src/lib/stacks/cloudwatch-stack.ts` and `ingestion-alarms.ts`):
+`infra/src/lib/stacks/cloudwatch-stack.ts`, `ingestion-alarms.ts` and
+`enrichment-alarms.ts`):
 
 - Ingestion stall — the newest indexed ledger over 60 s old for 3 minutes
   (custom `IngestionLagSeconds`, an EMF line from the indexer Lambda, task 0673; the `serve` binary sends it with `PutMetricData`, task 0693), missing data treated as breaching. The one
@@ -1075,6 +1112,10 @@ The deployed alarms (production; authoritative definitions in
 - Ledger Processor DLQ depth above 0
 - Type-1 enrichment DLQ depth above 0
 - Enrichment worker errors — any Lambda `Errors` in 5 minutes (task 0672)
+- Enrichment stall — the oldest message in the enrichment queue over 30 minutes
+  old (task 0695), in both environments; not deployed yet, it ships with the
+  next `-CloudWatch` release. It reads the queue, so it sees a worker that
+  stopped wherever it runs, the Lambda or `ch-prod-01`
 - API Gateway 5xx — **any single** 5xx in a 5-minute window (zero tolerance;
   the response to a page is to fix the class, not to raise a threshold — see
   [`docs/runbooks/api-5xx.md`](../../runbooks/api-5xx.md))

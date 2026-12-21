@@ -209,7 +209,8 @@ service / dev cert".
 ### Signing a CSR made on the box
 
 The box's AWS identities (`galexie-box-production`, `indexer-box-production`,
-IAM Roles Anywhere) keep their key on `ch-prod-01`: the Ansible role
+`enrichment-box-production`, IAM Roles Anywhere) keep their key on
+`ch-prod-01`: the Ansible role
 (`galexie`, `ingestion`) makes it, fetches the CSR into
 `out/<CN>/<CN>.<date>.csr`, prints the key's hash and stops.
 The role fetches the CSR only while no certificate exists, in your
@@ -257,13 +258,14 @@ The previous cert remains valid until its own expiry — Caddy
 accepts any non-expired CA-signed cert. For immediate cut-over
 revocation, see below.
 
-The box's AWS identities (`galexie-box-production`,
-`indexer-box-production`) are not rotated with that script: it would make a
+The box's AWS identities (`galexie-box-production`, `indexer-box-production`,
+`enrichment-box-production`) are not rotated with that script: it would make a
 new key on the laptop. Sign the box's CSR again
 ([Signing a CSR made on the box](#signing-a-csr-made-on-the-box), with the
 CSR taken from the box), then run the role's tag to install the certificate.
-The `ingestion` role warns when its certificate ends within 30 days. A session lasts 12 h, so the service loses AWS within 12 h of the
-end date.
+The `ingestion` role warns when a certificate of its services ends within 30
+days. A session lasts 12 h, so the service loses AWS within 12 h of the end
+date.
 
 ### Revocation
 
@@ -295,8 +297,9 @@ individual client cert.
 A CA-level rotation invalidates every existing client certificate
 and is a planned, scheduled operation, with x402 and prices-api in
 the same window. Every copy of `ca.crt` changes with it, the Roles
-Anywhere trust anchors of `Explorer-production-GalexieBox` and
-`Explorer-production-IndexerBox` included (they take it at synth).
+Anywhere trust anchors of `Explorer-production-GalexieBox`,
+`Explorer-production-IndexerBox` and `Explorer-production-EnrichmentBox`
+included (they take it at synth).
 Follow the runbook's
 ["Planned CA rotation"](../../docs/runbooks/internal-ca-and-certificates.md#planned-ca-rotation).
 

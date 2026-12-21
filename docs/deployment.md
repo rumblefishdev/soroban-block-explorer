@@ -175,7 +175,7 @@ step the backfilled assets and NFTs stay without icons, names and metadata.
 ```
 plan ─┬─ build → cdk diff (ALL stacks) → cdk deploy <selected> → make -C infra deploy-production-web
       │        → smoke (API /health + frontend 200)
-      └─ indexer image → GHCR (x86_64, beside the deploy; Compute tags only)
+      └─ box images → GHCR (x86_64, beside the deploy; Compute tags only)
 ```
 
 ```bash
@@ -193,13 +193,13 @@ second release on the same day.
 
 **The optional selector puts the deploy's scope inside that same decision:**
 
-| Tag                                  | CDK deploy                                  | SPA content | Indexer image |
-| ------------------------------------ | ------------------------------------------- | ----------- | ------------- |
-| `production-2026.08.18-1`            | `Explorer-production-Compute --exclusively` | yes         | yes           |
-| `production-2026.08.18-1-all`        | `--all` — every stack that differs          | yes         | yes           |
-| `production-2026.08.18-1-Compute`    | that stack, `--exclusively`                 | no          | yes           |
-| `production-2026.08.18-1-CloudWatch` | that stack, `--exclusively`                 | no          | no            |
-| `production-2026.08.18-1-web`        | none                                        | yes         | no            |
+| Tag                                  | CDK deploy                                  | SPA content | Box images |
+| ------------------------------------ | ------------------------------------------- | ----------- | ---------- |
+| `production-2026.08.18-1`            | `Explorer-production-Compute --exclusively` | yes         | yes        |
+| `production-2026.08.18-1-all`        | `--all` — every stack that differs          | yes         | yes        |
+| `production-2026.08.18-1-Compute`    | that stack, `--exclusively`                 | no          | yes        |
+| `production-2026.08.18-1-CloudWatch` | that stack, `--exclusively`                 | no          | no         |
+| `production-2026.08.18-1-web`        | none                                        | yes         | no         |
 
 A selector other than `all` / `web` is appended to `Explorer-production-`
 **verbatim**, so it carries the stack's own case (`CloudWatch`, `ApiGateway`,
@@ -225,7 +225,7 @@ any name at all.
   A new value is not in `cdk diff`, which compares templates: it ships with
   the next deploy of that stack, whatever the tag was for. After the hub's
   host changes, deploy Delivery on purpose (`-Delivery`).
-  `GalexieBox` and `IndexerBox` read the box's IP the same way
+  `GalexieBox`, `IndexerBox` and `EnrichmentBox` read the box's IP the same way
   ([after an IP change](#galexie-live-ingestion--ingestion-stack)).
 - **The SPA step is not a Delivery deploy.** It reads that stack's
   `SpaBucketName` / `DistributionId` outputs and syncs S3. Changes to
@@ -233,32 +233,33 @@ any name at all.
 - **Surgical deploys can also stay on `workflow_dispatch`** — name the stack(s)
   in the `stacks` input (`--exclusively` on by default, `deploy_web` opt-in).
   Use it when the deploy should not mint a tag.
-- **The indexer image** (task 0693) is built on the tags that deploy Compute,
-  so the image of a tag is the code its indexer Lambda runs, once that run's
-  deploy job has succeeded: the image job does not wait for it. The job
-  `indexer-image` builds [`crates/indexer/Dockerfile`](../crates/indexer/Dockerfile)
-  (the `serve` binary) on an x86_64 runner, beside the deploy, and pushes
-  `ghcr.io/rumblefishdev/soroban-block-explorer/indexer` tagged with the
-  release tag and the commit SHA. **The digest is in the run's summary**
-  (“Indexer image”). The box pins that digest, never a tag, in the Ansible
-  role `ingestion` (0694), so a new image reaches the box only through a
-  change there.
-  - An image without a release: `workflow_dispatch` from `develop` or
+- **The box's images**, of the indexer (task 0693) and the enrichment worker
+  (0695), are built on the tags that deploy Compute, so the image of a tag is
+  the code its Lambda runs, once that run's deploy job has succeeded: the
+  image job does not wait for it. The job `box-images` builds
+  [`crates/Dockerfile`](../crates/Dockerfile) once per crate (its `serve`
+  binary) on x86_64 runners, beside the deploy, and pushes
+  `ghcr.io/rumblefishdev/soroban-block-explorer/indexer` and
+  `…/enrichment-worker` tagged with the release tag and the commit SHA.
+  **The digests are in the run's summary** (“Box image: …”). The box pins a
+  digest, never a tag, in the Ansible role `ingestion` (0694), so a new image
+  reaches the box only through a change there.
+  - Images without a release: `workflow_dispatch` from `develop` or
     `master` (the job refuses any other branch) with `stacks: none`,
-    `indexer_image: true` and no SPA. It deploys nothing; the
+    `box_images: true` and no SPA. It deploys nothing; the
     deploy job is skipped, and from `develop` it could not run anyway (the
     `production` environment admits only `master` and `production-*`). Such
     an image is tagged with the SHA only.
-  - The package is public, as the repository is, so the box pulls it without
-    a login. Nothing secret may go into the image: the settings, the
+  - The packages are public, as the repository is, so the box pulls without
+    a login. Nothing secret may go into an image: the settings, the
     certificate and the key reach the container on the box.
   - No build cache: every release changes the sources, so cargo would build
     from cold under a layer cache too. The job runs beside the deploy and
     stops after 30 min.
-  - A run for the image alone has its own concurrency group, so it neither
+  - A run for the images alone has its own concurrency group, so it neither
     waits for a release nor cancels one that is waiting.
-  - Locally: `docker build --platform linux/amd64 -f crates/indexer/Dockerfile .`
-    from the repository root.
+  - Locally, from the repository root (`CRATE=indexer` for the other one):
+    `docker build --platform linux/amd64 --build-arg CRATE=enrichment-worker -f crates/Dockerfile .`
 - **`cdk diff` covers ALL stacks, deliberately wider than the deploy** — it is
   printed into the job log, and it is how a delta parked in a stack this tag
   does not ship becomes visible at release time instead of being forgotten on
@@ -352,6 +353,7 @@ the repo root as `make -C infra <target>` (or `cd infra && make <target>`).
 | `CloudWatch`                    | Alarms + dashboards                                     | `deploy-production-cloudwatch`    |
 | `GalexieBox`                    | Roles Anywhere role of Galexie on `ch-prod-01`          | none: `cdk deploy`, below         |
 | `IndexerBox`                    | Roles Anywhere role of the indexer on `ch-prod-01`      | none: `cdk deploy`, below         |
+| `EnrichmentBox`                 | Roles Anywhere role of the enrichment worker on the box | none: `cdk deploy`, below         |
 
 Frontend **content** is separate: `deploy-production-web`
 (build → S3 sync → CloudFront invalidation).
@@ -851,9 +853,11 @@ stellar/stellar-galexie@sha256:…`).
    your signal).
 
 If the box's IP changes (SSM `/soroban/production/ch-ip`), redeploy
-`Explorer-production-GalexieBox` and `Explorer-production-IndexerBox` (`pnpm exec
-cdk --app "node dist/bin/production.js" deploy Explorer-production-GalexieBox
-Explorer-production-IndexerBox` in `infra/` after `make -C infra build`): each
+`Explorer-production-GalexieBox`, `Explorer-production-IndexerBox` and
+`Explorer-production-EnrichmentBox` (`pnpm exec cdk --app "node
+dist/bin/production.js" deploy Explorer-production-GalexieBox
+Explorer-production-IndexerBox Explorer-production-EnrichmentBox` in `infra/`
+after `make -C infra build`): each
 role allows AWS calls only from the IP read at deploy, so until then every call
 from the box gets 403.
 

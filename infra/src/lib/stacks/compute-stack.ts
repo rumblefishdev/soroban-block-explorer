@@ -14,6 +14,7 @@ import { RustFunction } from 'cargo-lambda-cdk';
 import type { Construct } from 'constructs';
 
 import { spaOrigins, type EnvironmentConfig } from '../types.js';
+import { enrichmentQueueName } from '../enrichment-queue.js';
 import { mtlsSecretArn, secretsManagerLayerArn } from '../mtls.js';
 import { stellarXdrMajor } from '../stellar-xdr-pin.js';
 import { PublicLakeKeepalive } from './public-lake-keepalive.js';
@@ -187,7 +188,7 @@ export class ComputeStack extends cdk.Stack {
       config.enrichmentWorkerLambdaTimeout * 6
     );
     const enrichmentQueue = new sqs.Queue(this, 'EnrichmentQueue', {
-      queueName: `${config.envName}-enrichment`,
+      queueName: enrichmentQueueName(config),
       retentionPeriod: cdk.Duration.days(DLQ_RETENTION_DAYS),
       visibilityTimeout: cdk.Duration.seconds(
         enrichmentVisibilityTimeoutSeconds

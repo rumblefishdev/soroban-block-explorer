@@ -1,0 +1,6 @@
+# Managed by Ansible (role ingestion). AWS config of the service
+# {{ service_name }}, for its container as AWS_CONFIG_FILE.
+# credential_process, never a credentials file: the SDK reads one once and
+# never learns it expired (Galexie, 2026-12-11; role galexie's aws-config).
+[default]
+credential_process = {{ service_etc }}/credential-process

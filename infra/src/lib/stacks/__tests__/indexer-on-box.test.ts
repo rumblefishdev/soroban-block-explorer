@@ -28,7 +28,9 @@ function compute(live: boolean): Resource[] {
   });
   const indexerBox = { ...(production.indexerBox as BoxRoleConfig), live };
   createApp({
-    config: { ...production, indexerBox },
+    // The worker's mapping is the control below. Production's number goes to 0,
+    // which removes the mapping, when the worker moves to the box (task 0695).
+    config: { ...production, enrichmentWorkerLambdaConcurrency: 1, indexerBox },
     cargoWorkspacePath: repo,
   });
   const file = join(out, 'Explorer-production-Compute.template.json');

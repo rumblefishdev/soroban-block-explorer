@@ -1,8 +1,13 @@
-# The ingestion services on ch-prod-01 (task 0694, stage 2 of 0685): the
-# explorer's indexer as a service. Never beside the Lambda
-# `production-soroban-explorer-indexer`: two would race the cursor. The role
-# `ingestion` checks that before a start, a `docker compose up` by hand does
-# not. Cutover and rollback: infra-hetzner/README.md, "Indexer on the box".
+# The ingestion services on ch-prod-01 (stage 2 of 0685). Cutovers and
+# rollbacks: infra-hetzner/README.md, "Indexer on the box" and "Enrichment
+# worker on the box".
+#
+# - `indexer` (task 0694): the explorer's indexer. Never beside the Lambda
+#   `production-soroban-explorer-indexer`: two would race the cursor. The role
+#   `ingestion` checks that before a start, a `docker compose up` by hand does
+#   not, so always name the service.
+# - `enrichment` (task 0695): the enrichment worker. Beside its Lambda it is
+#   safe: the queue gives each message to one of them.
 #
 # Its own Compose project, apart from ClickHouse's and Galexie's, so a new
 # indexer image recreates neither.
@@ -14,33 +19,44 @@
 #   no password there: ClickHouse takes any, and `serve` refuses an empty
 #   one, so CLICKHOUSE_PASSWORD is a placeholder, not a secret. The network
 #   also admits `dev_shared`, an admin, without a password, so only our own
-#   code belongs on it: the indexer listens on no port and reads only our
-#   ledger bucket. Galexie and x402 stay off it.
+#   code belongs on it, and neither service listens on a port: the indexer
+#   reads only our ledger bucket; the enrichment worker fetches URLs that
+#   issuers choose, but only over https with the certificate checked, which
+#   ClickHouse's plain HTTP cannot answer (0695, S-serve-as-built.md, "SSRF").
+#   Galexie and x402 stay off it.
 # - **No env file.** Every value is fixed for production and none is secret;
-#   the Lambda's are in compute-stack.ts.
+#   the Lambdas' are in compute-stack.ts and envs/production.json.
 # - **AWS through credential_process**, as Galexie's (docker-compose.galexie.yml):
-#   /etc/indexer-box holds aws-config, the script and the box's key (role
+#   /etc/<service>-box holds aws-config, the script and the box's key (role
 #   `ingestion`); `create_host_path: false` makes a missing path fail the `up`.
+#   A key and a role for each service, so neither can act as the other.
 # - **No RUST_LOG.** The default, `info,aws_config=warn`, is what we want: at
 #   INFO `aws_config` prints the access key id of every session.
-# - **130 s stop grace.** SIGTERM lets `serve` finish the file it is on, up to
-#   120 s; a SIGKILL before that loses the file's enrichment candidates.
-# - **No healthcheck.** A failed ledger is retried for ever and a dead process
-#   restarted; what is left, a stuck one, pages `production-ingestion-stall`.
-# - **Memory cap 512 MiB**, the Lambda's size; the Lambda used at most 183 MiB
-#   over 517,000 runs (30 days to 2026-12-18). The container limits on the box
-#   were 114.9 GiB of 125.7 before it (the budget is in
+# - **Stop grace**: SIGTERM lets `serve` finish what it is on. The indexer's
+#   file takes up to 120 s, and a SIGKILL before that loses its enrichment
+#   candidates; the worker's message takes up to 30 s, and after a SIGKILL it
+#   comes back when the queue's visibility timeout ends.
+# - **No healthcheck.** A failed ledger is retried for ever, a failed message
+#   comes back, and a dead process is restarted. What is left is a stuck one:
+#   the indexer's pages `production-ingestion-stall`, the worker's
+#   `production-enrichment-stall` (the age of the oldest message).
+# - **Memory caps.** Indexer 512 MiB, the Lambda's size; the Lambda used at
+#   most 183 MiB over 517,000 runs (30 days to 2026-12-18). Worker 128 MiB,
+#   three times its Lambda's peak of 42. The container limits on the box were
+#   114.9 GiB of 125.7 before both (the budget is in
 #   crates/db-clickhouse/config.d/memory.xml). Default CPU weight, unlike
-#   Galexie's: every reader waits for it, and it needs little.
+#   Galexie's: every reader waits for the indexer, and both need little.
+# - **The worker has no capability and can gain none**, since it parses what
+#   strangers serve. Root without them still reads its own 0600 key.
 
 name: ingestion
 
 services:
   indexer:
-    # crates/indexer/Dockerfile, built by the release workflow; the digest is
-    # in the run's summary ("Indexer image"). Pin the image of a release tag,
-    # so the box runs the commit the Lambda runs and a rollback changes only
-    # the place. This one: production-2026.12.18-1-Compute (edb30398).
+    # crates/Dockerfile, built by the release workflow; the digest is in the
+    # run's summary. Pin the image of a release tag, so the box runs the commit
+    # the Lambda runs and a rollback changes only the place. This one:
+    # production-2026.12.18-1-Compute (edb30398).
     image: ghcr.io/rumblefishdev/soroban-block-explorer/indexer@sha256:5357574d7773da809e4e42bdcc4d47886ea7583a0172047a7bdc727b587de740
     environment:
       ENV_NAME: production
@@ -82,6 +98,52 @@ services:
       driver: json-file
       options:
         max-size: '100m'
+        max-file: '5'
+    networks:
+      - clickhouse
+
+  enrichment:
+    # Pinned as the indexer's, from the summary's "Box image:
+    # enrichment-worker". This one is from `develop` (6b5f34e7), built before
+    # any release had it: pin a release tag's before the cutover.
+    image: ghcr.io/rumblefishdev/soroban-block-explorer/enrichment-worker@sha256:21f45dafd97b7807e13137147133981e0d727f6d8e176536f18658bbd1f7f049
+    environment:
+      ENRICHMENT_QUEUE_URL: https://sqs.eu-central-1.amazonaws.com/750702271865/production-enrichment
+      # `sorobanRpcUrls` in infra/envs/production.json, as the Lambda's.
+      SOROBAN_RPC_URLS: https://mainnet.sorobanrpc.com,https://soroban-rpc.mainnet.stellar.gateway.fm/,https://rpc.ankr.com/stellar_soroban,https://stellar.api.onfinality.io/public
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ingestion_writer
+      CLICKHOUSE_PASSWORD: none-needed
+      CLICKHOUSE_DATABASE: default
+      AWS_REGION: eu-central-1
+      AWS_CONFIG_FILE: /etc/enrichment-box/aws-config
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes:
+      - type: bind
+        source: /etc/enrichment-box
+        target: /etc/enrichment-box
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /usr/local/bin/aws_signing_helper
+        target: /usr/local/bin/aws_signing_helper
+        read_only: true
+        bind:
+          create_host_path: false
+    user: '0:0'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    stop_grace_period: 45s
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: '20m'
         max-file: '5'
     networks:
       - clickhouse

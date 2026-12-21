@@ -91,8 +91,40 @@ the queue, fetches the data, and writes the typed columns.
 The worker dispatches each `SqsMessage` to a per-kind handler in
 `enrichment_shared::enrich_and_persist`. Kinds plug in by adding a new
 `EnrichmentMessage` enum variant + match arm in
-`crates/enrichment-worker/src/main.rs` — **no CDK change** (the same
+`crates/enrichment-worker/src/lib.rs` — **no CDK change** (the same
 queue / DLQ / alarm / concurrency cap absorbs every kind).
+
+**Two ways to run the worker (task 0695).** `lib.rs` holds what happens to
+one message: `handle_body`, then `acknowledge` decides whether it is deleted.
+Two binaries feed it:
+
+- `enrichment-worker`, the Lambda (`main.rs`): an event source mapping hands
+  it batches of up to 10, and a message not acknowledged goes back as a
+  `BatchItemFailure`. Runs in production today.
+- `serve` (`src/bin/serve.rs`, `serve.rs`), for `ch-prod-01`: long-polls
+  `ReceiveMessage` (20 s, one message at a time), gives each message at most
+  30 s (the Lambda's function timeout; a timeout is transient) and deletes it
+  only when acknowledged. A message not deleted comes back after the queue's
+  visibility timeout (180 s) and reaches the DLQ after 3 deliveries, as with
+  the Lambda: both settings are on the queue. After a failure of what every
+  message needs (a failed receive or delete, a ClickHouse error, a message
+  out of time) it waits 5 s, then 10, 20, 40 and 60 s while they go on. A
+  failed fetch does not hold up the queue: mostly it is one host's trouble. An
+  RPC pool that answers 429 or 5xx, or not at all, is not told apart from
+  that: its NFT messages end in the DLQ after 3 deliveries, as with the
+  Lambda. A panic is a transient failure of its message, as in the Lambda
+  runtime.
+  ClickHouse over plain HTTP on the box's network
+  (`CLICKHOUSE_URL`/`USER`/`PASSWORD`/`DATABASE`, all required), AWS
+  through the Roles Anywhere role `production-enrichment-box` (receive and
+  delete only). SIGTERM ends it after the current message. Its image
+  (`crates/Dockerfile`, as the indexer's) goes to GHCR from the release
+  workflow. Its container is the service `enrichment` of
+  `docker-compose.ingestion.yml`, installed by the Ansible role `ingestion`
+  and started only with `enrichment_box_running=true`. It may run beside the
+  Lambda, since both take from one queue; the cutover
+  (`infra-hetzner/README.md`, "Enrichment worker on the box") then turns the
+  Lambda's event source mapping off.
 
 ## 3. Enrichment kinds
 
@@ -208,11 +240,11 @@ because of an enrichment failure.
 
 | Knob                        | Value                                                                                                                             | Where                                                                                                                                                                                                                                               |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker reserved concurrency | 5                                                                                                                                 | CDK enrichment stack (task 0191)                                                                                                                                                                                                                    |
-| SQS visibility timeout      | 30 s                                                                                                                              | Same                                                                                                                                                                                                                                                |
+| Worker reserved concurrency | 1 (Lambda); `serve` works one message at a time                                                                                   | `enrichmentWorkerLambdaConcurrency` in `infra/envs/<env>.json`                                                                                                                                                                                      |
+| SQS visibility timeout      | 180 s (6 × the Lambda's 30 s timeout)                                                                                             | `compute-stack.ts`                                                                                                                                                                                                                                  |
 | Max receives → DLQ          | 3                                                                                                                                 | Same                                                                                                                                                                                                                                                |
 | DepthAlarm threshold        | inherited from 0191                                                                                                               | Same                                                                                                                                                                                                                                                |
-| Cache TTL (both kinds)      | 24 h                                                                                                                              | `Sep1Fetcher` / `NftTokenUriFetcher`                                                                                                                                                                                                                |
+| Cache TTL (both kinds)      | 24 h; `stellar.toml` in `serve`: 60 s (an asset missing from an old copy would get an empty row for good)                         | `Sep1Fetcher` / `NftTokenUriFetcher`; `SEP1_CACHE_TTL` in `serve.rs`                                                                                                                                                                                |
 | Cache capacity (both kinds) | 1024 entries                                                                                                                      | Same                                                                                                                                                                                                                                                |
 | RPC pool                    | per network: mainnet 4 keyless endpoints (SDF, gateway.fm, Ankr, OnFinality), testnet 3 keyless endpoints (SDF, gateway.fm, Ankr) | `sorobanRpcUrls` in `infra/envs/<env>.json` → `SOROBAN_RPC_URLS` on the worker and the API; the backfill CLI takes the same env. Required, no default in code (an RPC answers for one network only, lore-0553) — round-robin + failover (task 0311) |
 | IPFS gateways               | `ipfs.filebase.io` + `gateway.pinata.cloud`                                                                                       | `DEFAULT_IPFS_GATEWAYS` in code — tried in order; the first also forms stored `ipfs://` image URLs (task 0520; `ipfs.io` retired, `cloudflare-ipfs.com` sunset). `IPFS_GATEWAY_BASES` env overrides the fetch pool only                             |

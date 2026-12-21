@@ -17,7 +17,7 @@ infra-hetzner/
 
 (at repo root)
 docker-compose.prod.yml      ← Production overlay over the dev compose file
-docker-compose.ingestion.yml ← The explorer's indexer, a project of its own
+docker-compose.ingestion.yml ← The explorer's indexer and enrichment worker, a project of their own
 
 (in crates/db-clickhouse/)
 config.d/memory.xml          ← Production memory tuning
@@ -459,8 +459,14 @@ facilitator with its OpenBao and Postgres.
 
    While production's indexer runs on the box (`indexerBox.live` in
    `infra/envs/production.json`), take `production-soroban-explorer-indexer`
-   out of the list: resuming it would start a second indexer. Leave the one on
-   the box running: it retries until ClickHouse is back.
+   out of the list: resuming it would start a second indexer. Once the
+   enrichment worker runs on the box and its Lambda's mapping is off, take
+   `production-soroban-explorer-enrichment-worker` out too. Leave both
+   containers running. The indexer retries until ClickHouse is back. The worker
+   gets a message three times, 3 minutes apart: if ClickHouse is away for more
+   than about 6 minutes, the few that were still queued land in
+   `production-enrichment-dlq`, so redrive them
+   ([`docs/runbooks/dlq.md`](../docs/runbooks/dlq.md)).
 
    This is for noise, not for data: the indexers resume from their cursors
    and prices from its ClickHouse cursor. Without the pause every doorbell
@@ -523,9 +529,9 @@ rules. Each one recovers when its side is back. The two stall pages come about
    every process, so the libraries need no check of their own.
 
 4. **Resume** the consumers: the same list, the loop from Before step 4 with
-   `--enabled`. An indexer on the box came back by itself (`docker ps`). If
-   not, in `/srv/app`:
-   `docker compose -f docker-compose.ingestion.yml up -d --force-recreate indexer`.
+   `--enabled`. The indexer and the enrichment worker, where they run on the
+   box, came back by themselves (`docker ps`). If one did not, in `/srv/app`:
+   `docker compose -f docker-compose.ingestion.yml up -d --force-recreate <indexer|enrichment>`.
    Then watch `production-ingestion-stall`, `testnet-ingestion-stall` and
    `prices-production-ledger-processor-lag` go back to OK, check that
    `prices-ingest-dlq-production` and the explorer's DLQs are empty, and run
@@ -887,8 +893,8 @@ cursor() { ssh deploy@<ch-prod-01-ip> 'docker exec app-clickhouse-1 clickhouse-c
 
 **Prepare** (changes nothing that runs):
 
-1. Release with a Compute tag. Its run's summary, "Indexer image", has the
-   digest: the box then runs the Lambda's commit.
+1. Release with a Compute tag. Its run's summary, "Box image: indexer", has
+   the digest: the box then runs the Lambda's commit.
 2. Put that digest in `docker-compose.ingestion.yml` by pull request, then
    install it: `ansible-playbook -i inventory.ini site.yml --tags ingestion`,
    with `indexer_box_running=false`.
@@ -1005,17 +1011,118 @@ still writes to S3):
   `production-indexer-failures` reads the Lambda's log group and stays quiet;
   `production-ingestion-stall` is the alarm that covers this.
 
+### Enrichment worker on the box (task 0695)
+
+`docker-compose.ingestion.yml` also runs the enrichment worker (`serve`),
+installed by the same role. Unlike the indexer it may run beside its Lambda,
+`production-soroban-explorer-enrichment-worker`: both take messages from the
+queue `production-enrichment`, SQS gives each message to one of them, and
+writing the same row twice is harmless. So the role asks AWS nothing before it
+starts the worker, and the two can overlap during a switch.
+
+`enrichment_box_running` in `inventory.ini` is its switch. `false`, the
+default, installs files and starts nothing. With the container running, a run
+from an inventory that does not say `true` stops before it changes the box. An
+inventory without the three `enrichment_box_*_arn` values skips the worker.
+
+The commands below run on your machine, with the `AWS_REGION` and
+`AWS_PROFILE` of "Indexer on the box":
+
+```bash
+F=production-soroban-explorer-enrichment-worker
+mapping() { aws lambda list-event-source-mappings --function-name $F --query 'EventSourceMappings[].[UUID,State]' --output text; }
+queue() { for q in production-enrichment production-enrichment-dlq; do aws sqs get-queue-attributes \
+  --queue-url https://sqs.$AWS_REGION.amazonaws.com/750702271865/$q --query Attributes --output text \
+  --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible; done; }
+```
+
+**Prepare** (changes nothing that runs):
+
+1. Deploy `Explorer-production-EnrichmentBox` (`cdk deploy`, as in
+   [`docs/deployment.md`](../docs/deployment.md#galexie-live-ingestion--ingestion-stack))
+   and put its three outputs in `inventory.ini`
+   (`enrichment_box_*_arn`, see `inventory.ini.example`).
+2. `ansible-playbook -i inventory.ini site.yml --tags ingestion`, with
+   `enrichment_box_running=false`. It makes the key on the box, fetches the CSR
+   and prints the key's hash. Sign the CSR
+   ([`ca/README.md`](ca/README.md#signing-a-csr-made-on-the-box)) and run it
+   again: it installs the certificate.
+3. On the box, pull the image and check both ways out of the container. Expect
+   `1` (AWS gave a session; nothing of it is printed) and `clickhouse ok`:
+
+   ```bash
+   cd /srv/app && docker compose -f docker-compose.ingestion.yml pull enrichment
+   docker compose -f docker-compose.ingestion.yml run --rm -T --entrypoint /bin/bash enrichment -c \
+     '/etc/enrichment-box/credential-process | grep -c Expiration; timeout 5 bash -c "</dev/tcp/clickhouse/8123" && echo clickhouse ok'
+   ```
+
+4. Pin the image of a release tag (the run's summary, "Box image:
+   enrichment-worker") by pull request, and install it as in step 2.
+5. The alarm `production-enrichment-stall` must be deployed (a release tag with
+   `-CloudWatch`), and `production-enrichment-dlq-depth` must be `OK`.
+   `production-enrichment-worker-error-rate` reads the Lambda's errors and goes
+   quiet with it. Then nothing else would notice a worker that stopped, and only
+   the DLQ alarm one that takes every message and fails it (a missing grant, a
+   crash per message): those reach the DLQ in ~9 minutes and never age to the
+   stall alarm's 30. A DLQ alarm already red would hide them, so redrive or
+   purge first ([`docs/runbooks/dlq.md`](../docs/runbooks/dlq.md)):
+
+   ```bash
+   aws cloudwatch describe-alarms --alarm-names production-enrichment-stall production-enrichment-dlq-depth --query 'MetricAlarms[].[AlarmName,StateValue]' --output text
+   ```
+
+   Expect two lines, both `OK`. A missing `enrichment-stall` line means it is
+   not deployed.
+
+**Cut over:**
+
+1. Set `enrichment_box_running=true` in `inventory.ini` and run
+   `--tags ingestion`. `docker logs ingestion-enrichment-1` on the box has the
+   line `enrichment-worker serve — starting`, then no `ERROR`.
+2. Turn the Lambda off, and wait until `mapping` says `Disabled`:
+
+   ```bash
+   aws lambda update-event-source-mapping --uuid "$(mapping | cut -f1)" --no-enabled --query State --output text
+   ```
+
+3. Check: `queue` keeps going back to 0 waiting messages, its second line (the
+   DLQ) does not grow, and `asset_enrichment` or `nft_enrichment` gets rows
+   with a `version` after the switch.
+4. Set `enrichmentWorkerLambdaConcurrency: 0` in
+   `infra/envs/production.json` and deploy Compute soon after: that removes
+   the mapping, so no later deploy can turn it on. In the same pull request set
+   `enrichment_box_running=true` in `inventory.ini.example`, and tell the other
+   operators to set it, with the three ARNs, in their own `inventory.ini`.
+
+**Roll back** (in any order, since both may run):
+
+1. Turn the Lambda on, with `--enabled` in the command above. After step 4 of
+   the cutover the mapping is gone: set the concurrency back to `1` and deploy
+   Compute instead. Messages wait in the queue for up to 14 days.
+2. Set `enrichment_box_running=false` in `inventory.ini`, then on the box:
+
+   ```bash
+   cd /srv/app && docker logs ingestion-enrichment-1 > ~/enrichment-$(date -u +%FT%H%MZ).log 2>&1
+   docker compose -f docker-compose.ingestion.yml rm -sf enrichment   # up to 45 s: it finishes its message
+   ```
+
+**While the worker runs here:** a new version, a restart after an `ALTER` on
+`asset_enrichment` or `nft_enrichment`, and a pause work as the indexer's
+above, with `enrichment` and `enrichment_box_running` in place of `indexer` and
+`indexer_box_running`.
+
 ### Logs
 
-| What              | Where                                               |
-| ----------------- | --------------------------------------------------- |
-| Caddy access      | `docker logs caddy` (JSON, structured)              |
-| CH server         | `docker logs clickhouse` + `/srv/clickhouse-logs/`  |
-| Sidecar init      | `docker logs db-clickhouse-init`                    |
-| Indexer (if here) | `docker logs ingestion-indexer-1` (JSON)            |
-| Backup cron       | `/var/log/ch-backup.log` (rotated weekly, 26 weeks) |
-| fail2ban / ufw    | `journalctl -u fail2ban -u ufw`                     |
-| versitygw cleanup | `/var/log/versitygw-cleanup.log` (a line a run)     |
+| What                 | Where                                               |
+| -------------------- | --------------------------------------------------- |
+| Caddy access         | `docker logs caddy` (JSON, structured)              |
+| CH server            | `docker logs clickhouse` + `/srv/clickhouse-logs/`  |
+| Sidecar init         | `docker logs db-clickhouse-init`                    |
+| Indexer (if here)    | `docker logs ingestion-indexer-1` (JSON)            |
+| Enrichment (if here) | `docker logs ingestion-enrichment-1` (JSON)         |
+| Backup cron          | `/var/log/ch-backup.log` (rotated weekly, 26 weeks) |
+| fail2ban / ufw       | `journalctl -u fail2ban -u ufw`                     |
+| versitygw cleanup    | `/var/log/versitygw-cleanup.log` (a line a run)     |
 
 ## Future work (out of scope for the current task)
 
