@@ -1059,15 +1059,20 @@ queue() { for q in production-enrichment production-enrichment-dlq; do aws sqs g
 4. Pin the image of a release tag (the run's summary, "Box image:
    enrichment-worker") by pull request, and install it as in step 2.
 5. The alarm `production-enrichment-stall` must be deployed (a release tag with
-   `-CloudWatch`). `production-enrichment-worker-error-rate` reads the Lambda's
-   errors and goes quiet with it, and nothing else would notice a worker that
-   stopped:
+   `-CloudWatch`), and `production-enrichment-dlq-depth` must be `OK`.
+   `production-enrichment-worker-error-rate` reads the Lambda's errors and goes
+   quiet with it. Then nothing else would notice a worker that stopped, and only
+   the DLQ alarm one that takes every message and fails it (a missing grant, a
+   crash per message): those reach the DLQ in ~9 minutes and never age to the
+   stall alarm's 30. A DLQ alarm already red would hide them, so redrive or
+   purge first ([`docs/runbooks/dlq.md`](../docs/runbooks/dlq.md)):
 
    ```bash
-   aws cloudwatch describe-alarms --alarm-names production-enrichment-stall --query 'MetricAlarms[].StateValue' --output text
+   aws cloudwatch describe-alarms --alarm-names production-enrichment-stall production-enrichment-dlq-depth --query 'MetricAlarms[].[AlarmName,StateValue]' --output text
    ```
 
-   Expect `OK`. No output means it is not deployed.
+   Expect two lines, both `OK`. A missing `enrichment-stall` line means it is
+   not deployed.
 
 **Cut over:**
 

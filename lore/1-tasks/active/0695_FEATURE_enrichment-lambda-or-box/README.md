@@ -36,9 +36,9 @@ cutover.
   `ingestion`, off (PR 839); the alarm `enrichment-stall`. Nothing deployed.
 - Next, in order: deploy the AWS role and sign the CSR, a release's image, the
   alarm's deploy, cutover — `notes/S-serve-as-built.md` § Left.
-- In force: the Lambda consumes the queue; `production-enrichment-dlq-depth`
-  is latched on 2 NGACT messages since 2026-12-14 (SEP-1 timeouts, not this
-  work).
+- In force: the Lambda consumes the queue. `production-enrichment-dlq-depth`
+  is `OK` again since 2026-12-21 10:06 UTC: its 2 NGACT messages (SEP-1
+  timeouts, not this work) were purged, and the cutover's Prepare checks it.
 
 ## The decision and its numbers
 

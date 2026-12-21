@@ -1113,8 +1113,9 @@ The deployed alarms (production; authoritative definitions in
 - Type-1 enrichment DLQ depth above 0
 - Enrichment worker errors — any Lambda `Errors` in 5 minutes (task 0672)
 - Enrichment stall — the oldest message in the enrichment queue over 30 minutes
-  old (task 0695), in both environments. It reads the queue, so it sees a
-  worker that stopped wherever it runs, the Lambda or `ch-prod-01`
+  old (task 0695), in both environments; not deployed yet, it ships with the
+  next `-CloudWatch` release. It reads the queue, so it sees a worker that
+  stopped wherever it runs, the Lambda or `ch-prod-01`
 - API Gateway 5xx — **any single** 5xx in a 5-minute window (zero tolerance;
   the response to a page is to fix the class, not to raise a threshold — see
   [`docs/runbooks/api-5xx.md`](../../runbooks/api-5xx.md))

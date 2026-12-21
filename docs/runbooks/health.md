@@ -116,6 +116,12 @@ GROUP BY 1,2 ORDER BY 3 DESC"` — code 243 hits EVERY writer on the box
   `aws sqs get-queue-attributes --queue-url https://sqs.eu-central-1.amazonaws.com/750702271865/<env>-enrichment --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible`.
   - It shrinks: a burst, wait. On testnet ~2,100 queued messages took an hour
     (2026-11-10).
+  - It does not, and `ingestion-stall` paged too, or the worker's log shows
+    ClickHouse errors: ClickHouse is the cause. On the box `serve` then waits
+    up to 60 s between messages, so a ~30-minute outage pages both. Fix
+    ClickHouse ("Ingestion is behind" above); the queue drains by itself.
+    Messages that used their three deliveries meanwhile are in the DLQ:
+    redrive them ([dlq.md](./dlq.md)).
   - It does not, and the worker is the Lambda: is its event source mapping
     `Enabled`? Then read the log of
     `<env>-soroban-explorer-enrichment-worker`.

@@ -250,7 +250,10 @@ or stops verifying certificates.
    Lambda.
 4. **Cutover** (README, "Cut over"), watch the DLQ alarm. Then the Lambda and
    its `lambda-enrichment-production` mTLS secret go.
-5. **The DLQ now**: 2 NGACT messages, alarm latched since 2026-12-14; redrive
-   or purge per `docs/runbooks/dlq.md`. Separately: should a SEP-1 timeout on
-   its third delivery be a sentinel instead of a DLQ entry? (14 hosts in 30
-   days.)
+5. **The DLQ**: done before the cutover (review of #840), since after it the
+   DLQ alarm is the only page for a box worker that fails every message. Its 2
+   NGACT messages were purged on 2026-12-21, not redriven: `asset_enrichment`
+   already had NGACT's empty row, its issuer has no `home_domain`. `OK` since
+   10:06 UTC; the README's Prepare now checks it. Still open: should a SEP-1
+   timeout on its third delivery be a sentinel instead of a DLQ entry? (14
+   hosts in 30 days.)
