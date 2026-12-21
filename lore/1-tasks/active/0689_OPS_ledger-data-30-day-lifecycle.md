@@ -29,7 +29,13 @@ the deploy nothing is deleted (ADR 0006): 616 GiB, +~85 GiB a month.
 ## Current state
 
 - Done: the rule, its test, ADR 0006 and the docs. Not deployed.
-- Next: merge, then deploy by hand from `develop`, after
+- Next: merge only when deploying, in one sitting: once the rule is on
+  `develop`, any `production-…-all` tag ships it too, at a time nobody picked.
+  Right before the deploy, check that every file in the partitions that cross
+  30 days by then is in the lake (empty output = all there; covers a deploy
+  until ~2026-12-29):
+  `for p in FC17FFFF--65536000-65599999 FC1705FF--65600000-65663999 FC160BFF--65664000-65727999; do comm -23 <(aws s3 ls s3://production-stellar-ledger-data/$p/ | awk '$3>0{print $4}' | sort) <(aws s3 ls --no-sign-request --region us-east-2 s3://aws-public-blockchain/v1.1/stellar/ledgers/pubnet/$p/ | awk '$3>0{print $4}' | sort); done`.
+  Then deploy by hand from `develop`, after
   `make -C infra build`, in `infra/`:
   `AWS_PROFILE=soroban-admin pnpm exec cdk --app "node dist/bin/production.js" deploy Explorer-production-LedgerBucket --exclusively --require-approval broadening`.
   It does not stop to ask: the change touches no IAM. With `--exclusively`

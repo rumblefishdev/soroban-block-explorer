@@ -40,7 +40,8 @@ export class LedgerBucketStack extends cdk.Stack {
       versioned: false,
       lifecycleRules: [{ expiration: cdk.Duration.days(30) }],
       // Retention is independent of the (now-fixed) encryption choice:
-      // production keeps its data, ephemeral envs auto-clean on teardown.
+      // production's bucket outlives a stack teardown, ephemeral envs'
+      // buckets are emptied and deleted with it.
       removalPolicy: config.kmsEncryption
         ? cdk.RemovalPolicy.RETAIN
         : cdk.RemovalPolicy.DESTROY,

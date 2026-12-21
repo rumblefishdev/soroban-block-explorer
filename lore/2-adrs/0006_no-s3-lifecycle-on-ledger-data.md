@@ -67,10 +67,13 @@ Decided 2026-12-15 in
 **Why 30 days**
 
 ClickHouse backups are weekly and four are kept, so the oldest is at most 28
-days old when the next one replaces it. 30 days of files still cover the
-ledgers since that backup, with ~2 days to spare. A later restore, or one from
-an older archive after a missed backup, reads the lake (`docs/backups.md`,
-"After a restore").
+days old when the next one replaces it. The documented restore re-ingests the
+gap from the lake (`docs/backups.md`, "After a restore"), whatever the
+window. What the 30 days buy is that the indexer also refills by itself, from
+`max(sequence) + 1`, after a restore from any of the four, with ~2 days to
+spare. Under 28 days that stops: the indexer would wait at the first expired
+file, with no error, until a backfill fills the gap. An older archive (a missed
+backup, a pre-op snapshot) already needs that backfill.
 
 **Consequences**
 
