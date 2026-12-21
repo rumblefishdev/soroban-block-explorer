@@ -14,6 +14,13 @@ history:
     note: >
       The x402 facilitator will require an API key on testnet, as it does on
       mainnet. Reverses decision 11 of 0682, which left the key out.
+  - date: 2026-12-21
+    status: active
+    who: karolkow
+    note: >
+      The Lambda reads the key at cold start from a fixed secret name, as it
+      reads its mTLS bundle and as the Prices API reads its key; no config
+      field and no deploy-time reference.
 ---
 
 # FEATURE: the paid routes send the x402 facilitator an API key
@@ -26,9 +33,10 @@ testnet. The API must send one before that day, or every payment fails.
 
 ## Current state
 
-- Done: the API can send a key, and the infra can pass it one (#812).
-- Next: review and merge, then a key, its secret and the config field.
-- In force: no key is sent until the config names a secret.
+- Done: the API reads a key at cold start and sends it (#812).
+- Next: review and merge, then a key and its secret.
+- In force: no key is sent until the secret exists; each cold start without it
+  logs one warning.
 
 ## Context
 
@@ -38,10 +46,12 @@ Prices API both send a key.
 
 ## Implementation Plan
 
-1. `X402_API_KEY` becomes an optional setting of the paid routes (#812).
-2. A person creates a Secrets Manager secret with a testnet key as plain text.
-3. `x402.apiKeySecretName` in `infra/envs/testnet.json` names that secret, and
-   Compute is deployed.
+1. The API Lambda reads the key at cold start from the secret
+   `soroban/<env>/x402/api-key`, through the same extension as its mTLS bundle
+   (#812). A local run takes `X402_API_KEY`.
+2. Compute is deployed with #812, which grants the Lambda read access.
+3. A person creates the secret `soroban/testnet/x402/api-key` with a testnet key
+   as plain text. The next cold start picks it up; no deploy.
 
 ## Acceptance Criteria
 
