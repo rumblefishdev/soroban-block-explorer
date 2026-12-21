@@ -20,13 +20,20 @@ history:
     note: >
       Waits for stellar-prices-api 0367 step 1f (with its 3b), agreed in the
       review of stellar-prices-api#460.
+  - date: '2026-12-21'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      No week of waiting: the removal starts as soon as stellar-prices-api's
+      1f is deployed, and its 1f follows its cutover as soon as the service
+      runs on the box.
 ---
 
 # OPS: retire AWS ingestion
 
 ## Summary
 
-After a week without a rollback, remove what stage 2 left unused in AWS: the
+As soon as nothing needs it, remove what stage 2 left unused in AWS: the
 production indexer Lambda, the ingest SNS/SQS, and the ledger bucket once its
 lifecycle (0689) empties it (plan step 5).
 
@@ -34,7 +41,8 @@ lifecycle (0689) empties it (plan step 5).
 
 - Next: needs every other stage 2 task, and stellar-prices-api off the
   bucket: its 0367 step 1f, deployed. Its processor moves to the box with
-  Galexie (0691), and 1f retires its Lambda path a week after that cutover.
+  Galexie (0691), and 1f retires its Lambda path right after that cutover,
+  with no week of waiting (decided 2026-12-21).
 - **Nothing here starts before that 1f is deployed.** Until then the prices
   stacks subscribe a queue to the ingest topic and read five
   `/platform/{env}/*` SSM parameters at deploy: the bucket's name and ARN,
@@ -57,7 +65,6 @@ lifecycle (0689) empties it (plan step 5).
 
 ## Acceptance Criteria
 
-- [ ] A week on the box without a rollback before the first removal
 - [ ] Before the first removal: stellar-prices-api 0367 step 1f is deployed,
       and no prices template reads a `/platform/{env}/*` parameter or
       subscribes to the ingest topic
