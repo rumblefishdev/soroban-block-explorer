@@ -2,7 +2,7 @@
 id: '0693'
 title: 'FEATURE: explorer indexer as a long-running service (reconcile moved, serve binary, x86_64 image)'
 type: FEATURE
-status: active
+status: completed
 related_adr: ['0054']
 related_tasks: ['0685', '0691', '0692', '0694']
 tags: [priority-high, effort-large, layer-backend, ingestion]
@@ -41,6 +41,14 @@ history:
       PR c) (#824) merged and the first image pushed by a dispatch on
       `develop`. The package is public and stays so (user's decision), so
       the box needs no GHCR login. Left: what only 0694's run can show.
+  - date: '2026-12-21'
+    status: completed
+    who: stkrolikiewicz
+    note: >
+      Closed after 0694's first three days: the release image runs on the box
+      by digest, every ledger since the cutover has all its transactions, and
+      the lag metric and the enrichment messages go out for real. Row equality
+      with the Lambda rests on the 2026-12-17 check (notes/S-serve-as-built.md).
 ---
 
 # FEATURE: explorer indexer as a service
@@ -53,14 +61,12 @@ logic stays; what changes is the loop around it, the endpoints and the image.
 
 ## Current state
 
-- Done: PR a), b) and c) are on `develop`. `serve` is built, not deployed.
-- Done: the first x86_64 image is on GHCR, in a public package; its digest is
-  in `notes/S-image-as-built.md`. `deploy-production.yml` builds the next
-  ones on the tags that deploy Compute.
-- Next: 0694 runs it on the box, pinned by digest, pulled without a login.
-  Left for that first run, with 0692's role: a
-  real `PutMetricData`, and how `*-ingestion-stall` reads a series that
-  arrives in 15 s parts.
+- Done: PR a), b) and c) are on `develop`; the images come from
+  `deploy-production.yml` on the tags that deploy Compute.
+- Done: since 2026-12-18 13:28 UTC `serve` is production's indexer on the box
+  (0694), from the image of `production-2026.12.18-1-Compute`, pinned by
+  digest in `docker-compose.ingestion.yml`. Checked on 2026-12-21:
+  Implementation Notes, "After the cutover".
 - In force: one runner at a time — two would race the cursor (why the Lambda
   has reserved concurrency 1). `serve` does not check it: the cutover (0694)
   stops the Lambda first.
@@ -94,12 +100,16 @@ Three PRs, split by risk:
 ## Acceptance Criteria
 
 - [x] PR a) is a pure move; tests unchanged (42 before and after)
-- [ ] `serve` against S3 and production ClickHouse indexes the same rows as
-      the Lambda over the same range (read-only check first). The read-only
-      check is done, see Implementation Notes; against production ClickHouse
-      it runs at the cutover (0694).
-- [ ] An x86_64 image is built by CI and pinned by digest. CI built the
-      first one on 2026-12-18; the pin is 0694's.
+- [x] `serve` against S3 and production ClickHouse indexes the same rows as
+      the Lambda over the same range (read-only check first). Row equality:
+      the read-only check of 2026-12-17 (four ranges, a local build). On
+      production: every ledger since the cutover has all its transactions, as
+      the Lambda's did. Implementation Notes, "After the cutover", says what
+      this does not show.
+- [x] An x86_64 image is built by CI and pinned by digest:
+      `sha256:5357574d…`, built by the release run of
+      `production-2026.12.18-1-Compute`, pinned in
+      `docker-compose.ingestion.yml`, the one the box runs.
 - [x] **Docs updated** — `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`
       (§5.2.1; step 6 in PR c), `docs/architecture/infrastructure/infrastructure-overview.md`
       (§5.1 in PR c), `lore/3-wiki/project/architecture-snapshot-rust-backend.md`,
@@ -113,3 +123,27 @@ Three PRs, split by risk:
 What PR a) and PR b) built, the read-only check and its limits, the decisions
 and what the reviews of #814 left (settled in PR c): `notes/S-serve-as-built.md`.
 The image, its CI job and their decisions: `notes/S-image-as-built.md`.
+
+### After the cutover (checked 2026-12-21, read-only)
+
+- **Image:** the box runs
+  `indexer@sha256:5357574d7773da809e4e42bdcc4d47886ea7583a0172047a7bdc727b587de740`,
+  started 2026-12-18 13:28:24 UTC; the release run 50289055065 pushed that
+  digest for `production-2026.12.18-1-Compute`; `docker-compose.ingestion.yml`
+  pins it.
+- **No gap, nothing missing:** the Lambda's last ledger is 66061811, `serve`'s
+  first 66061812. For every ledger the rows in `transactions` equal the
+  header's `transaction_count`: 49,558 ledgers from the box (66061812–66111369,
+  12,539,903 transactions) and the Lambda's last 48,763 (66013049–66061811),
+  0 mismatches on either side.
+- **What the read-only check could not run, now real:** `IngestionLagSeconds`
+  reaches CloudWatch from the box (`production-ingestion-stall` OK throughout);
+  `production-enrichment` received 1,546, 1,472 and 771 messages on the three
+  days after the cutover, with the Lambda off.
+- **The 120 s limit** (`FILE_TIMEOUT`): no timeout in the container's log
+  since the cutover.
+- **What this does not show:** row-by-row equality of the image's output with
+  the Lambda's on one range. That rests on the 2026-12-17 check (a local build,
+  16 per-ledger tables, four ranges of one afternoon); the 17 state tables
+  were never compared. Decided 2026-12-21 not to repeat it with the image in a
+  scratch database on ch-prod-01.
