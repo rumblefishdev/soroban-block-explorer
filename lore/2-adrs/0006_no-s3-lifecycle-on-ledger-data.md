@@ -1,6 +1,6 @@
 ---
 id: '0006'
-title: 'No S3 lifecycle rules on ledger data bucket'
+title: 'S3 lifecycle on ledger data bucket: files expire after 30 days'
 status: accepted
 deciders: [fmazur]
 related_tasks: ['0032', '0685', '0689', '0691', '0696']
@@ -20,7 +20,7 @@ history:
       in 0689). See § Amendment 2026-12-18.
 ---
 
-# ADR 0006: No S3 lifecycle rules on ledger data bucket
+# ADR 0006: S3 lifecycle on ledger data bucket: files expire after 30 days
 
 ## Context
 
@@ -42,8 +42,8 @@ No lifecycle rules on the ledger data bucket. Files are retained indefinitely on
 
 ## Consequences
 
-- S3 storage costs will grow over time proportionally to ingested ledger count
-- Full reprocessing from raw XDR files remains possible at any point
+- S3 storage costs will grow over time proportionally to ingested ledger count _(amended 2026-12-18: flat, ~30 days of files)_
+- Full reprocessing from raw XDR files remains possible at any point _(amended 2026-12-18: from our bucket only for the last 30 days; older ledgers from the public lake)_
 - Monitor S3 costs in CloudWatch; revisit this decision if costs exceed ~$20/mo
 
 ## Amendment 2026-12-18 — files expire after 30 days
@@ -81,6 +81,10 @@ an older archive after a missed backup, reads the lake (`docs/backups.md`,
   from the history archives.
 - `.config.json`, Galexie's manifest, expires too. Galexie reads it only at
   start, and writes it again from its own config when it is missing.
-- 30 days after Galexie leaves the bucket (0691) it is empty, and 0696 can
-  delete it. A Galexie started on an empty bucket begins at its `START`, not
-  at the tip: a rollback to S3 after that copies the newest file back first.
+- After 30 days without a write the bucket is empty: once Galexie has left it
+  (0691), or after a stall that long. A Galexie started on an empty bucket
+  begins at its `START`, a fixed ledger in both configs (on ECS 63,230,777; on
+  the box `galexie_start_ledger`, given at deploy), not at the tip. So before
+  starting it there, copy the newest file back or set `START` near the tip.
+  A stall that long would not go unseen: `production-ingestion-stall` fires
+  after 3 minutes. Once the bucket is empty, 0696 can delete it.

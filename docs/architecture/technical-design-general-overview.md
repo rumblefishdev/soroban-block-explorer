@@ -848,7 +848,10 @@ queue is _not_ recoverable via `maxReceiveCount`. The durable backstop for any
 lost doorbell is that the file remains in S3 (for 30 days, ADR 0006)
 and the next doorbell's reconcile reads `max(sequence)` from CH and replays the
 contiguous gap forward — a single missed doorbell self-heals on the next ledger;
-a sustained SNS outage requires a manual re-trigger by S3 key.
+a sustained SNS outage requires a manual re-trigger by S3 key. A gap older than 30 days
+does not self-heal: its files have expired, and the indexer waits at the first missing
+ledger, seen only as the ingestion-lag alarm. Fill it with `backfill-runner run` from the
+public lake ([`docs/backups.md` § After a restore](../backups.md#after-a-restore--re-ingest-the-gap)).
 
 **Replay artifact retention:** the `stellar-ledger-data` bucket keeps files for 30
 days, then a lifecycle rule deletes them (ADR 0006, amended by task 0689). Older ledgers are
@@ -1463,7 +1466,7 @@ Ledger and transaction history are kept indefinitely.
 | Lambda — API handlers      | 800K invocations, 512 MB ARM                                                                                                                | ~$5                   |
 | Lambda — Ingestion workers | ~500K invocations (Ledger Processor)                                                                                                        | ~$10                  |
 | CloudFront                 | 10 GB transfer                                                                                                                              | ~$5                   |
-| S3                         | Ledger XDR files (no auto-deletion, grows over time)                                                                                        | ~$5+                  |
+| S3                         | Ledger XDR files (expire after 30 days, ADR 0006)                                                                                           | ~$2                   |
 | CloudWatch + X-Ray         | Logs, metrics, tracing                                                                                                                      | ~$20                  |
 | Secrets Manager + Route 53 | Credentials + DNS                                                                                                                           | ~$10                  |
 
