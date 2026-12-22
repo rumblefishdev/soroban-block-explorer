@@ -656,8 +656,10 @@ redeploying `ApiGateway` as soon as the run ends.
     Facilitator's landing page, part of the hub's bundle since 2026-11-23) a
     path with a `.` in its last segment is the bundle's file and
     any other is rewritten to `/api/index.html`; `openapi.json` is a `301` to
-    `/api/prices-api/openapi.json`; any other first segment is a `302` to
-    `/api/`. The two Prices behaviors add `X-Robots-Tag: noindex`.
+    `/api/prices-api/openapi.json`, and `/api/docs/x402/openapi.json` one to
+    the document the x402 Facilitator serves,
+    `https://x402-facilitator.sorobanscan.com/openapi.json`; any other first
+    segment is a `302` to `/api/`. The two Prices behaviors add `X-Robots-Tag: noindex`.
     `/api/assets/*` is the bundle's hashed files with the long cache of the
     explorer's own `/assets/*`; `/api/hub/*` is as above. No longer applying:
     the x402 portal's two behaviors and function (`/api/x402-facilitator*` is
