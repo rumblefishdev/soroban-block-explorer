@@ -35,13 +35,11 @@ the plan (readers first, 2026-12-16).
   on the box".
 - `indexerBox.live: true` is deployed: Compute's template holds the mapping
   disabled (read 2026-12-22).
-- **The processor is installed, off** (`prices_box_running`). Prepare was done
-  on 2026-12-22 with the image of stellar-prices-api's `prod-2026-12-22-2`: it
-  reaches ClickHouse and versitygw from the box, the store's keys and the
-  metrics key work. It starts with Galexie's switch (0691).
-- **To do before that:** the pin is now `prod-2026-12-22-3`, the first image that
-  sends `IngestionLagSeconds`. Bring it to the box: `--tags ingestion`, then
-  Prepare's step 3 (pull, networks).
+- **The processor is installed, off** (`prices_box_running`), on the image of
+  stellar-prices-api's `prod-2026-12-22-3`, the first that sends
+  `IngestionLagSeconds`. Prepare is done (2026-12-22): the image reaches
+  ClickHouse and versitygw from the box, the store's keys and the metrics key
+  work. It starts with Galexie's switch (0691).
 - In force: never a Lambda and its service at once. The processor never reads
   S3 from the box: it re-reads each file 6–7×, ~50–58 USD a month of egress.
 
@@ -141,6 +139,6 @@ switch window (0691), reading the box store, with its own cursor and alarms.
   `IngestionLagSeconds`, which its processor sends since `prod-2026-12-22-3`.
   Without it only `rollup-freshness-1m` would notice a stall on the box.
 - **The public lake stops at times**, and it is the processor's fallback and its
-  Lambda's rollback: no new file since 12:22 UTC on 2026-12-22, still none at
-  13:07; over 84 minutes on 2026-12-18 (stellar-prices-api 0367). Check that it
-  is live before the switch.
+  Lambda's rollback: on 2026-12-22 no new file from 12:22 to after 13:07 UTC,
+  and none from 14:21 to at least 15:20; over 84 minutes on 2026-12-18
+  (stellar-prices-api 0367). Check that it is live before the switch.

@@ -12,6 +12,9 @@
     service_profile_arn: '{{ indexer_box_profile_arn }}'
     service_role_arn: '{{ indexer_box_role_arn }}'
     service_running: '{{ indexer_box_running }}'
+    # It reads the store Galexie writes to (role galexie's switch, task 0691).
+    service_compose_files: "{{ ['docker-compose.ingestion.yml'] + (['docker-compose.ingestion.box-store.yml'] if galexie_box_store | bool else []) }}"
+    service_env_files: "{{ ['/etc/versitygw/root.env'] if galexie_box_store | bool else [] }}"
 
 # Skipped until the inventory has its ARNs, so an operator without them can
 # still update the indexer. preflight.yml stops the run if the worker runs, or

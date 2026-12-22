@@ -1,0 +1,84 @@
+#!/bin/bash
+# Managed by Ansible (role galexie, task 0691).
+#
+#   seed to-box   S3 → box store, before Galexie starts on the box store
+#   seed to-s3    box store → S3, before Galexie goes back to S3
+#
+# Galexie resumes after the newest ledger of the store it writes to, and on an
+# empty one starts over from GALEXIE_START. So the store it moves to first gets
+# the newest ledgers of the one it leaves: 200, about 18 minutes, for a reader
+# that is a little behind. Oldest first, so a run that fails half way leaves no
+# hole; run it again, it skips what is there.
+#
+# Runs in Galexie's container image, as Galexie's role on S3
+# (infra-hetzner/README.md, "Galexie to the box store", has the commands).
+# to-s3 reads the files from the disk, mounted at /box: versitygw may be what
+# broke. Files arrive without Galexie's metadata, which no reader of ours uses:
+# this image's curl 8.5 signs its names in an order versitygw refuses (403).
+set -euo pipefail
+umask 077
+
+to=${1:-}
+case $to in to-box | to-s3) ;; *) echo 'usage: seed to-box|to-s3' >&2; exit 2 ;; esac
+count=200
+s3=${S3_URL:-https://production-stellar-ledger-data.s3.${AWS_REGION:?}.amazonaws.com}
+# In memory and this container's own: /tmp is the running Galexie's volume.
+w=$(mktemp -d /dev/shm/seed.XXXXXX)
+
+# Keys go to curl through a file, never on its command line. versitygw is
+# configured with AWS's region (docker-compose.versitygw.yml).
+rc() {
+  printf 'aws-sigv4 = "aws:amz:%s:s3"\nuser = "%s:%s"\nconnect-timeout = 10\nmax-time = 60\n' "$AWS_REGION" "$1" "$2"
+}
+session=$("${CREDENTIAL_PROCESS:-/etc/galexie-box/credential-process}")
+field() { sed -nE "s/.*\"$1\":\"([^\"]+)\".*/\1/p" <<< "$session"; }
+{
+  rc "$(field AccessKeyId)" "$(field SecretAccessKey)"
+  [ -z "$(field SessionToken)" ] || printf 'header = "x-amz-security-token: %s"\n' "$(field SessionToken)"
+} > "$w/s3.rc"
+
+# request <s3|box> <url> [curl arguments]: prints the HTTP status.
+request() { curl -sS -K "$w/$1.rc" -o "$w/answer" -w '%{http_code}' "${@:3}" "$2"; }
+fail() { echo "$1: HTTP $2 $(head -c 300 "$w/answer" 2> /dev/null || true)" >&2; exit 1; }
+
+# Only Galexie's own keys: a stray one sorting first must not count as the
+# newest. They count down in hex, so they sort newest first.
+ledgers='[0-9A-F]{8}--[0-9]+-[0-9]+/[0-9A-F]{8}--[0-9]+\.xdr\.zst'
+if [ "$to" = to-box ]; then
+  rc "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}" > "$w/box.rc"
+  dest=box dest_url=${AWS_ENDPOINT_URL_S3:?}/${GALEXIE_DESTINATION:?}
+  code=$(request s3 "$s3/?list-type=2&max-keys=$((count + 50))")
+  [ "$code" = 200 ] || fail 'list S3' "$code"
+  cp "$w/answer" "$w/list"
+else
+  dest=s3 dest_url=$s3
+  find /box -type f -name '*.xdr.zst' -printf '%P\n' > "$w/list"
+fi
+{ grep -oE "$ledgers" "$w/list" || true; } | LC_ALL=C sort > "$w/keys"
+sed -n "1,${count}p" "$w/keys" | LC_ALL=C sort -r > "$w/newest"
+[ -s "$w/newest" ] || { echo 'the store to copy from holds no ledger' >&2; exit 1; }
+
+copied=0 there=0
+while read -r key; do
+  code=$(request "$dest" "$dest_url/$key" -I)
+  case $code in
+    200) there=$((there + 1)); continue ;;
+    404) ;;
+    *) fail "look for $key" "$code" ;;
+  esac
+  file=/box/$key
+  if [ "$to" = to-box ]; then
+    file=$w/body
+    code=$(curl -sS -K "$w/s3.rc" -o "$file" -w '%{http_code}' "$s3/$key")
+    [ "$code" = 200 ] || { cp "$file" "$w/answer"; fail "get $key" "$code"; }
+  fi
+  # Conditional, as Galexie's own: never over a file that is there.
+  code=$(request "$dest" "$dest_url/$key" -T "$file" \
+    -H 'If-None-Match: *' -H 'Content-Type: application/octet-stream')
+  case $code in
+    200) copied=$((copied + 1)) ;;
+    412) there=$((there + 1)) ;;
+    *) fail "put $key" "$code" ;;
+  esac
+done < "$w/newest"
+echo "$to: copied $copied, already there $there, newest $(tail -1 "$w/newest")"

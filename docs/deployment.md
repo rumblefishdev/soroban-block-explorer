@@ -802,6 +802,9 @@ role `galexie`, task 0687); the ECS service is at `desiredCount 0` and keeps
 only the task definition the protocol watch reads
 ([`galexie-protocol-watch.md`](runbooks/galexie-protocol-watch.md)). A bump
 pins the same digest in both, and `galexie-box.test.ts` fails while they differ.
+Whether it writes to S3 or to the box store is `galexie_box_store` in
+`inventory.ini`, which must match what runs; the move between them:
+[`infra-hetzner/README.md`](../infra-hetzner/README.md#galexie-to-the-box-store-task-0691).
 
 The Galexie version is **pinned by ECR image digest** in
 `infra/envs/production.json → galexieImageTag`. CDK resolves it through

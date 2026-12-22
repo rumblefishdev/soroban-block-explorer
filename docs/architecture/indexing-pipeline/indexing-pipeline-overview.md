@@ -86,6 +86,14 @@ Stellar Network peers / history archives
   -> ClickHouse 26.x (Hetzner ch-prod-01)
 ```
 
+The indexer's `serve` on the box (task 0694) replaces everything after the
+bucket. With `galexie_box_store=true` (task 0691; off so far) the bucket is the
+box store on the same host, and nothing in this chain is on AWS:
+
+```text
+  -> Galexie -> versitygw, bucket stellar-ledger-data -> indexer serve -> ClickHouse   (all on ch-prod-01)
+```
+
 The S3 → SNS → SQS → Lambda hop (not a direct S3 → Lambda trigger) is deliberate
 (task 0241), and the SQS message is treated as a **content-free doorbell**, not
 as "process this object":

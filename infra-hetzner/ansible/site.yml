@@ -186,6 +186,12 @@
       when: not (force_root | default(false) | bool)
       tags: always
 
+    - name: Check where Galexie writes, before anything changes
+      ansible.builtin.import_role:
+        name: galexie
+        tasks_from: preflight
+      tags: [galexie, ingestion]
+
     - name: Check the ingestion services may start, before anything changes
       ansible.builtin.import_role:
         name: ingestion
@@ -204,15 +210,15 @@
       tags: [app]
     - role: backup
       tags: [backup]
-    # Mainnet Galexie for the 7-day trial (task 0687). Never part of a
-    # plain run's start: the container stays down unless
-    # -e galexie_box_running=true.
-    - role: galexie
-      tags: [galexie]
-    # Box store for raw ledger files, stage 2 of 0685 (task 0690). Empty
-    # until 0691 moves Galexie's writes to it.
+    # Box store for raw ledger files, stage 2 of 0685 (task 0690). Before
+    # Galexie, which joins its network and writes to it with
+    # galexie_box_store=true (task 0691).
     - role: versitygw
       tags: [versitygw]
+    # Mainnet Galexie, the live ledger writer (task 0687). The container
+    # stays down unless inventory.ini says galexie_box_running=true.
+    - role: galexie
+      tags: [galexie]
     # The indexer: its IAM Roles Anywhere identity (task 0692) and its
     # container, which stays down unless inventory.ini says
     # indexer_box_running=true (task 0694). A full run skips the role until

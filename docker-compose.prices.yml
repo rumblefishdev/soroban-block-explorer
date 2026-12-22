@@ -29,8 +29,8 @@
 #   `prices-production-ledger-processor-box`, put there by an operator: it can
 #   only publish to `Prices/Ingest`, only from this box's address. Without
 #   either file the `up` fails.
-# - **LEDGER_S3_REGION is versitygw's**, not AWS's: it answers 400 to a request
-#   signed for another.
+# - **LEDGER_S3_REGION is versitygw's** (its VGW_REGION): it answers 400 to a
+#   request signed for another.
 # - **No RUST_LOG.** The default, `info,aws_config=warn`, keeps the access key
 #   id out of the log.
 # - **Stop grace**: SIGTERM lets `serve` finish its run, 70 s at most. A kill
@@ -52,7 +52,7 @@ services:
     environment:
       ENV_NAME: production
       LEDGER_S3_ENDPOINT: http://versitygw:7070
-      LEDGER_S3_REGION: us-east-1
+      LEDGER_S3_REGION: eu-central-1
       BUCKET_NAME: stellar-ledger-data
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_USER: prices_writer

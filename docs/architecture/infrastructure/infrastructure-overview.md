@@ -260,6 +260,12 @@ multi-region failover plan.
   mode (zstd, 64 000 files per partition) into `production-stellar-ledger-data`.
   Uploads are conditional PUTs (`If-None-Match: *`): a file is never
   overwritten, and a second writer gets 412 and fires no S3 event
+- with `galexie_box_store=true` in the inventory (task 0691; off so far) it
+  writes to the box store (versitygw, §5.2) instead, and the indexer on the box
+  reads there: `docker-compose.galexie.box-store.yml` and
+  `docker-compose.ingestion.box-store.yml` add versitygw's endpoint, network
+  and root keys. S3 then gets no files and sends no events, so both Lambdas
+  stay off
 - `restart: unless-stopped`, 120 s stop grace; a restarted Galexie resumes
   at the bucket's newest file + 1
 - isolated from ClickHouse on the same host: its network is pinned to
@@ -441,8 +447,8 @@ multi-region failover plan.
 **Box store — versitygw on `ch-prod-01` (stage 2 of 0685, task 0690)**
 
 - an S3-compatible server (versitygw v1.11.0, `posix` backend) for the raw
-  ledger files once they leave S3; empty until Galexie writes to it (0691,
-  cutover step 3, after its readers)
+  ledger files once they leave S3; empty until Galexie writes to it, a switch
+  in the inventory (task 0691)
 - its own Compose project (`docker-compose.versitygw.yml`), deployed by the
   Ansible role `versitygw` (`site.yml --tags versitygw`); network pinned to
   `172.31.201.16/28`, outside ClickHouse's trusted `172.30.0.0/16`; port
@@ -452,6 +458,8 @@ multi-region failover plan.
   and fsynced before the PUT is answered (`VGW_FSYNC`), so an acknowledged
   file survives a power cut; conditional PUT (`If-None-Match: *`) as
   Galexie's `append` needs
+- its region is AWS's, `eu-central-1` (`VGW_REGION`): it refuses a request
+  signed for another, and the indexer signs for `AWS_REGION`
 - one bucket, `stellar-ledger-data`; root keys made on the box in
   `/etc/versitygw/root.env` (root `0600`), never leaving it
 - retention: a daily cron (`/usr/local/bin/versitygw-cleanup`) removes files

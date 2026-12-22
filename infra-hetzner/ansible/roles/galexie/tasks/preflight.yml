@@ -1,0 +1,70 @@
+---
+# Run from site.yml's pre_tasks for --tags galexie and --tags ingestion, before
+# anything changes: galexie_box_store says where Galexie writes and where the
+# indexer reads, and it lives in an inventory.ini per laptop. The container on
+# the box, running or stopped, is the truth, so a laptop that missed the switch
+# cannot undo it. A switch or a rollback needs Galexie stopped by hand and
+# -e galexie_move=true (infra-hetzner/README.md, "Galexie to the box store").
+# Test: ../tests/preflight.test.sh.
+
+# Prints its state, and `box` if it writes to the box store; not its whole
+# environment, which holds the store's keys then.
+- name: Look at Galexie's container
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - '{% raw %}{{.State.Status}}{{range .Config.Env}}{{if eq . "AWS_ENDPOINT_URL_S3=http://versitygw:7070"}} box{{end}}{{end}}{% endraw %}'
+      - galexie-galexie-1
+  register: galexie_container
+  changed_when: false
+  # A new box has no docker yet, or no Galexie.
+  failed_when: false
+  check_mode: false
+
+- name: Whether it is up, and where it writes
+  ansible.builtin.set_fact:
+    galexie_up: "{{ galexie_container.rc == 0 and galexie_container.stdout.split(' ')[0] not in ['created', 'exited', 'dead'] }}"
+    galexie_on_box_store: "{{ galexie_container.stdout | default('') is search(' box$') }}"
+
+- name: Check the inventory agrees with the Galexie on the box
+  ansible.builtin.assert:
+    that: >-
+      galexie_container.rc != 0
+      or (galexie_on_box_store | bool) == (galexie_box_store | bool)
+      or (galexie_move | default(false) | bool and not (galexie_up | bool))
+    fail_msg: >-
+      Galexie on this box ({{ 'running' if galexie_up | bool else 'stopped' }})
+      writes to {{ 'the box store' if galexie_on_box_store | bool else 'S3' }},
+      but your inventory.ini says
+      galexie_box_store={{ galexie_box_store | bool | lower }}. Set it to match.
+      To move Galexie, stop it first and add -e galexie_move=true:
+      infra-hetzner/README.md, "Galexie to the box store". Nothing on the box
+      was changed.
+
+# Galexie resumes after the store's newest ledger, and the indexer waits for
+# the one after its own newest. Without that one in the store, Galexie would
+# start over from galexie_start_ledger, or the indexer would wait for ever.
+- name: Look in the box store for the indexer's newest ledger
+  ansible.builtin.shell:
+    cmd: |
+      ledger=$(docker exec app-clickhouse-1 clickhouse-client -q 'SELECT max(sequence) FROM ledgers') || exit 1
+      echo "$ledger"
+      [ -n "$(find '/var/lib/versitygw/{{ galexie_box_store_bucket }}' -type f -name "*--$ledger.xdr.zst")" ]
+  register: galexie_store_seeded
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: galexie_box_store | bool and not (galexie_up | bool) and not (galexie_new_store | default(false) | bool)
+
+- name: Check the box store was seeded
+  ansible.builtin.assert:
+    that: galexie_store_seeded.rc == 0
+    fail_msg: >-
+      The box store does not hold the indexer's newest ledger
+      ({{ galexie_store_seeded.stdout | default('') or 'ClickHouse did not answer' }}):
+      {{ galexie_store_seeded.stderr | default('') }} Seed it first:
+      infra-hetzner/README.md, "Galexie to the box store". On a rebuilt box,
+      whose store is empty: "Total loss" there. Nothing on the box was changed.
+  when: galexie_store_seeded is not skipped

@@ -1,6 +1,6 @@
 ---
 id: '0696'
-title: 'OPS: retire AWS ingestion — indexer Lambda, ingest SNS/SQS, ledger bucket (stage 2 end)'
+title: 'OPS: retire AWS ingestion — indexer Lambda, ingest SNS/SQS, ECS Galexie, ledger bucket (stage 2 end)'
 type: OPS
 status: backlog
 related_adr: ['0006', '0047', '0062']
@@ -27,6 +27,12 @@ history:
       No week of waiting: the removal starts as soon as stellar-prices-api's
       1f is deployed, and its 1f follows its cutover as soon as the service
       runs on the box.
+  - date: '2026-12-22'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      Production's ECS Galexie added. The plan of 0685 removes it, but no task
+      did.
 ---
 
 # OPS: retire AWS ingestion
@@ -34,8 +40,8 @@ history:
 ## Summary
 
 As soon as nothing needs it, remove what stage 2 left unused in AWS: the
-production indexer Lambda, the ingest SNS/SQS, and the ledger bucket once its
-lifecycle (0689) empties it (plan step 5).
+production indexer Lambda, the ingest SNS/SQS, the ECS Galexie, and the ledger
+bucket once its lifecycle (0689) empties it (plan step 5).
 
 ## Current state
 
@@ -66,23 +72,37 @@ lifecycle (0689) empties it (plan step 5).
      Lambda's log group, so it sees nothing from the box since 0694's
      cutover; the box's failures show only as `production-ingestion-stall`.
      Replace it, or record why not.
-2. Outside CDK, which only reads them:
+2. CDK: remove the stack `Explorer-production-Ingestion`, the ECS Galexie at
+   `galexieDesiredCount: 0`. After 0691's switch it is no fallback any more: it
+   writes to S3, which nothing reads then. Its code stays: testnet's Galexie
+   runs on it.
+   - First `galexie-protocol-watch`, which reads Galexie's image from this ECS
+     service: the box's deploy writes the digest to SSM and the watch reads it
+     there (0685, `notes/R-disk-retention-local-store.md`).
+   - With it go the ECR repo `production-galexie` (the box pulls from Docker
+     Hub), the check in `galexie-box.test.ts` that both pin one digest, the
+     secret `soroban/production/mtls/galexie-production` and that CN in the map.
+   - Docs that offer or describe it: `infrastructure-overview.md`,
+     `docs/runbooks/internal-ca-and-certificates.md`, `docs/deployment.md`.
+3. Outside CDK, which only reads them:
    - delete the Lambda's mTLS secret
      `soroban/production/mtls/lambda-ingestion-production`;
    - drop its CN `lambda-ingestion-production` from `CLICKHOUSE_CN_USER_MAP`,
      so its certificate no longer reaches ClickHouse. The map is rendered by
      the `app` role, and `--tags app` recreates ClickHouse (~30 s).
-3. When the bucket is empty, delete it; `galexie-box-stack.ts` and 0692's
+4. When the bucket is empty, delete it; `galexie-box-stack.ts` and 0692's
    role lose their S3 rights.
-4. Docs and ADRs 0006, 0047, 0062 brought to the box-only state.
+5. Docs and ADRs 0006, 0047, 0062 brought to the box-only state.
 
 ## Acceptance Criteria
 
 - [ ] Before the first removal: stellar-prices-api 0367 step 1f is deployed,
       and no prices template reads a `/platform/{env}/*` parameter or
       subscribes to the ingest topic
-- [ ] The protocol watch checks the box's indexer, not the Lambda
+- [ ] The protocol watch checks the box's indexer and the box's Galexie, not
+      the Lambda and the ECS service
 - [ ] Lambda, its DLQ, SNS and SQS gone; `cdk diff` clean
+- [ ] `Explorer-production-Ingestion` gone; no doc offers it as a rollback
 - [ ] `production-indexer-failures` replaced, or the reason it goes recorded
 - [ ] The Lambda's mTLS secret deleted and its CN out of the ClickHouse map
 - [ ] Bucket deleted after it emptied

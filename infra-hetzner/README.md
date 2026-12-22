@@ -17,7 +17,10 @@ infra-hetzner/
 
 (at repo root)
 docker-compose.prod.yml      ← Production overlay over the dev compose file
+docker-compose.galexie.yml   ← Galexie, the live ledger writer, a project of its own
+docker-compose.versitygw.yml ← The box store for ledger files, a project of its own
 docker-compose.ingestion.yml ← The explorer's indexer and enrichment worker, a project of their own
+docker-compose.*.box-store.yml ← What Galexie and the indexer add to use the box store (task 0691)
 docker-compose.prices.yml    ← stellar-prices-api's ledger processor, a project of its own
 
 (in crates/db-clickhouse/)
@@ -536,6 +539,9 @@ rules. Each one recovers when its side is back. The two stall pages come about
    not, in `/srv/app`:
    `docker compose -f docker-compose.ingestion.yml up -d --force-recreate <indexer|enrichment>`,
    or `sudo docker compose -f docker-compose.prices.yml up -d --force-recreate`.
+   With `galexie_box_store=true` the indexer needs the box store's file too, or
+   it comes back reading S3: the command is at the top of
+   `docker-compose.ingestion.box-store.yml`.
    Then watch `production-ingestion-stall`, `testnet-ingestion-stall` and
    `prices-production-ledger-processor-lag` go back to OK, check that
    `prices-ingest-dlq-production` and the explorer's DLQs are empty, and run
@@ -589,11 +595,13 @@ in stellar-x402, never an edit on the server.
    installimage tool. Reboots into fresh Ubuntu 24.04 on RAID 1.
 3. Update `inventory.ini` with the new IP.
 4. Run the full playbook, skipping the first-run validation backup
-   (you are about to restore, not back up):
+   (you are about to restore, not back up), and Galexie and the ingestion
+   services, which step 8 starts on the restored data:
 
    ```bash
    ansible-playbook -i inventory.ini site.yml \
-       -e storagebox_run_backup_validation=false
+       -e storagebox_run_backup_validation=false \
+       --skip-tags galexie,ingestion
    ```
 
    This brings the stack up empty, generates a new Borg SSH keypair
@@ -730,11 +738,25 @@ in stellar-x402, never an edit on the server.
 7. Re-issue any mTLS service certs whose private keys were lost with
    the box (developer laptop certs are unaffected — those keys live
    on the laptops).
-8. Re-point the prod DNS A-record at the new IP. Caddy obtains a new
+8. Start Galexie and the ingestion services: `--tags galexie,ingestion`. It
+   needs `aws_signing_helper` (stellar-x402's playbook), and makes new keys
+   whose CSRs you sign before it starts anything
+   ([`ca/README.md`](ca/README.md#signing-a-csr-made-on-the-box)).
+
+   With `galexie_box_store=true` the ledger files died with the box, and on an
+   empty store Galexie begins at `galexie_start_ledger`. So first set that in
+   `inventory.ini` to `resume_from` of step 5 g, and add
+   `-e galexie_new_store=true` to the run: Galexie exports from there again,
+   and the indexer follows. After a long gap, fill it from the public lake
+   first ([`docs/backups.md`](../docs/backups.md#after-a-restore--re-ingest-the-gap))
+   and take `resume_from` again. The new `galexie_start_ledger` goes into
+   `inventory.ini.example` and to the other operators.
+
+9. Re-point the prod DNS A-record at the new IP. Caddy obtains a new
    LE cert on first request; mind the LE rate limit (5 certs/week
    per domain) if you have already issued recently.
-9. Smoke-test from a dev cert end-to-end before announcing
-   restoration.
+10. Smoke-test from a dev cert end-to-end before announcing
+    restoration.
 
 ### Storage Box (BX21) is lost
 
@@ -867,8 +889,131 @@ need `sudo` (`sudo docker compose -f docker-compose.versitygw.yml ps` in
 request from the box, keys on stdin:
 
 ```bash
-sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" | curl -sS -K - --aws-sigv4 aws:amz:us-east-1:s3 http://127.0.0.1:7070/stellar-ledger-data?max-keys=5'
+sudo sh -c '. /etc/versitygw/root.env && printf "user = \"%s:%s\"\n" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" | curl -sS -K - --aws-sigv4 aws:amz:eu-central-1:s3 http://127.0.0.1:7070/stellar-ledger-data?max-keys=5'
 ```
+
+### Galexie to the box store (task 0691)
+
+`galexie_box_store` in `inventory.ini` says where the ledger files go:
+
+| `galexie_box_store` | Galexie writes to and the indexer reads               |
+| ------------------- | ----------------------------------------------------- |
+| `false` (default)   | S3, `production-stellar-ledger-data`; the rollback    |
+| `true`              | the box store, versitygw on this box; S3 gets nothing |
+
+One switch for both, since the indexer finds a new ledger only where Galexie
+puts it. A run of `--tags galexie` or `--tags ingestion` compares it with the
+Galexie on the box, running or stopped, and stops if they differ, so a laptop
+that missed the change cannot undo it. A move therefore takes two things:
+Galexie stopped by hand, and `-e galexie_move=true` on that one run.
+
+Galexie resumes after the newest ledger of the store it writes to. So the new
+store first gets the newest 200 ledgers of the old one, with
+`/etc/galexie-box/seed`; a run of it again copies only what is missing. On the
+box, for the commands below:
+
+```bash
+cd /srv/app
+on_s3() { sudo docker compose -f docker-compose.galexie.yml --env-file galexie.env "$@"; }
+on_box() { sudo docker compose -f docker-compose.galexie.yml -f docker-compose.galexie.box-store.yml --env-file galexie.env --env-file /etc/versitygw/root.env "$@"; }
+```
+
+**Prepare** (Galexie and the indexer keep running):
+
+1. `ansible-playbook -i inventory.ini site.yml --tags versitygw,galexie,ingestion`,
+   with `galexie_box_store=false`. It installs the files and restarts
+   versitygw, which nothing uses yet.
+2. Try the copy. Expect `to-box: copied 200, already there 0, newest …`:
+
+   ```bash
+   on_box run --rm -T --no-deps --entrypoint /etc/galexie-box/seed galexie to-box
+   ```
+
+3. Prices' processor is prepared ([below](#prices-processor-on-the-box-task-0694-stellar-prices-api-0367)),
+   and so are its alarms and its rollback's schedule (stellar-prices-api 0367, 1e).
+4. Every operator updates their checkout to a `develop` that has this section.
+   An older one ignores `galexie_box_store` and has no check: after the switch
+   its runs would move Galexie back to S3, or versitygw back to its old region,
+   where it refuses every request.
+
+**Switch.** `cursor` and `AWS_PROFILE` are those of "Indexer on the box":
+
+1. Start healthy: `production-ingestion-stall` is OK, `cursor` is seconds
+   behind, and no deploy, backfill, backup or reboot is under way. The public
+   lake, which prices' processor falls back to, has files from the last minutes:
+
+   ```bash
+   curl -s 'https://aws-public-blockchain.s3.us-east-2.amazonaws.com/?list-type=2&max-keys=3&prefix=v1.1/stellar/ledgers/pubnet/F' | grep -oE '<(Key|LastModified)>[^<]+'
+   ```
+
+2. `on_s3 stop galexie` (up to 120 s). Nothing new is written from here on.
+3. Turn prices' Lambda off, as its "Start" says. Then `cursor` twice, 30
+   seconds apart, gives the same `max(sequence)`.
+4. Seed again, the command of Prepare. The newest ledger it prints is the
+   cursor's.
+5. Set `galexie_box_store=true` and `prices_box_running=true` in
+   `inventory.ini`, and run
+   `ansible-playbook -i inventory.ini site.yml --tags galexie,ingestion -e galexie_move=true`.
+   It stops before any change if the box store lacks the indexer's newest ledger.
+6. Check:
+
+   - `docker logs --since 10m galexie-galexie-1 | grep -E 'will resume|Uploaded'`
+     has `will resume at later start ledger of <cursor + 1>`, then `Uploaded`.
+     The first upload comes after under a minute, or after up to ~20 minutes if
+     the core has to catch up;
+   - `docker logs ingestion-indexer-1` starts with
+     `"ledger_endpoint":"http://versitygw:7070"`, and has no `ERROR`;
+   - `cursor` moves, and the continuity query in
+     [`docs/runbooks/health.md`](../docs/runbooks/health.md) answers 0;
+   - prices' processor: step 3 of its "Start".
+
+7. Set both switches in `inventory.ini.example` by pull request, and tell the
+   other operators to set them in their own `inventory.ini`, in a checkout
+   updated as in Prepare.
+
+A catch-up of the core pages `production-ingestion-stall` once, about 9 minutes
+after the last ledger, and it clears by itself.
+
+**Roll back** (also when versitygw is what broke):
+
+1. `on_s3 stop galexie`.
+2. Remove prices' processor, as "Remove" below says.
+3. Copy the newest 200 ledgers to S3, read from the disk. Expect the store's
+   newest ledger in the answer:
+
+   ```bash
+   on_s3 run --rm -T --no-deps -v /var/lib/versitygw/stellar-ledger-data:/box:ro --entrypoint /etc/galexie-box/seed galexie to-s3
+   ```
+
+   If the disk cannot be read, or `cursor` is more than 200 ledgers behind the
+   store's newest, skip this and set `galexie_start_ledger` in `inventory.ini`
+   to `cursor` + 1. Galexie begins there when S3 has nothing newer, and exports
+   the rest again. Without it, it would go back to S3's last ledger from before
+   the switch or, once S3 has expired that one (30 days), to the old
+   `galexie_start_ledger`, and the indexer would wait for all of it.
+
+4. Set `galexie_box_store=false` in `inventory.ini` and run
+   `--tags galexie,ingestion -e galexie_move=true`. Never add `versitygw`: its
+   role comes first and fails the run while versitygw is down.
+5. Check as in the switch: Galexie resumes, `cursor` moves, and the indexer's
+   `ledger_endpoint` is `aws`. Then prices' rollback (its 0367, 1e).
+6. What you changed in `inventory.ini` goes into `inventory.ini.example` and to
+   the other operators, as in the switch.
+
+S3 keeps a gap between the switch and the first ledger it got back. Nothing here
+reads it; the public lake has them.
+
+**While Galexie writes here:**
+
+- An `up` by hand takes both compose files, as `on_box` does. With the first
+  one alone it would move Galexie, or the indexer, back to S3.
+- **versitygw is on the live path.** A run of `--tags versitygw` that recreates
+  it fails an upload, and Galexie exits and starts again: treat it as a Galexie
+  bump.
+- The box store holds 14 days. After a restore of ClickHouse from an older
+  backup, the ledgers in between come from the public lake, with
+  `backfill-runner` ([`docs/backfills.md`](../docs/backfills.md)). A lost box
+  takes the store with it: [Total loss](#total-loss), step 8.
 
 ### Indexer on the box (task 0694)
 
@@ -968,7 +1113,8 @@ every 15 s, stamped with its minute, so each minute has data as under the
 Lambda.
 
 **Roll back** (the Lambda resumes from the same cursor, as long as Galexie
-still writes to S3):
+writes to S3: with `galexie_box_store=true`, first
+[roll that back](#galexie-to-the-box-store-task-0691)):
 
 1. Save the log and **remove** the container, do not only stop it: a stopped
    one is started by nobody's decision on the next `up`, and after a reboot it
@@ -1170,8 +1316,9 @@ changes the box.
      https://monitoring.eu-central-1.amazonaws.com/'
    ```
 
-**Start**, only in Galexie's switch to the box store (0691). Before that every
-file would come from the public lake. The steps around this one (the Lambda's
+**Start**, only in
+[Galexie's switch to the box store](#galexie-to-the-box-store-task-0691).
+Before that every file would come from the public lake. The steps around this one (the Lambda's
 queue, its alarms, the rollback's schedule) are stellar-prices-api's: its 0367,
 `notes/G-service-on-the-box.md`, 1e.
 

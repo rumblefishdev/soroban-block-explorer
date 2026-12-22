@@ -1,0 +1,28 @@
+# The indexer reading the box store (task 0691), read after
+# docker-compose.ingestion.yml and only with galexie_box_store=true in
+# inventory.ini: the switch that moves Galexie moves its reader.
+# infra-hetzner/README.md, "Galexie to the box store".
+#
+# A file of its own, so that reading S3, which is the rollback, needs neither
+# versitygw's network nor its keys. `rm`, `restart` and `logs` need only the
+# base file; an `up` of the indexer without this one would point it at S3.
+#
+# By hand, on the box in /srv/app:
+#   sudo docker compose -f docker-compose.ingestion.yml -f docker-compose.ingestion.box-store.yml \
+#     --env-file /etc/versitygw/root.env up -d indexer
+
+services:
+  indexer:
+    environment:
+      BUCKET_NAME: stellar-ledger-data
+      LEDGER_S3_ENDPOINT: http://versitygw:7070
+      # The AWS identity in the base file still signs for SQS and CloudWatch.
+      LEDGER_S3_ACCESS_KEY_ID: ${ROOT_ACCESS_KEY_ID:?add --env-file /etc/versitygw/root.env}
+      LEDGER_S3_SECRET_ACCESS_KEY: ${ROOT_SECRET_ACCESS_KEY:?add --env-file /etc/versitygw/root.env}
+    networks:
+      - versitygw
+
+networks:
+  versitygw:
+    external: true
+    name: versitygw

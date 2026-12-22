@@ -186,21 +186,24 @@
         group: root
         mode: '0644'
 
-    - name: Install the ingestion compose file
+    - name: Install the ingestion compose files
       ansible.builtin.copy:
-        src: '{{ playbook_dir }}/../../docker-compose.ingestion.yml'
-        dest: '{{ app_repo_dest }}/docker-compose.ingestion.yml'
+        src: '{{ playbook_dir }}/../../{{ item }}'
+        dest: '{{ app_repo_dest }}/{{ item }}'
         owner: root
         group: root
         mode: '0644'
+      loop:
+        - docker-compose.ingestion.yml
+        - docker-compose.ingestion.box-store.yml
 
     # For the indexer, tasks/preflight.yml checked at the start that the
     # Lambda's mapping is off.
     - name: Bring up {{ service_name }}
       community.docker.docker_compose_v2:
         project_src: '{{ app_repo_dest }}'
-        files:
-          - docker-compose.ingestion.yml
+        files: "{{ service_compose_files | default(['docker-compose.ingestion.yml']) }}"
+        env_files: '{{ service_env_files | default([]) }}'
         services:
           - '{{ service_name }}'
         state: present
