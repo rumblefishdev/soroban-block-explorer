@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createApp } from '../lib/app.js';
 import { validateConfig, type EnvironmentConfig } from '../lib/types.js';
-import { isAccountAddress } from '../lib/x402.js';
+import { isAccountAddress, x402Errors } from '../lib/x402.js';
 
 // The paid routes under /x402/ (task 0682): testnet sells, for testnet USDC,
 // behind a request limit of their own; production sells nothing yet.
@@ -159,21 +159,27 @@ describe('paid routes under /x402/', () => {
   });
 
   it('refuses to sell one network’s data for the other’s USDC', () => {
-    const mainnetDataForTestnetUsdc = { ...production, x402: testnet.x402 };
-    expect(() => validateConfig(mainnetDataForTestnetUsdc)).toThrow(
-      /x402 sells testnet data for testnet USDC only/
-    );
-  });
-
-  it('refuses pubnet until stage 2, and an address with a typo', () => {
     const x402 = testnet.x402;
     if (!x402) throw new Error('testnet.json sells nothing');
+    const forPubnetUsdc = { ...x402, network: 'stellar:pubnet' } as const;
+    expect(() => validateConfig({ ...production, x402 })).toThrow(
+      /x402\.network must be "stellar:pubnet"/
+    );
+    expect(() => validateConfig({ ...testnet, x402: forPubnetUsdc })).toThrow(
+      /x402\.network must be "stellar:testnet"/
+    );
     expect(() =>
-      validateConfig({
-        ...testnet,
-        x402: { ...x402, network: 'stellar:pubnet' },
-      })
-    ).toThrow(/x402\.network must be "stellar:testnet" until stage 2/);
+      validateConfig({ ...production, x402: forPubnetUsdc })
+    ).not.toThrow();
+    // A network x402 has no name for sells nothing.
+    expect(x402Errors(x402, 'Test SDF Future Network ; October 2022')).toEqual([
+      expect.stringMatching(/no x402 network for the passphrase/),
+    ]);
+  });
+
+  it('refuses an address with a typo', () => {
+    const x402 = testnet.x402;
+    if (!x402) throw new Error('testnet.json sells nothing');
     const typo =
       x402.payTo.slice(0, -1) + (x402.payTo.endsWith('A') ? 'B' : 'A');
     expect(() =>

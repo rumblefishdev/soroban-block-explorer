@@ -63,8 +63,8 @@ use crate::transactions::handlers::get_transaction;
 /// pass API Gateway's 29 s: the buyer then gets `504` while the Lambda (30 s)
 /// keeps settling and the payment may land, and the same `PAYMENT-SIGNATURE`
 /// cannot fetch the answer again. A settlement takes about 6 s, so this is the
-/// slow tail, accepted on testnet (decision 13); pubnet waits for one deadline
-/// (the task's Future Work).
+/// slow tail, accepted on both networks: the buyer loses the price of one
+/// request (task 0701).
 const FACILITATOR_TIMEOUT: Duration = Duration::from_secs(25);
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
