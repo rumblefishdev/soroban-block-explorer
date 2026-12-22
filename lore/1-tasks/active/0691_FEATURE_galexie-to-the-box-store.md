@@ -50,10 +50,10 @@ step 3 of the plan. The readers move first, so no mirror box store → S3.
 
 - **The switch is written, off** (`galexie_box_store=false`): two compose
   overrides, the seed script, the checks before a run. Runbook:
-  `infra-hetzner/README.md`, "Galexie to the box store". Nothing on the box
-  has changed yet.
-- **To do on the box, any time:** Prepare (`--tags versitygw,galexie,ingestion`
-  with the switch off, then a trial copy). It restarts versitygw, still unused.
+  `infra-hetzner/README.md`, "Galexie to the box store".
+- **Prepared on the box** (2026-12-22, #855): files installed, versitygw in
+  `eu-central-1`, the trial copy done. Galexie still writes to S3.
+- **Before the window:** every operator updates their checkout (Prepare, 4).
 - **The window waits for:** in stellar-prices-api (its 0367, 1e), the alarm on
   `IngestionLagSeconds` and the disabled schedule that would wake its Lambda in
   a rollback; the public lake up, since prices' processor falls back to it.
@@ -74,7 +74,7 @@ to ClickHouse (estimate), both gone on the box; prices re-reads each file
 ## Implementation Plan
 
 1. [x] The switch, from #799 without its mirror.
-2. [ ] Prepare on the box.
+2. [x] Prepare on the box, but for the other operators' checkouts.
 3. [ ] The window: Galexie, the indexer and prices' processor together.
 4. [ ] Watch a few days: `IngestionLagSeconds`, gaps in `ledgers`.
 
@@ -121,8 +121,11 @@ and never `versitygw`, which fails the run when versitygw is what broke.
 - **The seed on 240 real files, each with the nine metadata names of a live
   one:** 200 copied, every byte the same. The first version failed there with
   403; its test had one name per file, and now has the pair that broke it.
-- **Not tested:** the seed from the live bucket with Galexie's own role (in
-  Prepare), and the time Galexie needs on pubnet. If the core's last ledger is
+- **The seed from the live bucket, with Galexie's own role (2026-12-22):** 200
+  copied in 23 s, and a second run brought the 7 written meanwhile. All 207 have
+  the MD5 that S3 gives, with no gap (66132816 to 66133022). Galexie, the
+  indexer and the enrichment worker ran on without a restart.
+- **Not tested:** the time Galexie needs on pubnet. If the core's last ledger is
   the store's newest, it resumes from its own state (39 s once, 2026-12-11);
   otherwise it catches up from a checkpoint, ~10–20 min (go-stellar-sdk v0.8.0,
   `run_from.go:79`).
