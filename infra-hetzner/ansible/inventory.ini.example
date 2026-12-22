@@ -52,3 +52,8 @@ enrichment_box_trust_anchor_arn=REPLACE_WITH_TrustAnchorArn
 enrichment_box_profile_arn=REPLACE_WITH_ProfileArn
 enrichment_box_role_arn=REPLACE_WITH_RoleArn
 enrichment_box_running=true
+
+# stellar-prices-api's ledger processor on the box (role `ingestion`, task
+# 0694). true only once Galexie writes to the box store (0691), and never
+# beside its Lambda: infra-hetzner/README.md, "Prices' processor on the box".
+prices_box_running=false

@@ -1,7 +1,8 @@
 ---
-# The explorer's ingestion services on ch-prod-01 (tasks 0692, 0694, 0695):
-# tasks/service.yml once for each. Run: ansible-playbook ... --tags ingestion,
-# with the inventory's blocks (inventory.ini.example).
+# The ingestion services on ch-prod-01: the explorer's (tasks 0692, 0694,
+# 0695), tasks/service.yml once for each, then stellar-prices-api's processor.
+# Run: ansible-playbook ... --tags ingestion, with the inventory's blocks
+# (inventory.ini.example).
 
 - name: The indexer
   ansible.builtin.import_tasks: service.yml
@@ -24,3 +25,6 @@
     service_role_arn: '{{ enrichment_box_role_arn }}'
     service_running: '{{ enrichment_box_running }}'
   when: enrichment_box_role_arn is defined and 'REPLACE_WITH' not in enrichment_box_role_arn
+
+- name: Prices' ledger processor
+  ansible.builtin.import_tasks: prices.yml

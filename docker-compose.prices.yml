@@ -1,0 +1,86 @@
+# stellar-prices-api's ledger processor on ch-prod-01 (its task 0367, ours
+# 0694): reads ledger files from the box store (versitygw) and writes candles
+# to ClickHouse. Its switch, start and removal: infra-hetzner/README.md,
+# "Prices' processor on the box".
+#
+# Never beside the Lambda `prices-production-ledger-processor`: two would race
+# the cursor. The role `ingestion` checks that before a start, a `docker
+# compose up` by hand does not. And not before Galexie writes to the box store
+# (0691): until then every file would come from the public lake.
+#
+# ## Why it is shaped like this
+#
+# - **A Compose project of its own, not `ingestion`.** Its keys come from
+#   env files that only root reads, and compose reads them on every command,
+#   `ps` and `logs` too. In `ingestion` they would make every command there
+#   need `sudo`, and a missing one would stop the indexer's `up` and its
+#   rollback. Here, with sudo, in /srv/app:
+#     sudo docker compose -f docker-compose.prices.yml ps
+# - **On two networks.** The store's (`versitygw`), and ClickHouse's
+#   (`app_default`, 172.30.0.0/16), the only place `prices_writer` is let in
+#   from without a certificate; it has no password there, and `serve` refuses
+#   an empty one, so CLICKHOUSE_PASSWORD is a placeholder. That network also
+#   admits `dev_shared`, an admin, without a password (docker-compose.ingestion.yml
+#   says who belongs there). This is our own code, it listens on no port, and it
+#   reads only the store, the public lake and one Soroban RPC.
+# - **Two env files, both root's 0600** in /etc/prices-box. `store.env` is the
+#   store's root keys under the names `serve` reads, written by the role.
+#   `metrics.env` is the access key of the IAM user
+#   `prices-production-ledger-processor-box`, put there by an operator: it can
+#   only publish to `Prices/Ingest`, only from this box's address. Without
+#   either file the `up` fails.
+# - **LEDGER_S3_REGION is versitygw's**, not AWS's: it answers 400 to a request
+#   signed for another.
+# - **No RUST_LOG.** The default, `info,aws_config=warn`, keeps the access key
+#   id out of the log.
+# - **Stop grace**: SIGTERM lets `serve` finish its run, 70 s at most. A kill
+#   is safe too: the next start repeats the run from the cursor.
+# - **No healthcheck.** A failed run is retried for ever and a dead process is
+#   restarted. A stuck one is for prices' own alarms to notice.
+# - **Memory cap 512 MiB**, the Lambda's size; the Lambda used at most 190 MiB
+#   over 517,000 runs (30 days to 2026-12-22). With it the container limits on
+#   the box are 116.1 GiB of 125.7.
+
+name: prices
+
+services:
+  ledger-processor:
+    # Built by stellar-prices-api's release, after its deploy; the digest is in
+    # the run's summary, job "Box image". Pin the image of a release, never a
+    # tag. This one: prod-2026-12-22-2 (019d3ce6).
+    image: ghcr.io/rumblefishdev/stellar-prices-api/prices-ledger-processor@sha256:9e4f0926c9449246c3ad76f5427a5fcd4f69073c47b9791504189024f7629e8a
+    environment:
+      ENV_NAME: production
+      LEDGER_S3_ENDPOINT: http://versitygw:7070
+      LEDGER_S3_REGION: us-east-1
+      BUCKET_NAME: stellar-ledger-data
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: prices_writer
+      CLICKHOUSE_PASSWORD: none-needed
+      AWS_REGION: eu-central-1
+    env_file:
+      - /etc/prices-box/store.env
+      - /etc/prices-box/metrics.env
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    restart: unless-stopped
+    stop_grace_period: 75s
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: '100m'
+        max-file: '5'
+    networks:
+      - clickhouse
+      - versitygw
+
+networks:
+  # The ClickHouse stack's and the store's, which make and pin them.
+  clickhouse:
+    external: true
+    name: app_default
+  versitygw:
+    external: true
+    name: versitygw

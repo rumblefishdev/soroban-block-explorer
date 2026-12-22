@@ -18,6 +18,7 @@ infra-hetzner/
 (at repo root)
 docker-compose.prod.yml      ← Production overlay over the dev compose file
 docker-compose.ingestion.yml ← The explorer's indexer and enrichment worker, a project of their own
+docker-compose.prices.yml    ← stellar-prices-api's ledger processor, a project of its own
 
 (in crates/db-clickhouse/)
 config.d/memory.xml          ← Production memory tuning
@@ -461,8 +462,9 @@ facilitator with its OpenBao and Postgres.
    `infra/envs/production.json`), take `production-soroban-explorer-indexer`
    out of the list: resuming it would start a second indexer. Once the
    enrichment worker runs on the box and its Lambda's mapping is off, take
-   `production-soroban-explorer-enrichment-worker` out too. Leave both
-   containers running. The indexer retries until ClickHouse is back. The worker
+   `production-soroban-explorer-enrichment-worker` out too, and
+   `prices-production-ledger-processor` once prices' processor runs on the box:
+   resuming it would start a second one. Leave the containers running. The indexer retries until ClickHouse is back. The worker
    gets a message three times, 3 minutes apart: if ClickHouse is away for more
    than about 6 minutes, the few that were still queued land in
    `production-enrichment-dlq`, so redrive them
@@ -529,9 +531,11 @@ rules. Each one recovers when its side is back. The two stall pages come about
    every process, so the libraries need no check of their own.
 
 4. **Resume** the consumers: the same list, the loop from Before step 4 with
-   `--enabled`. The indexer and the enrichment worker, where they run on the
-   box, came back by themselves (`docker ps`). If one did not, in `/srv/app`:
-   `docker compose -f docker-compose.ingestion.yml up -d --force-recreate <indexer|enrichment>`.
+   `--enabled`. The indexer, the enrichment worker and prices' processor,
+   where they run on the box, came back by themselves (`docker ps`). If one did
+   not, in `/srv/app`:
+   `docker compose -f docker-compose.ingestion.yml up -d --force-recreate <indexer|enrichment>`,
+   or `sudo docker compose -f docker-compose.prices.yml up -d --force-recreate`.
    Then watch `production-ingestion-stall`, `testnet-ingestion-stall` and
    `prices-production-ledger-processor-lag` go back to OK, check that
    `prices-ingest-dlq-production` and the explorer's DLQs are empty, and run
@@ -1111,6 +1115,94 @@ queue() { for q in production-enrichment production-enrichment-dlq; do aws sqs g
 above, with `enrichment` and `enrichment_box_running` in place of `indexer` and
 `indexer_box_running`.
 
+### Prices' processor on the box (task 0694, stellar-prices-api 0367)
+
+`docker-compose.prices.yml` runs stellar-prices-api's ledger processor
+(`serve`): it reads ledger files from the box store and writes candles to
+`prices.*`. Role `ingestion` installs it, as a Compose project of its own, so
+its Compose commands need `sudo` (only root reads its env files). It and the
+Lambda `prices-production-ledger-processor` must **never run together**: they
+would race the cursor in `prices.ingest_cursor`.
+
+`prices_box_running` in `inventory.ini` is its switch. `false`, the default,
+installs files and starts nothing. With `true` the role first checks that the
+Lambda's mapping is off and that the metrics key is there. With the container
+running, a run from an inventory that does not say `true` stops before it
+changes the box.
+
+**Prepare** (changes nothing that runs):
+
+1. `ansible-playbook -i inventory.ini site.yml --tags ingestion`, with
+   `prices_box_running=false`. It installs the compose file, and the store's
+   keys in `/etc/prices-box/store.env`.
+2. On your machine, make the metrics key and send it straight to the box. It is
+   never shown, nor kept on your machine:
+
+   ```bash
+   aws iam create-access-key --user-name prices-production-ledger-processor-box \
+     --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text |
+     ssh deploy@<ch-prod-01-ip> 'read -r id secret && [ -n "$secret" ] &&
+       printf "AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n" "$id" "$secret" |
+       sudo sh -c "umask 077 && cat > /etc/prices-box/metrics.env"'
+   ```
+
+   If the `ssh` half failed, the key exists and its secret is lost: delete it
+   (`aws iam list-access-keys`, then `delete-access-key`, both with the
+   `--user-name` above) and run this again.
+
+3. On the box, pull the image and check both networks. Expect `clickhouse ok`
+   and `versitygw ok`:
+
+   ```bash
+   cd /srv/app && sudo docker compose -f docker-compose.prices.yml pull
+   sudo docker compose -f docker-compose.prices.yml run --rm -T --entrypoint /bin/bash ledger-processor -c \
+     'for a in clickhouse/8123 versitygw/7070; do timeout 5 bash -c "</dev/tcp/$a" && echo "${a%/*} ok"; done'
+   ```
+
+4. On the box, check the metrics key with one datapoint that nothing reads.
+   Expect `200`; a 403 also means a wrong address in
+   `/prices/production/box-ip`:
+
+   ```bash
+   sudo sh -c '. /etc/prices-box/metrics.env && printf "user = \"%s:%s\"\n" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" |
+     curl -4 -sS -K - -o /dev/null -w "%{http_code}\n" --aws-sigv4 aws:amz:eu-central-1:monitoring \
+     -d "Action=PutMetricData&Version=2010-08-01&Namespace=Prices%2FIngest&MetricData.member.1.MetricName=BoxKeyCheck&MetricData.member.1.Value=1" \
+     https://monitoring.eu-central-1.amazonaws.com/'
+   ```
+
+**Start**, only in Galexie's switch to the box store (0691). Before that every
+file would come from the public lake. The steps around this one (the Lambda's
+queue, its alarms, the rollback's schedule) are stellar-prices-api's: its 0367,
+`notes/G-service-on-the-box.md`, 1e.
+
+1. The Lambda's mapping is `Disabled` and its last invocation has ended.
+2. Set `prices_box_running=true` in `inventory.ini` and run `--tags ingestion`.
+3. Check: `docker logs prices-ledger-processor-1` on the box has the line
+   `prices-ledger-processor serve — starting`, then `reconcile run complete`,
+   and no `ERROR`. The cursor moves:
+
+   ```bash
+   docker exec app-clickhouse-1 clickhouse-client -q "SELECT ledger, updated_at, now() FROM prices.ingest_cursor FINAL WHERE id = 'ledger-processor'"
+   ```
+
+4. Set `prices_box_running=true` in `inventory.ini.example` by pull request, and
+   tell the other operators to set it in their own `inventory.ini`.
+
+**Remove** (before the Lambda or its rollback schedule starts): set
+`prices_box_running=false` in `inventory.ini`, then on the box:
+
+```bash
+cd /srv/app && docker logs prices-ledger-processor-1 > ~/prices-processor-$(date -u +%FT%H%MZ).log 2>&1
+sudo docker compose -f docker-compose.prices.yml rm -sf   # up to 75 s: it finishes its run
+```
+
+**While it runs here:** a new version is a new digest in
+`docker-compose.prices.yml` (stellar-prices-api's release prints it, job "Box
+image") and `--tags ingestion`; a release there does not reach the box by
+itself. After a new metrics key
+([its `infra/README.md`](https://github.com/rumblefishdev/stellar-prices-api/blob/develop/infra/README.md#the-boxs-metrics-user)),
+sent as in step 2, `--tags ingestion` recreates the container with it.
+
 ### Logs
 
 | What                 | Where                                               |
@@ -1120,6 +1212,7 @@ above, with `enrichment` and `enrichment_box_running` in place of `indexer` and
 | Sidecar init         | `docker logs db-clickhouse-init`                    |
 | Indexer (if here)    | `docker logs ingestion-indexer-1` (JSON)            |
 | Enrichment (if here) | `docker logs ingestion-enrichment-1` (JSON)         |
+| Prices (if here)     | `docker logs prices-ledger-processor-1` (JSON)      |
 | Backup cron          | `/var/log/ch-backup.log` (rotated weekly, 26 weeks) |
 | fail2ban / ufw       | `journalctl -u fail2ban -u ufw`                     |
 | versitygw cleanup    | `/var/log/versitygw-cleanup.log` (a line a run)     |
