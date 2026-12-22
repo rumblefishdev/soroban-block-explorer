@@ -34,6 +34,16 @@ history:
       in this PR; it needs a Compute deploy. Certificate enrichment-box-production: serial
       34FE430EAF1F22F1130D566AD4439730, ends 2027-12-21 14:15:48 UTC, SHA-256
       53:2E:44:40:7F:DC:D5:75:28:78:FD:5C:CE:4B:BC:83:8A:37:6B:D3:49:16:E0:7E:99:21:B1:29:A8:D6:5E:7E.
+  - date: '2026-12-22'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      Released as production-2026.12.22-1-Compute (869b4a87): the cdk diff
+      showed the mapping removed and ReservedConcurrentExecutions 1 → 0, and
+      nothing else but build noise. After the deploy no mapping reads
+      production-enrichment, the queue is empty, both alarms OK. The CN
+      lambda-enrichment-production stays in the ClickHouse map until the
+      Lambda goes, so a rollback still works.
 ---
 
 # FEATURE: enrichment in stage 2 — keep the Lambda or move it
@@ -57,12 +67,14 @@ cutover.
   certificate are on the box, the container gets an AWS session and reaches
   ClickHouse, both alarms are `OK`, and a forced `ALARM` of the stall alarm
   reached Slack.
-- Cut over 2026-12-21 14:27 UTC: the box's `serve` consumes the queue, the
-  Lambda's event source mapping is `Disabled`. Next: deploy Compute with
-  `enrichmentWorkerLambdaConcurrency: 0`, which removes the mapping; then the
-  Lambda, its error alarm and its mTLS secret go (§ Left 4).
-- In force: the box's `serve` consumes the queue; the Lambda's mapping is
-  `Disabled`. `production-enrichment-dlq-depth` and `production-enrichment-stall`
+- Cut over 2026-12-21 14:27 UTC. `production-2026.12.22-1-Compute` deleted
+  the Lambda's mapping and set its reserved concurrency to 0; the Lambda stays
+  deployed, and a rollback is `1` and a Compute deploy. Next, after a few days
+  without an alarm (§ Left 4): the Lambda, its error alarm, its mTLS secret and
+  its CN `lambda-enrichment-production` in the ClickHouse map. The CN goes with
+  the Lambda, not before: without it a rollback gets 403 from Caddy.
+- In force: the box's `serve` consumes the queue; the Lambda has no mapping
+  and no concurrency. `production-enrichment-dlq-depth` and `production-enrichment-stall`
   are the worker's pages; the DLQ's 2 NGACT messages (SEP-1 timeouts, not this
   work) were purged before the cutover.
 
@@ -96,7 +108,9 @@ cutover.
 
 - [x] The decision and its numbers are recorded
 - [ ] If moved: the worker runs on the box, the Lambda is off, the DLQ alarm
-      still works (code, role, image and container ready; cutover left)
+      still works (the worker on the box since 2026-12-21; the Lambda without
+      mapping and concurrency since `production-2026.12.22-1-Compute`; the DLQ
+      alarm `OK`, not forced since the cutover)
 - [x] **Docs updated** — `docs/architecture/indexing-pipeline/enrichment.md`
       (§2, §6), `docs/architecture/infrastructure/infrastructure-overview.md`
       (§5.1, §5.6, secrets), `docs/deployment.md` (stack table, IP change,
