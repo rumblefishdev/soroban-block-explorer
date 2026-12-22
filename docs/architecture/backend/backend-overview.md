@@ -368,9 +368,8 @@ and the stellar-x402 catalog. They exist only with `X402_PAY_TO` set for the
 network the deployment indexes. The facilitator's `/verify` and `/settle` get
 our API key as `Authorization: Bearer`. The Lambda reads it at cold start from
 the secret `X402_API_KEY_SECRET_NAME` names (a local run takes `X402_API_KEY`).
-A Lambda that cannot read it does not start, as with its mTLS bundle, so the
-secret exists before the deploy; a key that cannot be sent in a header removes
-the paid routes.
+A failed read is logged as an error and payments go without a key; the rest of
+the API is not affected.
 
 ### 6.4 Resource Details
 

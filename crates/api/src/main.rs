@@ -211,7 +211,7 @@ async fn main() {
         std::env::var("X402_API_KEY_SECRET_NAME").ok(),
     );
     let (ch, aws_config, x402) = tokio::join!(ch_fut, aws_config_fut, x402_fut);
-    config.x402 = x402.expect("failed to read the x402 facilitator's API key");
+    config.x402 = x402;
     let ch = ch.expect("failed to build mTLS ClickHouse client");
 
     let s3_client = aws_sdk_s3::Client::new(&aws_config);
