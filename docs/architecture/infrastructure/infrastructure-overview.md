@@ -341,9 +341,10 @@ multi-region failover plan.
 
 **Enrichment worker on the box (task 0695)**
 
-- the enrichment worker's `serve` as a container on `ch-prod-01`, an
-  alternative to the Lambda below. Production's worker is the Lambda until the
-  cutover; the two may run at once, since both take from one queue
+- the enrichment worker's `serve` as a container on `ch-prod-01`, production's
+  worker since 2026-12-21. The Lambda below stays deployed with no concurrency
+  and no event source mapping, for a rollback; the two may run at once, since
+  both take from one queue
 - the service `enrichment` of `docker-compose.ingestion.yml`, installed and
   started by the Ansible role `ingestion` as the indexer's, with its own switch
   (`enrichment_box_running`). 128 MiB, read-only root, no capabilities, no
@@ -1111,10 +1112,12 @@ The deployed alarms (production; authoritative definitions in
   envelope was exhausted)
 - Ledger Processor DLQ depth above 0
 - Type-1 enrichment DLQ depth above 0
-- Enrichment worker errors — any Lambda `Errors` in 5 minutes (task 0672)
+- Enrichment worker errors — any Lambda `Errors` in 5 minutes (task 0672);
+  quiet since the worker moved to `ch-prod-01` (2026-12-21), where the DLQ
+  and stall alarms stand in for it
 - Enrichment stall — the oldest message in the enrichment queue over 30 minutes
-  old (task 0695), in both environments; not deployed yet, it ships with the
-  next `-CloudWatch` release. It reads the queue, so it sees a worker that
+  old (task 0695), in both environments: on production since 2026-12-21, on
+  testnet with its next laptop deploy. It reads the queue, so it sees a worker that
   stopped wherever it runs, the Lambda or `ch-prod-01`
 - API Gateway 5xx — **any single** 5xx in a 5-minute window (zero tolerance;
   the response to a page is to fix the class, not to raise a threshold — see

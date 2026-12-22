@@ -100,8 +100,12 @@ Two binaries feed it:
 
 - `enrichment-worker`, the Lambda (`main.rs`): an event source mapping hands
   it batches of up to 10, and a message not acknowledged goes back as a
-  `BatchItemFailure`. Runs in production today.
-- `serve` (`src/bin/serve.rs`, `serve.rs`), for `ch-prod-01`: long-polls
+  `BatchItemFailure`. Production's worker until 2026-12-21: it stays deployed
+  with no concurrency and no event source mapping
+  (`enrichmentWorkerLambdaConcurrency: 0`), so a rollback is `1` and a Compute
+  deploy.
+- `serve` (`src/bin/serve.rs`, `serve.rs`), on `ch-prod-01`, production's
+  worker since 2026-12-21 (task 0695): long-polls
   `ReceiveMessage` (20 s, one message at a time), gives each message at most
   30 s (the Lambda's function timeout; a timeout is transient) and deletes it
   only when acknowledged. A message not deleted comes back after the queue's
@@ -122,9 +126,8 @@ Two binaries feed it:
   workflow. Its container is the service `enrichment` of
   `docker-compose.ingestion.yml`, installed by the Ansible role `ingestion`
   and started only with `enrichment_box_running=true`. It may run beside the
-  Lambda, since both take from one queue; the cutover
-  (`infra-hetzner/README.md`, "Enrichment worker on the box") then turns the
-  Lambda's event source mapping off.
+  Lambda, since both take from one queue, which is how the cutover
+  (`infra-hetzner/README.md`, "Enrichment worker on the box") went.
 
 ## 3. Enrichment kinds
 

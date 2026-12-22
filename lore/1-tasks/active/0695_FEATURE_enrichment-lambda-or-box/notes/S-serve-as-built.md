@@ -240,12 +240,14 @@ or stops verifying certificates.
 
 ## Left (in order)
 
-1. **Deploy** `Explorer-production-EnrichmentBox` (user's go-ahead), sign the
-   CSR, get a session from the box (README, "Prepare").
-2. **Pin the image of a release tag** in `docker-compose.ingestion.yml`.
-3. **Deploy the alarm** `enrichment-stall` (`-CloudWatch` tag; testnet from a
-   laptop), see one
-   message in Slack (ADR 0054 rule 5). Remove
+1. ~~**Deploy** `Explorer-production-EnrichmentBox`, sign the CSR, get a
+   session from the box~~: done 2026-12-21 (`-3-EnrichmentBox`; the box's
+   container printed `1` and `clickhouse ok`).
+2. ~~**Pin the image of a release tag**~~: done, PR 845
+   (`production-2026.12.21-1-Compute`, `sha256:577a31bf…`).
+3. **The alarm** `enrichment-stall`: deployed on production 2026-12-21
+   (`-2-CloudWatch`), `OK`. Its message reached Slack (forced `ALARM`
+   2026-12-21 14:20 UTC; ADR 0054 rule 5). Left: testnet from a laptop. Remove
    `production-enrichment-worker-error-rate`, which goes quiet, with the
    Lambda.
 4. **Cutover** (README, "Cut over"), watch the DLQ alarm. Then the Lambda and

@@ -99,8 +99,9 @@ Each step runs for a few days before the next; each has its rollback.
    S3 (`--tags galexie` alone) after the files since the switch are copied
    there, or Galexie exports them again.
 4. **Enrichment** (7), if it moves.
-5. **Retire** (8): after a week without rollback, remove the Lambdas, SNS and
-   SQS in CDK; the 30-day lifecycle empties the bucket, then it is deleted.
+5. **Retire** (8): as soon as nothing needs them (no week of waiting, decided
+   2026-12-21), remove the Lambdas, SNS and SQS in CDK; the 30-day lifecycle
+   empties the bucket, then it is deleted.
    From here a rollback means copying the box store back to a bucket.
 
 ## Open for the team
