@@ -47,8 +47,8 @@ services:
   ledger-processor:
     # Built by stellar-prices-api's release, after its deploy; the digest is in
     # the run's summary, job "Box image". Pin the image of a release, never a
-    # tag. This one: prod-2026-12-22-2 (019d3ce6).
-    image: ghcr.io/rumblefishdev/stellar-prices-api/prices-ledger-processor@sha256:9e4f0926c9449246c3ad76f5427a5fcd4f69073c47b9791504189024f7629e8a
+    # tag. This one: prod-2026-12-22-3 (f0254e2d).
+    image: ghcr.io/rumblefishdev/stellar-prices-api/prices-ledger-processor@sha256:d8e00300be3aaffca2ee23af24e114f89406dd2a8f4e78c1d21112db0020eb71
     environment:
       ENV_NAME: production
       LEDGER_S3_ENDPOINT: http://versitygw:7070
