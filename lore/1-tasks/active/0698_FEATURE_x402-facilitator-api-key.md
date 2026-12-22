@@ -27,6 +27,12 @@ history:
     note: >
       A failed read of the key stops the Lambda's start, as with its mTLS
       bundle. The secret therefore comes before the deploy.
+  - date: 2026-12-22
+    status: active
+    who: karolkow
+    note: >
+      Reversed: the Lambda starts without the key and logs an error, so the
+      rest of the API never depends on it.
 ---
 
 # FEATURE: the paid routes send the x402 facilitator an API key
@@ -40,9 +46,10 @@ testnet. The API must send one before that day, or every payment fails.
 ## Current state
 
 - Done: the API reads a key at cold start and sends it (#812).
-- Next: review and merge, then a key and its secret, then the deploy.
-- In force: a Lambda deployed with #812 does not start without the secret, and
-  the whole testnet API is then down.
+- Next: review and merge, then the deploy, a key and its secret, and a test
+  payment.
+- In force: without the secret the Lambda starts and logs an error, and payments
+  go without a key.
 
 ## Context
 
@@ -57,14 +64,13 @@ Prices API both send a key.
    (#812). A local run takes `X402_API_KEY`.
 2. A person creates the secret `soroban/testnet/x402/api-key` with an API key as
    plain text.
-3. Compute is deployed with #812, which grants the Lambda read access. The
-   secrets extension answers a missing secret and a throttled read with the same
-   status, so the Lambda cannot tell them apart and starts on neither.
+3. Compute is deployed with #812, which grants the Lambda read access. A new
+   value takes effect at the next cold start.
 
 ## Acceptance Criteria
 
-- [ ] With a key, the facilitator gets it as `Authorization: Bearer`; a
-      failed read stops the Lambda's start
+- [ ] With a key, the facilitator gets it as `Authorization: Bearer`; without
+      one the API still starts
 - [ ] The key shows in no log, template or commit
 - [ ] The testnet API sends a key, and a payment with it settles
 - [ ] **Docs updated** — `docs/architecture/backend/backend-overview.md` and
