@@ -44,24 +44,37 @@ lifecycle (0689) empties it (plan step 5).
   Galexie (0691), and 1f retires its Lambda path right after that cutover,
   with no week of waiting (decided 2026-12-21).
 - **Nothing here starts before that 1f is deployed.** Until then the prices
-  stacks subscribe a queue to the ingest topic and read five
-  `/platform/{env}/*` SSM parameters at deploy: the bucket's name and ARN,
-  the topic's ARN, `ch-domain` and the network passphrase. Remove the topic
-  or a parameter first and their Compute and EventBridge deploys fail, and
+  stacks subscribe a queue to the ingest topic and read three
+  `/platform/{env}/*` SSM parameters at deploy, all in Compute: the bucket's
+  name and ARN and the topic's ARN (`ch-domain` and the network passphrase
+  moved to `/prices/{env}/*` in its step 3a, stellar-prices-api#464). Remove
+  the topic or a parameter first and their Compute deploy fails, and
   CloudFormation cannot delete their subscription.
 - In force: from here a rollback means copying the box store back to a
   bucket.
 
 ## Implementation Plan
 
-1. CDK: remove the indexer Lambda, the ingest SNS topic and SQS queue, and
-   the bucket's event notifications. First make `galexie-protocol-watch`
+1. CDK: remove the indexer Lambda and its DLQ
+   (`production-ledger-processor-dlq`), the ingest SNS topic and SQS queue,
+   and the bucket's event notifications. First make `galexie-protocol-watch`
    read the `stellar-xdr` major of the image the box runs: it reads the
    Lambda's `STELLAR_XDR_MAJOR`, which says nothing about the box since 0694's
    cutover and is gone with the Lambda.
-2. When the bucket is empty, delete it; `galexie-box-stack.ts` and 0692's
+   - Two alarms go with them: `production-ledger-processor-dlq-depth` and
+     `production-indexer-failures`. The second is a metric filter on the
+     Lambda's log group, so it sees nothing from the box since 0694's
+     cutover; the box's failures show only as `production-ingestion-stall`.
+     Replace it, or record why not.
+2. Outside CDK, which only reads them:
+   - delete the Lambda's mTLS secret
+     `soroban/production/mtls/lambda-ingestion-production`;
+   - drop its CN `lambda-ingestion-production` from `CLICKHOUSE_CN_USER_MAP`,
+     so its certificate no longer reaches ClickHouse. The map is rendered by
+     the `app` role, and `--tags app` recreates ClickHouse (~30 s).
+3. When the bucket is empty, delete it; `galexie-box-stack.ts` and 0692's
    role lose their S3 rights.
-3. Docs and ADRs 0006, 0047, 0062 brought to the box-only state.
+4. Docs and ADRs 0006, 0047, 0062 brought to the box-only state.
 
 ## Acceptance Criteria
 
@@ -69,7 +82,9 @@ lifecycle (0689) empties it (plan step 5).
       and no prices template reads a `/platform/{env}/*` parameter or
       subscribes to the ingest topic
 - [ ] The protocol watch checks the box's indexer, not the Lambda
-- [ ] Lambda, SNS and SQS gone; `cdk diff` clean
+- [ ] Lambda, its DLQ, SNS and SQS gone; `cdk diff` clean
+- [ ] `production-indexer-failures` replaced, or the reason it goes recorded
+- [ ] The Lambda's mTLS secret deleted and its CN out of the ClickHouse map
 - [ ] Bucket deleted after it emptied
 - [ ] ADRs 0006, 0047, 0062 amended
 - [ ] **Docs updated** — `docs/architecture/indexing-pipeline/indexing-pipeline-overview.md`,
