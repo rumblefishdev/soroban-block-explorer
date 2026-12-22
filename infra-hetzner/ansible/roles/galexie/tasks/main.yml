@@ -120,15 +120,28 @@
     group: root
     mode: '0644'
 
-- name: Sync the Galexie compose file
+# Run by hand in the switch and its rollback, in Galexie's image, which mounts
+# this directory (infra-hetzner/README.md, "Galexie to the box store").
+- name: The script that seeds the store Galexie moves to
+  ansible.builtin.copy:
+    src: galexie-seed
+    dest: '{{ galexie_box_etc }}/seed'
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Sync the Galexie compose files
   ansible.posix.synchronize:
-    src: '{{ playbook_dir }}/../../docker-compose.galexie.yml'
-    dest: '{{ app_repo_dest }}/docker-compose.galexie.yml'
+    src: '{{ playbook_dir }}/../../{{ item }}'
+    dest: '{{ app_repo_dest }}/{{ item }}'
     # Not the laptop's uid: root runs this file, so its owner must be root.
     owner: false
     group: false
     rsync_opts:
       - '--chmod=F644'
+  loop:
+    - docker-compose.galexie.yml
+    - docker-compose.galexie.box-store.yml
 
 - name: Galexie env file
   ansible.builtin.template:
@@ -138,13 +151,13 @@
     group: '{{ deploy_user }}'
     mode: '0644'
 
+# preflight.yml checked that this moves no running Galexie, and that a box
+# store it starts on was seeded.
 - name: Bring up Galexie
   community.docker.docker_compose_v2:
     project_src: '{{ app_repo_dest }}'
-    files:
-      - docker-compose.galexie.yml
-    env_files:
-      - galexie.env
+    files: "{{ ['docker-compose.galexie.yml'] + (['docker-compose.galexie.box-store.yml'] if galexie_box_store | bool else []) }}"
+    env_files: "{{ ['galexie.env'] + (['/etc/versitygw/root.env'] if galexie_box_store | bool else []) }}"
     state: present
     pull: missing
   when: galexie_box_running | bool

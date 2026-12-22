@@ -9,6 +9,9 @@
 # - `enrichment` (task 0695): the enrichment worker. Beside its Lambda it is
 #   safe: the queue gives each message to one of them.
 #
+# The indexer reads S3. While Galexie writes to the box store it takes
+# docker-compose.ingestion.box-store.yml too (task 0691).
+#
 # Its own Compose project, apart from ClickHouse's and Galexie's, so a new
 # indexer image recreates neither.
 #
