@@ -28,10 +28,12 @@ and turns the same three routes on in production.
 ## Current state
 
 - Done: the config check takes the network each environment indexes.
-- Next: a receiving account on mainnet that can hold USDC, then `x402` in
-  `infra/envs/production.json`.
-- In force: `x402` in `production.json` is merged only when the facilitator's
-  mainnet key and its secret exist. A release after that merge starts the sale.
+  `production.json` sells on mainnet, to the account testnet pays too: one key
+  serves both networks.
+- Next: that account created on mainnet with a USDC trustline, then the
+  facilitator's mainnet key in its secret.
+- In force: this is merged only when both exist. A release after that merge
+  starts the sale.
 
 ## Context
 
@@ -58,7 +60,7 @@ gets no data. That loss is accepted at the start; the deadline can follow in the
 - [ ] `api.sorobanscan.com/x402/v1/...` answers `402` with `stellar:pubnet`
 - [ ] One payment settles on mainnet and the buyer gets the data
 - [ ] The testnet API still sells on testnet
-- [ ] **Docs updated** — `README.md`, `docs/architecture/backend/backend-overview.md`
-      and `docs/architecture/infrastructure/infrastructure-overview.md`, with step 2
+- [x] **Docs updated** — `README.md`, `docs/architecture/backend/backend-overview.md`
+      and `docs/architecture/infrastructure/infrastructure-overview.md`
 - [ ] **API types regenerated** — N/A, the paid routes are not in the OpenAPI
       document

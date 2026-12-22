@@ -13,8 +13,9 @@ API key, no account, no sign-up. The caller pays 0.001 USDC a request; the
 [stellar-x402 facilitator](https://sorobanscan.com/api/x402-facilitator/) settles
 the payment on Stellar and pays the network fee.
 
-**Testnet preview.** Today the routes serve the explorer's **testnet** index
-and take **testnet USDC**. Mainnet data comes later.
+**Testnet.** This skill buys from the explorer's **testnet** index with
+**testnet USDC**. The same routes under `https://api.sorobanscan.com/x402/v1`
+sell mainnet data for mainnet USDC, which is real money.
 
 ## When to use this skill
 

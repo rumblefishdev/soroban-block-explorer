@@ -16,10 +16,10 @@ it to the planned product architecture:
 ## Buying data per request
 
 Three API routes are sold one request at a time through x402, with no API key: a transaction,
-a contract's events and a contract's interface, 0.001 USDC each, under
-`https://api-testnet.sorobanscan.com/x402/v1/`. It is a testnet preview: testnet data for
-testnet USDC. The skill [`skills/sorobanscan-api`](skills/sorobanscan-api/SKILL.md) teaches an
-AI agent to buy them; the routes are described in
+a contract's events and a contract's interface, 0.001 USDC each. Mainnet data is sold for
+mainnet USDC under `https://api.sorobanscan.com/x402/v1/`, testnet data for testnet USDC under
+`https://api-testnet.sorobanscan.com/x402/v1/`. The skill [`skills/sorobanscan-api`](skills/sorobanscan-api/SKILL.md) teaches an
+AI agent to buy the testnet ones; the routes are described in
 [the backend overview](docs/architecture/backend/backend-overview.md).
 
 ## Quick Start
