@@ -62,6 +62,11 @@ with the config, the config is what pages you — fix the table.
   age widget says nothing, `indexer-failures` (it reads the Lambda's log) is
   silent, and the errors are in `docker logs ingestion-indexer-1`.
   On testnet a lake reset looks the same: [testnet-reset.md](./testnet-reset.md).
+  An indexer more than 30 days behind (an old backup restored, a long pause)
+  waits at its first expired file with no error: the bucket keeps 30 days
+  (ADR 0006), and a missing file looks like one not yet written. Fill the gap
+  with `backfill-runner run` from the public lake
+  ([backups.md § After a restore](../backups.md#after-a-restore--re-ingest-the-gap)).
   Then indexer Logs Insights:
   `filter level="ERROR"` — since 2026-08-10 errors carry FULL ClickHouse
   detail (the old sanitizer is gone). Cross-check the DB side:

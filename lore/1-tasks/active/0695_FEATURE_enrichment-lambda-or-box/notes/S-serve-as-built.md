@@ -250,8 +250,14 @@ or stops verifying certificates.
    2026-12-21 14:20 UTC; ADR 0054 rule 5). Left: testnet from a laptop. Remove
    `production-enrichment-worker-error-rate`, which goes quiet, with the
    Lambda.
-4. **Cutover** (README, "Cut over"), watch the DLQ alarm. Then the Lambda and
-   its `lambda-enrichment-production` mTLS secret go.
+4. ~~**Cutover** (README, "Cut over")~~: done 2026-12-21 14:27 UTC; the
+   mapping deleted and concurrency 0 by `production-2026.12.22-1-Compute`.
+   Then, after a few days without an alarm, in one step: the Lambda, its
+   `lambda-enrichment-production` mTLS secret, and its CN
+   `lambda-enrichment-production` in `CLICKHOUSE_CN_USER_MAP`
+   (`docs/runbooks/internal-ca-and-certificates.md`, "Change the CN map",
+   applied with B, the box-side edit and a graceful reload). Not the CN
+   first: a rollback (`1` and a Compute deploy) would get 403 from Caddy.
 5. **The DLQ**: done before the cutover (review of #840), since after it the
    DLQ alarm is the only page for a box worker that fails every message. Its 2
    NGACT messages were purged on 2026-12-21, not redriven: `asset_enrichment`
