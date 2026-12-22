@@ -1,6 +1,6 @@
 ---
 name: sorobanscan-api
-description: Use when you need decoded Stellar testnet data from the SorobanScan explorer's index without running an indexer or holding an API key — a transaction with its decoded operations, contract events and invocation tree, a Soroban contract's decoded event history (beyond RPC's retention window), or a contract's public functions with their parameter and return types. Each request is paid per call in testnet USDC through x402 (0.001 USDC), with the stellar-x402 MCP tools or a short @x402/fetch script. Testnet preview.
+description: Use when you need decoded Stellar testnet data from the SorobanScan explorer's index without running an indexer or holding an API key — a transaction with its decoded operations, contract events and invocation tree, a Soroban contract's decoded event history (beyond RPC's retention window), or a contract's public functions with their parameter and return types. Each request is paid per call in testnet USDC through x402 (0.001 USDC), with the stellar-x402 MCP tools or a short @x402/fetch script.
 license: MIT
 ---
 
@@ -15,7 +15,8 @@ the payment on Stellar and pays the network fee.
 
 **Testnet.** This skill buys from the explorer's **testnet** index with
 **testnet USDC**. The same routes under `https://api.sorobanscan.com/x402/v1`
-sell mainnet data for mainnet USDC, which is real money.
+sell mainnet data for mainnet USDC, which is real money. The script below pays on
+testnet only.
 
 ## When to use this skill
 
@@ -31,7 +32,7 @@ decode Soroban calls. Use this API when the task needs, on testnet:
 
 ## Related skills
 
-- Mainnet data, balances, ledgers, sending transactions →
+- Balances, ledgers, sending transactions, or mainnet data without paying →
   [Stellar data: RPC + Horizon](https://skills.stellar.org/skills/data/SKILL.md)
 - x402 in general: paying other APIs, or selling your own →
   [Agentic payments](https://skills.stellar.org/skills/agentic-payments/SKILL.md)

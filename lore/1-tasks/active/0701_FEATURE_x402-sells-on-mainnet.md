@@ -30,17 +30,26 @@ and turns the same three routes on in production.
 - Done: the config check takes the network each environment indexes.
   `production.json` sells on mainnet, to the account testnet pays too: one key
   serves both networks.
-- Next: that account created on mainnet with a USDC trustline, then the
-  facilitator's mainnet key in its secret.
-- In force: this is merged only when both exist. A release after that merge
-  starts the sale.
+- Done: that account exists on mainnet with a USDC trustline since 2026-12-22.
+- In force: a release after the merge starts the sale, so this is merged only
+  when the facilitator is ready for mainnet's sellers:
+  - its alarms and channels are in place (stellar-x402 0191, 0194, 0195). With
+    one channel payments wait in line, and a buyer at its end can pay and get
+    no data;
+  - the mainnet key exists, and its owner has a plan. On `free` the sales stop
+    after 1,000 payments a month, which one buyer can use up for 1 USDC.
 
 ## Context
 
 0682 made mainnet wait for one deadline for the whole paid request. Without it a
 very slow settlement can pass API Gateway's 29 s: the buyer pays 0.001 USDC and
 gets no data. That loss is accepted at the start; the deadline can follow in the
-`stellar-x402` crate.
+`stellar-x402` crate. Such a `504` pages through `production-api-gateway-5xx`
+(`docs/runbooks/api-5xx.md`).
+
+0682 also asked for monitoring that tells a facilitator outage from ours. It is
+left for later: a refused key or a stopped facilitator answers `402`, which the
+5xx alarm doesn't count, so until then only the log tells.
 
 ## Implementation Plan
 
@@ -49,9 +58,13 @@ gets no data. That loss is accepted at the start; the deadline can follow in the
 2. `x402` in `infra/envs/production.json`: the account, `stellar:pubnet`,
    0.001 USD. The testnet settings stay as they are.
 3. A person creates the secret `soroban/production/x402/api-key` with a mainnet
-   key, then deploys.
-4. One paid request on `api.sorobanscan.com` and one on
-   `api-testnet.sorobanscan.com`, both checked on chain.
+   key, then deploys `ApiGateway` before `Compute`. The plain release tag deploys
+   `Compute` alone: the routes would then sell without their own request limit
+   and share the whole API's.
+4. One paid request on each of the three routes of `api.sorobanscan.com`, right
+   after the deploy, and one on `api-testnet.sorobanscan.com`, all checked on
+   chain. It is the only proof of the key, and the catalog lists a route only
+   after a payment.
 
 ## Acceptance Criteria
 
