@@ -35,10 +35,13 @@ the plan (readers first, 2026-12-16).
   on the box".
 - `indexerBox.live: true` is deployed: Compute's template holds the mapping
   disabled (read 2026-12-22).
-- **The processor is installed, off** (`prices_box_running`), on the image of
-  stellar-prices-api's `prod-2026-12-22-3`. Prepare is done (2026-12-22): the
-  image reaches ClickHouse and versitygw from the box, the store's keys and the
+- **The processor is installed, off** (`prices_box_running`). Prepare was done
+  on 2026-12-22 with the image of stellar-prices-api's `prod-2026-12-22-2`: it
+  reaches ClickHouse and versitygw from the box, the store's keys and the
   metrics key work. It starts with Galexie's switch (0691).
+- **To do before that:** the pin is now `prod-2026-12-22-3`, the first image that
+  sends `IngestionLagSeconds`. Bring it to the box: `--tags ingestion`, then
+  Prepare's step 3 (pull, networks).
 - In force: never a Lambda and its service at once. The processor never reads
   S3 from the box: it re-reads each file 6–7×, ~50–58 USD a month of egress.
 
