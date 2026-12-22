@@ -46,8 +46,9 @@ testnet. The API must send one before that day, or every payment fails.
 ## Current state
 
 - Done: the API reads a key at cold start and sends it (#812).
-- Next: review and merge, then the deploy, a key and its secret, and a test
-  payment.
+- Next: review and merge, then the deploy, a key and its secret. The test
+  payment comes right after the facilitator starts to require a key: before
+  that, a payment settles with a wrong key too, so it proves nothing.
 - In force: without the secret the Lambda starts and logs an error, and payments
   go without a key.
 
@@ -72,7 +73,8 @@ Prices API both send a key.
 - [ ] With a key, the facilitator gets it as `Authorization: Bearer`; without
       one the API still starts
 - [ ] The key shows in no log, template or commit
-- [ ] The testnet API sends a key, and a payment with it settles
+- [ ] The testnet API sends a key, and a payment settles once the facilitator
+      requires a key
 - [ ] **Docs updated** — `docs/architecture/backend/backend-overview.md` and
       `docs/architecture/infrastructure/infrastructure-overview.md`, in #812
 - [ ] **API types regenerated** — N/A, the paid routes are not in the OpenAPI
