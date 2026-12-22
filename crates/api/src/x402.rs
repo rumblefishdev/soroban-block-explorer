@@ -46,6 +46,7 @@ use axum::Router;
 use axum::http::{StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::{MethodRouter, get};
+use db_clickhouse::mtls::fetch_secret_string;
 use serde_json::json;
 use stellar_x402::axum::{PaidRoute, PaymentEvent, PaymentGate};
 use stellar_x402::{Facilitator, Listing, Network, Price};
@@ -69,7 +70,7 @@ const FACILITATOR_TIMEOUT: Duration = Duration::from_secs(25);
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The paid routes' settings.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Settings {
     /// The Stellar account that is paid. The service holds no key for it.
     pub pay_to: String,
@@ -78,6 +79,24 @@ pub struct Settings {
     pub facilitator_url: String,
     /// USD for one request, as a decimal.
     pub price_usd: String,
+    /// Sent to the facilitator's `/verify` and `/settle` as
+    /// `Authorization: Bearer`. `None` = no such header. A secret: on the
+    /// Lambda from Secrets Manager ([`with_key_from_secret`]), in a local run
+    /// from `X402_API_KEY`.
+    pub api_key: Option<String>,
+}
+
+/// Says whether an API key is set, never the key: debug output ends up in logs.
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("pay_to", &self.pay_to)
+            .field("network", &self.network)
+            .field("facilitator_url", &self.facilitator_url)
+            .field("price_usd", &self.price_usd)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl Settings {
@@ -92,6 +111,7 @@ impl Settings {
             &var("STELLAR_NETWORK_PASSPHRASE"),
             &var("X402_FACILITATOR_URL"),
             &var("X402_PRICE_USD"),
+            &var("X402_API_KEY"),
         ) {
             Ok(settings) => settings,
             Err(error) => {
@@ -101,13 +121,14 @@ impl Settings {
         }
     }
 
-    /// [`Self::from_env`] over its five values; an empty one is unset.
+    /// [`Self::from_env`] over its six values; an empty one is unset.
     fn read(
         pay_to: &str,
         network: &str,
         passphrase: &str,
         facilitator_url: &str,
         price_usd: &str,
+        api_key: &str,
     ) -> Result<Option<Self>, String> {
         let or = |value: &str, default: &str| match value.trim() {
             "" => default.to_owned(),
@@ -136,8 +157,45 @@ impl Settings {
             network,
             facilitator_url: or(facilitator_url, "https://x402-facilitator.sorobanscan.com"),
             price_usd: or(price_usd, "0.001"),
+            api_key: api_key_from(api_key),
         }))
     }
+}
+
+/// The API key from its text; an empty one is unset.
+fn api_key_from(text: &str) -> Option<String> {
+    match text.trim() {
+        "" => None,
+        key => Some(key.to_owned()),
+    }
+}
+
+/// The settings with the API key from the Secrets Manager secret `name`, whose
+/// whole text is the key. Without a name, as in a local run, they stay as they
+/// are. A failed read is tried once more, as the instance keeps the result for
+/// its whole life; a read ends within 2 s, so the start waits about 4 s at
+/// most. Then it is logged and payments go without a key: the rest of the API
+/// must start whatever is wrong with the paid routes.
+pub async fn with_key_from_secret(
+    settings: Option<Settings>,
+    name: Option<String>,
+) -> Option<Settings> {
+    let mut settings = settings?;
+    if let Some(name) = name {
+        let mut read = fetch_secret_string(&name).await;
+        if let Err(error) = &read {
+            tracing::warn!(%error, "x402: the API key's read failed, reading once more");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            read = fetch_secret_string(&name).await;
+        }
+        match read {
+            Ok(text) => settings.api_key = api_key_from(&text),
+            Err(error) => {
+                tracing::error!(%error, "x402: no API key was read, payments go without one");
+            }
+        }
+    }
+    Some(settings)
 }
 
 /// `router` with the paid routes, when there are settings and they are valid.
@@ -167,8 +225,11 @@ fn routes(
     base_url: &str,
     state: AppState,
 ) -> Result<[(&'static str, MethodRouter); 3], Error> {
-    let facilitator =
+    let mut facilitator =
         Facilitator::new(&settings.facilitator_url)?.with_timeout(FACILITATOR_TIMEOUT);
+    if let Some(key) = &settings.api_key {
+        facilitator = facilitator.with_api_key(key);
+    }
     // The 402 and the catalog's listing name each route by the public address.
     let gate = PaymentGate::lazy(facilitator)
         .base_url(base_url)

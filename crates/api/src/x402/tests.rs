@@ -6,9 +6,13 @@ const PUBNET: &str = "Public Global Stellar Network ; September 2015";
 
 #[test]
 fn without_an_account_to_pay_there_are_no_settings() {
-    assert!(Settings::read("", "", TESTNET, "", "").unwrap().is_none());
     assert!(
-        Settings::read("  ", "stellar:testnet", TESTNET, "", "")
+        Settings::read("", "", TESTNET, "", "", "")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        Settings::read("  ", "stellar:testnet", TESTNET, "", "", "")
             .unwrap()
             .is_none()
     );
@@ -16,7 +20,7 @@ fn without_an_account_to_pay_there_are_no_settings() {
 
 #[test]
 fn unset_values_take_the_testnet_defaults() {
-    let settings = Settings::read(PAY_TO, "", TESTNET, "", "")
+    let settings = Settings::read(PAY_TO, "", TESTNET, "", "", "")
         .unwrap()
         .unwrap();
 
@@ -27,6 +31,19 @@ fn unset_values_take_the_testnet_defaults() {
         "https://x402-facilitator.sorobanscan.com"
     );
     assert_eq!(settings.price_usd, "0.001");
+    assert_eq!(settings.api_key, None);
+}
+
+#[test]
+fn an_empty_api_key_is_unset_and_debug_never_shows_a_set_one() {
+    let read = |key: &str| Settings::read(PAY_TO, "", TESTNET, "", "", key);
+
+    assert_eq!(read(" \n").unwrap().unwrap().api_key, None);
+
+    let settings = read("test-key\n").unwrap().unwrap();
+    assert_eq!(settings.api_key.as_deref(), Some("test-key"));
+    let shown = format!("{settings:?}");
+    assert!(!shown.contains("test-key"), "{shown}");
 }
 
 #[test]
@@ -40,10 +57,10 @@ fn data_of_one_network_is_never_sold_for_the_others_usdc() {
         ("stellar:testnet", ""),
         ("stellar:mainnet", PUBNET),
     ] {
-        let read = Settings::read(PAY_TO, network, passphrase, "", "");
+        let read = Settings::read(PAY_TO, network, passphrase, "", "", "");
         assert!(read.is_err(), "{network:?} with {passphrase:?}");
     }
-    let pubnet = Settings::read(PAY_TO, "stellar:pubnet", PUBNET, "", "")
+    let pubnet = Settings::read(PAY_TO, "stellar:pubnet", PUBNET, "", "", "")
         .unwrap()
         .unwrap();
     assert_eq!(pubnet.network, Network::Pubnet);
@@ -151,4 +168,20 @@ async fn an_answer_marked_as_nothing_is_not_settled_and_one_with_data_is() {
     let cache = sent.headers()["cache-control"].to_str().unwrap();
     assert!(cache.starts_with("no-store"), "{cache}");
     assert_eq!(settled(&facilitator).await, 1);
+}
+
+/// No secrets extension listens here, so any read fails.
+#[tokio::test]
+async fn a_key_that_cannot_be_read_leaves_the_paid_routes_without_one() {
+    let settings = Settings {
+        pay_to: "G".to_owned(),
+        network: Network::Testnet,
+        facilitator_url: "https://facilitator.test".to_owned(),
+        price_usd: "0.001".to_owned(),
+        api_key: None,
+    };
+    let name = Some("soroban/test/x402/api-key".to_owned());
+
+    let settings = with_key_from_secret(Some(settings), name).await;
+    assert_eq!(settings.unwrap().api_key, None);
 }

@@ -136,6 +136,20 @@ describe('paid routes under /x402/', () => {
     });
   });
 
+  it('gives the Lambda the name of the facilitator key, and read access to it, never the key', () => {
+    const resources = stack(testnet, 'Compute');
+    const env = apiLambdaEnv(resources);
+    expect(env).toHaveProperty(
+      'X402_API_KEY_SECRET_NAME',
+      'soroban/testnet/x402/api-key'
+    );
+    expect(env).not.toHaveProperty('X402_API_KEY');
+    const policies = JSON.stringify(
+      resources.filter((r) => r.Type === 'AWS::IAM::Policy')
+    );
+    expect(policies).toContain(':secret:soroban/testnet/x402/api-key-*');
+  });
+
   it('production sells nothing', () => {
     expect(production.x402).toBeUndefined();
     expect(pathParts(stack(production, 'ApiGateway'))).not.toContain('x402');

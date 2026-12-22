@@ -699,6 +699,11 @@ redeploying `ApiGateway` as soon as the run ends.
   `galexie-production` bundle it never uses. Secrets live under
   `${mtlsSecretNamePrefix}/<cn>`
   (e.g. `soroban/production/mtls/lambda-api-production`).
+- stores the API Lambda's key for the x402 facilitator under
+  `soroban/<env>/x402/api-key`, created by hand: the Lambda reads it at
+  cold start through the same extension as its mTLS bundle, and starts without
+  it. A new value needs no deploy, but a warm instance keeps the old key until
+  it is replaced
 - stores any other non-browser integration secrets
 
 **CloudWatch + X-Ray**
