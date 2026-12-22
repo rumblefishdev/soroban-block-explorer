@@ -1,0 +1,47 @@
+---
+# stellar-prices-api's ledger processor (docker-compose.prices.yml). Not
+# service.yml: no Roles Anywhere here, its AWS identity is the access key of
+# prices' own IAM user (its 0367, step 1c). Only prices_box_running=true
+# brings the container up or recreates it; preflight.yml checked the metrics
+# key and the Lambda's mapping at the start.
+
+- name: Directory for the keys of prices' processor
+  ansible.builtin.file:
+    path: /etc/prices-box
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# versitygw's root keys (role versitygw made them) under the names `serve`
+# reads. ponytail: root keys, as every reader's of the store; a read-only
+# account needs versitygw's IAM turned on.
+- name: The store's keys, for prices' processor
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      umask 077
+      cd /etc/prices-box
+      sed 's/^ROOT_/LEDGER_S3_/' /etc/versitygw/root.env > store.env.new
+      [ "$(grep -cE '^LEDGER_S3_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)=.' store.env.new)" = 2 ]
+      cmp -s store.env.new store.env || echo changed
+      mv store.env.new store.env
+  register: prices_store_env
+  changed_when: "'changed' in prices_store_env.stdout"
+
+- name: Install the compose file of prices' processor
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/../../docker-compose.prices.yml'
+    dest: '{{ app_repo_dest }}/docker-compose.prices.yml'
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Bring up prices' processor
+  community.docker.docker_compose_v2:
+    project_src: '{{ app_repo_dest }}'
+    files:
+      - docker-compose.prices.yml
+    state: present
+    pull: missing
+  when: prices_box_running | bool

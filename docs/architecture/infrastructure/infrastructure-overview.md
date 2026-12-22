@@ -339,6 +339,29 @@ multi-region failover plan.
   login, pinned by digest in the compose file. No secret and no setting is in
   the image: the key comes from the box, the settings from the compose file
 
+**Prices' ledger processor on the box (task 0694, stellar-prices-api 0367)**
+
+- stellar-prices-api's `serve` as a container on `ch-prod-01`, an alternative
+  to its Lambda `prices-production-ledger-processor`, never beside it. It reads
+  the box store (versitygw, §5.2), with the public lake as its fallback, and
+  never the S3 bucket
+- its own Compose project (`docker-compose.prices.yml`), installed by the
+  Ansible role `ingestion`, which starts it only with
+  `prices_box_running=true`, the Lambda's queue mapping off and the metrics key
+  in place. 512 MiB, read-only root, no capabilities, an unprivileged user, no
+  published port
+- on two networks: the store's (`versitygw`) and ClickHouse's (`app_default`),
+  where it writes as `prices_writer`
+- its keys are two files that only root reads in `/etc/prices-box`: the store's
+  root keys, copied by the role, and the access key of the IAM user
+  `prices-production-ledger-processor-box` (stellar-prices-api's Compute stack),
+  put there by an operator. That user can only publish metrics to
+  `Prices/Ingest`, only from the box's IP. No Roles Anywhere identity
+- the image is built by stellar-prices-api's release into the public GHCR
+  package `ghcr.io/rumblefishdev/stellar-prices-api/prices-ledger-processor`
+  and pinned here by digest: a new version reaches the box through a change in
+  this repository
+
 **Enrichment worker on the box (task 0695)**
 
 - the enrichment worker's `serve` as a container on `ch-prod-01`, production's

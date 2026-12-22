@@ -1,5 +1,6 @@
 ---
-# The explorer's ingestion services on ch-prod-01 (tasks 0692, 0694, 0695).
+# The ingestion services on ch-prod-01: the explorer's (tasks 0692, 0694,
+# 0695) and stellar-prices-api's ledger processor (0694, its 0367).
 # Set in inventory.ini, for each service <s> (indexer, enrichment), from the
 # outputs of its CDK stack (Explorer-production-IndexerBox, -EnrichmentBox):
 #   <s>_box_trust_anchor_arn, <s>_box_profile_arn, <s>_box_role_arn
@@ -8,8 +9,10 @@
 # running one: with one running, the run stops before it changes the box.
 indexer_box_running: false
 enrichment_box_running: false
-# The Lambda that must not consume while the indexer's container runs.
+prices_box_running: false
+# The Lambdas that must not consume while the container of the same name runs.
 indexer_box_lambda: production-soroban-explorer-indexer
+prices_box_lambda: prices-production-ledger-processor
 
 # For tasks/service.yml. service_name is also the Compose service.
 # A certificate of its own for each service, never another's: each container

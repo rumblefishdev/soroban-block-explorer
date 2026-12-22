@@ -23,8 +23,9 @@
 #                       authorised_keys + first-run validation
 #   --tags galexie      Galexie (task 0687)
 #   --tags versitygw    box store for raw ledger files (task 0690)
-#   --tags ingestion    the indexer and the enrichment worker: identities,
-#                       containers (tasks 0692, 0694, 0695)
+#   --tags ingestion    the indexer, the enrichment worker and prices' ledger
+#                       processor: identities, containers (tasks 0692, 0694,
+#                       0695)
 #
 # `--check --diff` is supported on every task; use it before
 # applying real changes.
@@ -218,7 +219,8 @@
     # inventory.ini has its ARNs (the stack's outputs, not the example's
     # REPLACE_WITH_ values); --tags ingestion without them fails on the
     # preflight's check. The enrichment worker (task 0695) is the role's
-    # second service, skipped until its own ARNs are there too.
+    # second service, skipped until its own ARNs are there too. The third is
+    # stellar-prices-api's ledger processor, down unless prices_box_running=true.
     - role: ingestion
       tags: [ingestion]
       when: (indexer_box_role_arn is defined and 'REPLACE_WITH' not in indexer_box_role_arn) or 'ingestion' in ansible_run_tags

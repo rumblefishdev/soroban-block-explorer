@@ -190,6 +190,11 @@ any password; `serve` refuses an empty one, so the compose file sets a
 placeholder. The rule admits every proxy-trust user from there, `dev_shared`
 (admin) included, so a container on that network can be anyone: only our own
 code that serves nobody belongs on it (Galexie and stellar-x402 are kept off).
+stellar-prices-api's ledger processor, where it runs on the box
+(`docker-compose.prices.yml`, task 0694), joins the same network and calls as
+`prices_writer`, with a placeholder password too. It is admitted as such code:
+it listens on no port and reads only the box store, the public lake and one
+Soroban RPC.
 
 > `lambda-partition-<env>` and `lambda-migration-<env>` were retired in task
 > 0241: the partition + migration Lambdas were removed, and their CH users
