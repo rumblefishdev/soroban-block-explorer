@@ -16,6 +16,16 @@ history:
     status: active
     who: stkrolikiewicz
     note: 'Activated. Team decided 2026-12-18: the worker moves to the box.'
+  - date: '2026-12-21'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      Released as production-2026.12.21-1-Compute, -2-CloudWatch and
+      -3-EnrichmentBox (3d4e0fef). Prepare 1-5 done on the box, the worker
+      still off. The stall alarm forced to ALARM at 14:20 UTC reached Slack,
+      and was OK again at 14:21. Certificate enrichment-box-production: serial
+      34FE430EAF1F22F1130D566AD4439730, ends 2027-12-21 14:15:48 UTC, SHA-256
+      53:2E:44:40:7F:DC:D5:75:28:78:FD:5C:CE:4B:BC:83:8A:37:6B:D3:49:16:E0:7E:99:21:B1:29:A8:D6:5E:7E.
 ---
 
 # FEATURE: enrichment in stage 2 — keep the Lambda or move it
@@ -33,9 +43,13 @@ cutover.
 - Done: `serve` in `crates/enrichment-worker`, the stack
   `Explorer-production-EnrichmentBox`, docs (PR 825); the image in the release
   workflow (PR 837), the first one on GHCR; the container in the Ansible role
-  `ingestion`, off (PR 839); the alarm `enrichment-stall`. Nothing deployed.
-- Next, in order: deploy the AWS role and sign the CSR, a release's image, the
-  alarm's deploy, cutover — `notes/S-serve-as-built.md` § Left.
+  `ingestion`, off (PR 839); the alarm `enrichment-stall` (PR 840). Released
+  2026-12-21 (`production-2026.12.21-{1-Compute,2-CloudWatch,3-EnrichmentBox}`),
+  the box pins that release's image (PR 845). Prepare is done: the role and
+  certificate are on the box, the container gets an AWS session and reaches
+  ClickHouse, both alarms are `OK`, and a forced `ALARM` of the stall alarm
+  reached Slack. The worker is not started.
+- Next: the cutover — `notes/S-serve-as-built.md` § Left.
 - In force: the Lambda consumes the queue. `production-enrichment-dlq-depth`
   is `OK` again since 2026-12-21 10:06 UTC: its 2 NGACT messages (SEP-1
   timeouts, not this work) were purged, and the cutover's Prepare checks it.
