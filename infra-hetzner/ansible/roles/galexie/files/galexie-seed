@@ -13,7 +13,8 @@
 # Runs in Galexie's container image, as Galexie's role on S3
 # (infra-hetzner/README.md, "Galexie to the box store", has the commands).
 # to-s3 reads the files from the disk, mounted at /box: versitygw may be what
-# broke. They arrive without Galexie's metadata, which no reader of ours uses.
+# broke. Files arrive without Galexie's metadata, which no reader of ours uses:
+# this image's curl 8.5 signs its names in an order versitygw refuses (403).
 set -euo pipefail
 umask 077
 
@@ -65,16 +66,14 @@ while read -r key; do
     404) ;;
     *) fail "look for $key" "$code" ;;
   esac
-  : > "$w/meta"
   file=/box/$key
   if [ "$to" = to-box ]; then
     file=$w/body
-    code=$(curl -sS -K "$w/s3.rc" -D "$w/headers" -o "$file" -w '%{http_code}' "$s3/$key")
+    code=$(curl -sS -K "$w/s3.rc" -o "$file" -w '%{http_code}' "$s3/$key")
     [ "$code" = 200 ] || { cp "$file" "$w/answer"; fail "get $key" "$code"; }
-    { grep -i '^x-amz-meta-' "$w/headers" || true; } | tr -d '\r' > "$w/meta"
   fi
   # Conditional, as Galexie's own: never over a file that is there.
-  code=$(request "$dest" "$dest_url/$key" -T "$file" -H @"$w/meta" \
+  code=$(request "$dest" "$dest_url/$key" -T "$file" \
     -H 'If-None-Match: *' -H 'Content-Type: application/octet-stream')
   case $code in
     200) copied=$((copied + 1)) ;;

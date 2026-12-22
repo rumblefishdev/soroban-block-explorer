@@ -35,8 +35,8 @@ in_image() {
     -e AWS_ACCESS_KEY_ID=test-key -e AWS_SECRET_ACCESS_KEY=test-secret --entrypoint /bin/bash "$galexie" "$@"
 }
 
-# 210 ledgers in S3 across a partition boundary, with Galexie's metadata, and
-# its manifest, which sorts before every ledger.
+# 210 ledgers in S3 across a partition boundary, and Galexie's manifest, which
+# sorts before every ledger.
 in_image -s << 'EOF'
 set -euo pipefail
 s3() { curl -sS --fail-with-body --retry 20 --retry-connrefused --retry-delay 1 --aws-sigv4 "aws:amz:$AWS_REGION:s3" -u test-key:test-secret "$@"; }
@@ -48,16 +48,23 @@ s3 -X PUT --data-binary '{}' "$S3_URL/.config.json"
 for l in $(seq 63891 64100); do
   p=$((l / 64000 * 64000))
   key=$(printf '%08X--%d-%d/%08X--%d.xdr.zst' $((0xFFFFFFFF - p)) $p $((p + 63999)) $((0xFFFFFFFF - l)) $l)
-  s3 -X PUT --data-binary "ledger $l" -H "x-amz-meta-end-ledger: $l" "$S3_URL/$key"
+  s3 -X PUT --data-binary "ledger $l" "$S3_URL/$key"
 done
 EOF
+# The newest with metadata, as Galexie's own files have it. Two such names, one
+# the start of the other, are what the image's curl 8.5 cannot sign for
+# versitygw (403; fixed in 8.10), so a newer curl puts them there.
+docker run --rm --network "$n" curlimages/curl:8.11.1 -sS --fail-with-body \
+  --aws-sigv4 "aws:amz:$region:s3" -u test-key:test-secret -X PUT --data-binary 'ledger 64100' \
+  -H 'x-amz-meta-end-ledger: 64100' -H 'x-amz-meta-end-ledger-close-time: 1766400000' \
+  "http://$n:7070/aws/FFFF05FF--64000-127999/FFFF059B--64100.xdr.zst"
 
 out=$(in_image /seed to-box)
 case $out in "to-box: copied 200, already there 0, newest "*"--64100.xdr.zst") ;; *) fail "first copy: $out" ;; esac
 out=$(in_image /seed to-box)
 case $out in "to-box: copied 0, already there 200, "*) ;; *) fail "second copy: $out" ;; esac
 
-# The newest 200 and no more, whole, and with their metadata.
+# The newest 200 and no more, and whole.
 in_image -s << 'EOF' || fail 'what is in the box store'
 set -euo pipefail
 box() { curl -sS --fail-with-body --aws-sigv4 "aws:amz:$AWS_REGION:s3" -u test-key:test-secret "$@"; }
@@ -65,7 +72,6 @@ box "$AWS_ENDPOINT_URL_S3/box?list-type=2" | grep -oE -- '--[0-9]+\.xdr' | tr -d
 diff /dev/shm/l <(seq 63901 64100)
 key=FFFF05FF--64000-127999/FFFF059B--64100.xdr.zst
 [ "$(box "$AWS_ENDPOINT_URL_S3/box/$key")" = 'ledger 64100' ]
-box -I "$AWS_ENDPOINT_URL_S3/box/$key" | grep -qi '^x-amz-meta-end-ledger: 64100'
 # For the way back: the box store is three ledgers ahead.
 for l in 64101 64102 64103; do
   box -X PUT --data-binary "ledger $l" "$AWS_ENDPOINT_URL_S3/box/FFFF05FF--64000-127999/$(printf %08X $((0xFFFFFFFF - l)))--$l.xdr.zst"

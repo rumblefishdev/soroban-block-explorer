@@ -100,12 +100,15 @@ and never `versitygw`, which fails the run when versitygw is what broke.
    bucket now needs the region in its body.
 4. **The endpoint comes from the SDK's `AWS_ENDPOINT_URL_S3`**, not from
    Galexie's `endpoint_url`, so the base file's config does not change.
-5. **A run never moves a running Galexie.** The inventory is per laptop, so
-   `tasks/preflight.yml` compares it with the container. It also refuses to
-   start on a box store without the indexer's newest ledger: Galexie would
-   replay from `galexie_start_ledger`.
+5. **A run moves Galexie only when told to.** The inventory is per laptop, so
+   `tasks/preflight.yml` compares it with the container, running or stopped; a
+   move needs it stopped and `-e galexie_move=true`. It also refuses to start on
+   a box store without the indexer's newest ledger: Galexie would replay from
+   `galexie_start_ledger`.
 6. **The seed copies 200 ledgers, not one**, for a reader a little behind, and
-   works both ways. The way back reads the disk, so versitygw may be down.
+   works both ways. The way back reads the disk, so versitygw may be down. It
+   leaves out Galexie's metadata, which no reader uses: curl 8.5 in Galexie's
+   image signs those headers in an order versitygw refuses (403).
 
 ## Findings
 
@@ -115,6 +118,9 @@ and never `versitygw`, which fails the run when versitygw is what broke.
   too. Galexie, on testnet, resumed after the store's newest ledger and put its
   own files there, the first real uploads to versitygw (#799 had none), without
   asking `credential_process`.
+- **The seed on 240 real files, each with the nine metadata names of a live
+  one:** 200 copied, every byte the same. The first version failed there with
+  403; its test had one name per file, and now has the pair that broke it.
 - **Not tested:** the seed from the live bucket with Galexie's own role (in
   Prepare), and the time Galexie needs on pubnet. If the core's last ledger is
   the store's newest, it resumes from its own state (39 s once, 2026-12-11);
