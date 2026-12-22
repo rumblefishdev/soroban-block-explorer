@@ -35,10 +35,10 @@ the plan (readers first, 2026-12-16).
   on the box".
 - `indexerBox.live: true` is deployed: Compute's template holds the mapping
   disabled (read 2026-12-22).
-- **The processor is in the role, off** (`prices_box_running`), on the image of
-  stellar-prices-api's `prod-2026-12-22-2`. Next: `--tags ingestion`, the
-  metrics key and the two checks (`infra-hetzner/README.md`, "Prices' processor
-  on the box", Prepare). It starts with Galexie's switch (0691).
+- **The processor is installed, off** (`prices_box_running`), on the image of
+  stellar-prices-api's `prod-2026-12-22-2`. Prepare is done (2026-12-22): the
+  image reaches ClickHouse and versitygw from the box, the store's keys and the
+  metrics key work. It starts with Galexie's switch (0691).
 - In force: never a Lambda and its service at once. The processor never reads
   S3 from the box: it re-reads each file 6–7×, ~50–58 USD a month of egress.
 
@@ -129,7 +129,8 @@ switch window (0691), reading the box store, with its own cursor and alarms.
   image, a ClickHouse 26.3 with our `services.xml` and versitygw v1.11.0: from
   a cursor set by hand it wrote candles as `prices_writer`, with the files from
   the public lake (the store was empty). A wrong store key gives
-  `SignatureDoesNotMatch` and retries. SIGTERM ended it in 1 s.
+  `SignatureDoesNotMatch` and retries. SIGTERM ended it in 1 s. It has not yet
+  read a ledger file from versitygw.
 - **Before 0691's window, in stellar-prices-api:** its processor does not send
   `IngestionLagSeconds` yet, so on the box only `rollup-freshness-1m` would
   notice a stall.
