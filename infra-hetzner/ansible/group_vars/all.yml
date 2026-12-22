@@ -191,8 +191,9 @@ borg_marker_table: "{{ lookup('env', 'BORG_MARKER_TABLE') | default('ledgers', t
 #
 # Policy (task 0236): WEEKLY backups, keep the last 4 (~4-week window).
 # The ClickHouse corpus is large (~700 GB+ per full snapshot, growing)
-# and re-derivable from the stellar-ledger-data S3 XDR archives (all but
-# `usd_rate` and `oracle_prices` in `prices`), so a
+# and re-derivable from the public ledger lake (`aws-public-blockchain`,
+# read by `backfill-runner`; all but `usd_rate` and `oracle_prices` in
+# `prices`), so a
 # tight 4-archive window is the right space/RPO trade-off. With a weekly
 # cron, `keep-weekly=4` retains 4 archives; `keep-daily`/`keep-monthly`
 # are 0 (a daily/monthly bucket makes no sense at a weekly cadence).
