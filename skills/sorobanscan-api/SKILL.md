@@ -116,7 +116,7 @@ When the user chose the connector and said yes, and your tools include `call_pai
    not take another seller's: check the price with `get_resource` on the address
    below, then pay with `call_paid_http` without `listing`.
 2. `call_paid_http` with `url` set to the concrete address, e.g.
-   `https://api.sorobanscan.com/x402/v1/contracts/CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75/events?limit=5`,
+   `https://api-testnet.sorobanscan.com/x402/v1/contracts/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA/events?limit=5`,
    `method` `GET`, and that item as `listing`, whole and unchanged (a trimmed
    item is refused).
 3. The result holds the route's `status` and `body`, and the settlement's
@@ -171,18 +171,12 @@ import { ExactStellarScheme } from '@x402/stellar/exact/client';
 const secret = process.env.STELLAR_SECRET_KEY;
 if (!secret) throw new Error('STELLAR_SECRET_KEY is not set');
 const [url, body] = process.argv.slice(2);
-// The host decides the network: only the mainnet host is paid in real money.
-const onMainnet = new URL(url).host === 'api.sorobanscan.com';
-const network = onMainnet ? 'stellar:pubnet' : 'stellar:testnet';
-// Mainnet has no default RPC: https://developers.stellar.org/docs/data/apis/rpc/providers
-const rpcUrl = process.env.STELLAR_RPC_URL;
-if (onMainnet && !rpcUrl) throw new Error('STELLAR_RPC_URL is not set');
+// 'stellar:pubnet' is mainnet and pays real money; it also needs STELLAR_RPC_URL.
+const network = process.env.STELLAR_NETWORK || 'stellar:testnet';
+const rpc = { url: process.env.STELLAR_RPC_URL };
 const signer = createEd25519Signer(secret, network);
-const scheme = onMainnet
-  ? new ExactStellarScheme(signer, { url: rpcUrl })
-  : new ExactStellarScheme(signer);
 const pay = wrapFetchWithPaymentFromConfig(fetch, {
-  schemes: [{ network, client: scheme }],
+  schemes: [{ network, client: new ExactStellarScheme(signer, rpc) }],
   spendControls: { maxAmountPerPayment: '$0.01' }, // a higher price is refused before signing
 });
 const res = await pay(
@@ -202,25 +196,17 @@ console.log(await res.text());
 if (!res.ok) process.exitCode = 1;
 ```
 
-The user puts `STELLAR_SECRET_KEY`, and for mainnet `STELLAR_RPC_URL` (a mainnet
-Soroban RPC), in the project's `.env`, which
+The user puts `STELLAR_SECRET_KEY` in the project's `.env`, which
 `--env-file-if-exists` reads without printing it (give it that file's path when
 you run the script from its own directory). An `export` in another terminal does
 not reach this session; it works only if they start you again from that shell.
 The answer goes to stdout, the status and the settlement to stderr:
 
 ```bash
-# Mainnet, real money
-SCAN=https://api.sorobanscan.com/x402/v1
-TX=f441e264374bf5829111a946c220ed6a6b016e9350f14f77c6afb5b87b5c30e3
-USDC_SAC=CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75
-CONTRACT=CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH # Soroswap's router
-
-# Testnet: set these four instead
-# SCAN=https://api-testnet.sorobanscan.com/x402/v1
-# TX=d446c4ea964562261d350a65e62469876f561267a075baa0b6b2b171d047717b
-# USDC_SAC=CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
-# CONTRACT=CDPHI4JYNSWNAQFXUAZAWTBUBYLZZRWFU6F6EJIHLSTAL6MJWXOVEA2X
+SCAN=https://api-testnet.sorobanscan.com/x402/v1
+TX=d446c4ea964562261d350a65e62469876f561267a075baa0b6b2b171d047717b
+USDC_SAC=CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
+CONTRACT=CDPHI4JYNSWNAQFXUAZAWTBUBYLZZRWFU6F6EJIHLSTAL6MJWXOVEA2X
 
 # A transaction: result, then the invocation tree
 node --env-file-if-exists=.env pay.mjs "$SCAN/transactions/$TX" | jq '{successful, fee_charged, result: .heavy.result_code, calls: [.heavy.operation_tree[]? | {contractId, functionName, args}]}'
@@ -231,6 +217,13 @@ node --env-file-if-exists=.env pay.mjs "$SCAN/contracts/$USDC_SAC/events?limit=5
 # A contract's public functions
 node --env-file-if-exists=.env pay.mjs "$SCAN/contracts/$CONTRACT/interface" | jq '[.interface_metadata.functions[] | {name, inputs: [.inputs[].type_name], outputs}]'
 ```
+
+**On mainnet, with real money:** the user adds `STELLAR_NETWORK=stellar:pubnet` and
+`STELLAR_RPC_URL` (the `https` URL of a
+[mainnet Soroban RPC](https://developers.stellar.org/docs/data/apis/rpc/providers)) to
+that `.env`. Then set `SCAN=https://api.sorobanscan.com/x402/v1` and use a mainnet
+hash or contract. Never add `STELLAR_NETWORK` yourself. When it does not match the
+host, the script refuses to pay.
 
 **Older events:** pass the page's `page.next_cursor` as `cursor`, URL-encoded
 (`jq -r '.page.next_cursor | @uri'`); `null` means there are no older ones. Each
