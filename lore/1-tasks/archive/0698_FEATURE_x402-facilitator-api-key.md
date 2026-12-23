@@ -2,7 +2,7 @@
 id: '0698'
 title: 'FEATURE: the paid routes send the x402 facilitator an API key'
 type: FEATURE
-status: active
+status: completed
 related_adr: []
 related_tasks: ['0682']
 tags: [priority-medium, effort-small, layer-backend, layer-infra]
@@ -33,6 +33,12 @@ history:
     note: >
       Reversed: the Lambda starts without the key and logs an error, so the
       rest of the API never depends on it.
+  - date: 2026-12-23
+    status: completed
+    who: karolkow
+    note: >
+      The facilitator requires a key on testnet since 2026-12-23, and payments
+      through the testnet API settle with ours.
 ---
 
 # FEATURE: the paid routes send the x402 facilitator an API key
@@ -40,23 +46,21 @@ history:
 ## Summary
 
 The three paid routes of the testnet API (task 0682) settle payments through
-the x402 facilitator. It will soon refuse a payment without an API key on
-testnet. The API must send one before that day, or every payment fails.
+the x402 facilitator, which refuses a payment without an API key on testnet
+since 2026-12-23. The API sends one since #812.
 
 ## Current state
 
-- Done: the API reads a key at cold start and sends it (#812).
-- Next: review and merge, then the deploy, a key and its secret. The test
-  payment comes right after the facilitator starts to require a key: before
-  that, a payment settles with a wrong key too, so it proves nothing.
+- Done: the testnet API reads its key at cold start and sends it (#812,
+  deployed), and payments settle with the key required.
 - In force: without the secret the Lambda starts and logs an error, and payments
   go without a key.
 
 ## Context
 
-The facilitator takes no key on testnet today and ignores one it gets, so a key
-sent early is harmless. It turns the requirement on only after this API and the
-Prices API both send a key.
+The facilitator ignored a key on testnet until 2026-12-23, so one sent early was
+harmless. It turned the requirement on only after this API and the Prices API
+both sent a key.
 
 ## Implementation Plan
 
@@ -70,12 +74,31 @@ Prices API both send a key.
 
 ## Acceptance Criteria
 
-- [ ] With a key, the facilitator gets it as `Authorization: Bearer`; without
+- [x] With a key, the facilitator gets it as `Authorization: Bearer`; without
       one the API still starts
-- [ ] The key shows in no log, template or commit
-- [ ] The testnet API sends a key, and a payment settles once the facilitator
+- [x] The key shows in no log, template or commit
+- [x] The testnet API sends a key, and a payment settles once the facilitator
       requires a key
-- [ ] **Docs updated** — `docs/architecture/backend/backend-overview.md` and
+- [x] **Docs updated** — `docs/architecture/backend/backend-overview.md` and
       `docs/architecture/infrastructure/infrastructure-overview.md`, in #812
-- [ ] **API types regenerated** — N/A, the paid routes are not in the OpenAPI
+- [x] **API types regenerated** — N/A, the paid routes are not in the OpenAPI
       document
+
+## Implementation Notes
+
+Two payments through the testnet API settled on 2026-12-23, after the
+facilitator began to require a key:
+
+- `5e980e7747d87c223bb50bde11e7208407d826208eaac6afb57ba77186aee4dc`, a call by
+  hand;
+- `280a9b9ba6d2d6043a3652a5dac1e2e610a316aac542949731c9977285255566`, the MCP
+  end-to-end test of stellar-x402.
+
+## Design Decisions
+
+### Emerged
+
+1. **The API sends a key**: reverses decision 11 of 0682, because the
+   facilitator now requires one on testnet too.
+2. **A key that cannot be read does not stop the Lambda**: it logs an error and
+   the paid routes send no key, so the rest of the API never depends on it.
