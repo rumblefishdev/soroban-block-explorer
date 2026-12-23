@@ -35,6 +35,12 @@ history:
       Unblocked: the indexer runs on the box since 2026-12-18 and prices'
       processor is installed there, off (0694). The switch is written and
       tested locally; the window itself comes after the holidays.
+  - date: '2026-12-23'
+    status: active
+    who: stkrolikiewicz
+    note: >
+      The window was moved up to today and done: Galexie, the indexer and
+      prices' processor use the box store. No gap. Next: a few days of watching.
 ---
 
 # FEATURE: Galexie to the box store, after its readers (cutover step 3)
@@ -48,15 +54,13 @@ step 3 of the plan. The readers move first, so no mirror box store → S3.
 
 ## Current state
 
-- **The switch is written, off** (`galexie_box_store=false`): two compose
-  overrides, the seed script, the checks before a run. Runbook:
-  `infra-hetzner/README.md`, "Galexie to the box store".
-- **Prepared on the box** (2026-12-22, #855): files installed, versitygw in
-  `eu-central-1`, the trial copy done. Galexie still writes to S3.
-- **Before the window:** every operator updates their checkout (Prepare, 4).
-- **The window waits for:** in stellar-prices-api (its 0367, 1e), the alarm on
-  `IngestionLagSeconds` and the disabled schedule that would wake its Lambda in
-  a rollback; the public lake up, since prices' processor falls back to it.
+- **Live since 2026-12-23, 10:16 UTC.** Galexie writes to the box store, the
+  indexer and prices' processor read it, and S3 gets nothing. Runbook and
+  rollback: `infra-hetzner/README.md`, "Galexie to the box store".
+- **Every operator** needs a checkout with that section, and
+  `galexie_box_store=true` and `prices_box_running=true` in their inventory:
+  an older checkout has no check and would move Galexie back to S3.
+- **Open:** a few days of watching.
 - In force: no mirror; prices never reads S3 from the box (0685 decisions,
   2026-12-16).
 
@@ -75,7 +79,7 @@ to ClickHouse (estimate), both gone on the box; prices re-reads each file
 
 1. [x] The switch, from #799 without its mirror.
 2. [x] Prepare on the box, but for the other operators' checkouts.
-3. [ ] The window: Galexie, the indexer and prices' processor together.
+3. [x] The window: Galexie, the indexer and prices' processor together.
 4. [ ] Watch a few days: `IngestionLagSeconds`, gaps in `ledgers`.
 
 **Rollback** is the same switch the other way, with `--tags galexie,ingestion`
@@ -125,19 +129,21 @@ and never `versitygw`, which fails the run when versitygw is what broke.
   copied in 23 s, and a second run brought the 7 written meanwhile. All 207 have
   the MD5 that S3 gives, with no gap (66132816 to 66133022). Galexie, the
   indexer and the enrichment worker ran on without a restart.
-- **Not tested:** the time Galexie needs on pubnet. If the core's last ledger is
-  the store's newest, it resumes from its own state (39 s once, 2026-12-11);
-  otherwise it catches up from a checkpoint, ~10–20 min (go-stellar-sdk v0.8.0,
-  `run_from.go:79`).
+- **The window (2026-12-23, UTC).** Galexie stopped at 10:07:50 on 66145810 and
+  started at 10:15:58, after the seed. First upload 10:17:54, then 4 minutes of
+  waiting for a checkpoint; the explorer was at the tip at 10:23:13, 15 minutes
+  after the stop. Prices was there at 10:17, through the lake. No gap in the
+  first 1,075 ledgers. Each stall alarm paged once and cleared by 10:26.
+- **Not tested on production:** the way back to S3.
 
 ## Acceptance Criteria
 
 - [x] versitygw fsyncs each PUT before answering (`VGW_FSYNC`, deployed)
-- [ ] Galexie writes to the box store; the box readers read it
+- [x] Galexie writes to the box store; the box readers read it
 - [ ] A few days without a gap in `ledgers` and without a lag alarm
 - [x] Switch and rollback written in `infra-hetzner/README.md`
 - [x] **Docs updated** — `indexing-pipeline-overview.md`,
-      `infrastructure-overview.md`, `docs/deployment.md` § Galexie; to say
-      "live" instead of "off so far" after the window
+      `infrastructure-overview.md`, `docs/deployment.md` § Galexie; they
+      say "live" since the window
 - [ ] **API types regenerated** — N/A — nothing under `crates/api/**`,
       `Cargo.{toml,lock}` or `libs/api-types/**`.

@@ -36,7 +36,7 @@ galexie_start_ledger=65924290
 # true: Galexie writes to the box store and the indexer reads it there (task
 # 0691). It must say what runs on the box; to change that, follow
 # infra-hetzner/README.md, "Galexie to the box store".
-galexie_box_store=false
+galexie_box_store=true
 
 # The indexer on the box (role `ingestion`, tasks 0692 and 0694): the
 # outputs of the CDK stack Explorer-production-IndexerBox, as above.
@@ -60,4 +60,4 @@ enrichment_box_running=true
 # stellar-prices-api's ledger processor on the box (role `ingestion`, task
 # 0694). true only once Galexie writes to the box store (0691), and never
 # beside its Lambda: infra-hetzner/README.md, "Prices' processor on the box".
-prices_box_running=false
+prices_box_running=true

@@ -16,6 +16,10 @@ history:
     status: active
     who: stkrolikiewicz
     note: 'Started: the role and the written cutover first, nothing that changes production.'
+  - date: '2026-12-23'
+    status: active
+    who: stkrolikiewicz
+    note: 'The processor runs on the box too, started in the window of 0691.'
 ---
 
 # FEATURE: Ansible role `ingestion`; explorer indexer cutover
@@ -35,11 +39,9 @@ the plan (readers first, 2026-12-16).
   on the box".
 - `indexerBox.live: true` is deployed: Compute's template holds the mapping
   disabled (read 2026-12-22).
-- **The processor is installed, off** (`prices_box_running`), on the image of
-  stellar-prices-api's `prod-2026-12-22-3`, the first that sends
-  `IngestionLagSeconds`. Prepare is done (2026-12-22): the image reaches
-  ClickHouse and versitygw from the box, the store's keys and the metrics key
-  work. It starts with Galexie's switch (0691).
+- **The processor runs since 2026-12-23, 10:16 UTC** (`prices_box_running`), on
+  the image of stellar-prices-api's `prod-2026-12-22-3`, reading the box store.
+  Its rollback to the Lambda was run once that day (its 0367).
 - In force: never a Lambda and its service at once. The processor never reads
   S3 from the box: it re-reads each file 6–7×, ~50–58 USD a month of egress.
 
@@ -63,9 +65,10 @@ switch window (0691), reading the box store, with its own cursor and alarms.
 
 ## Acceptance Criteria
 
-- [ ] The role runs the indexer (since 2026-12-18) and the processor (in the
-      role since 2026-12-22, off; started in Galexie's switch window, 0691)
-- [ ] Explorer indexer on the box for a few days, no gap, no lag alarm
+- [x] The role runs the indexer (since 2026-12-18) and the processor (since
+      2026-12-23)
+- [x] Explorer indexer on the box for a few days, no gap, no lag alarm: none from
+      2026-12-18 to 12-23, but for the one page of 0691's planned window
 - [x] Rollback written in `infra-hetzner/README.md`
 - [x] **Docs updated** — `indexing-pipeline-overview.md`,
       `infrastructure-overview.md`, `security/clickhouse-rbac.md`;
@@ -135,9 +138,6 @@ switch window (0691), reading the box store, with its own cursor and alarms.
   `prod-2026-12-22-3`, 240 real ledger files in the store and no way out to the
   lake. All 3,833 SDEX candles of 18 whole minutes equal production's. Not
   covered: AMM pools (their registry was empty), and the store on the box.
-- **Before 0691's window, in stellar-prices-api:** the alarm on
-  `IngestionLagSeconds`, which its processor sends since `prod-2026-12-22-3`.
-  Without it only `rollup-freshness-1m` would notice a stall on the box.
 - **The public lake stops at times**, and it is the processor's fallback and its
   Lambda's rollback: on 2026-12-22 no new file from 12:22 to after 13:07 UTC,
   and none from 14:21 to at least 15:20; over 84 minutes on 2026-12-18

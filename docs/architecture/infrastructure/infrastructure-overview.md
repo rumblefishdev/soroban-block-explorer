@@ -256,16 +256,17 @@ multi-region failover plan.
   ([runbook](../../runbooks/galexie-protocol-watch.md))
 - connects to Stellar network peers via Captive Core; the core's state
   lives on a Docker volume (`/data`)
-- emits one `LedgerCloseMeta` file per ledger close to S3 in `append`
-  mode (zstd, 64 000 files per partition) into `production-stellar-ledger-data`.
-  Uploads are conditional PUTs (`If-None-Match: *`): a file is never
-  overwritten, and a second writer gets 412 and fires no S3 event
-- with `galexie_box_store=true` in the inventory (task 0691; off so far) it
-  writes to the box store (versitygw, §5.2) instead, and the indexer on the box
-  reads there: `docker-compose.galexie.box-store.yml` and
+- emits one `LedgerCloseMeta` file per ledger close in `append` mode (zstd,
+  64 000 files per partition). Uploads are conditional PUTs
+  (`If-None-Match: *`): a file is never overwritten, and a second writer gets
+  412 and, on S3, fires no event
+- writes to the box store (versitygw, §5.2) since 2026-12-23
+  (`galexie_box_store=true` in the inventory, task 0691), and the indexer on the
+  box reads there: `docker-compose.galexie.box-store.yml` and
   `docker-compose.ingestion.box-store.yml` add versitygw's endpoint, network
-  and root keys. S3 then gets no files and sends no events, so both Lambdas
-  stay off
+  and root keys. S3 gets no files and sends no events, so both Lambdas stay off
+- the rollback, `galexie_box_store=false`, writes to S3,
+  `production-stellar-ledger-data`; the S3 credentials below are for it
 - `restart: unless-stopped`, 120 s stop grace; a restarted Galexie resumes
   at the bucket's newest file + 1
 - isolated from ClickHouse on the same host: its network is pinned to
@@ -348,7 +349,8 @@ multi-region failover plan.
 **Prices' ledger processor on the box (task 0694, stellar-prices-api 0367)**
 
 - stellar-prices-api's `serve` as a container on `ch-prod-01`, an alternative
-  to its Lambda `prices-production-ledger-processor`, never beside it. It reads
+  to its Lambda `prices-production-ledger-processor`, never beside it;
+  production's since 2026-12-23. It reads
   the box store (versitygw, §5.2), with the public lake as its fallback, and
   never the S3 bucket
 - its own Compose project (`docker-compose.prices.yml`), installed by the
@@ -435,6 +437,9 @@ multi-region failover plan.
 
 **S3 bucket `stellar-ledger-data`**
 
+- production's gets no files since 2026-12-23: Galexie writes to the box store
+  below, and this bucket is the rollback (task 0691). The points below
+  describe it in that role
 - receives `LedgerCloseMeta` XDR files
 - acts as transient object storage between Galexie and the Ledger Processor Lambda
 - triggers the Ledger Processor via S3 object creation events
@@ -447,8 +452,8 @@ multi-region failover plan.
 **Box store — versitygw on `ch-prod-01` (stage 2 of 0685, task 0690)**
 
 - an S3-compatible server (versitygw v1.11.0, `posix` backend) for the raw
-  ledger files once they leave S3; empty until Galexie writes to it, a switch
-  in the inventory (task 0691)
+  ledger files. Live since 2026-12-23 (task 0691): Galexie writes to it, the
+  indexer and prices' processor read it
 - its own Compose project (`docker-compose.versitygw.yml`), deployed by the
   Ansible role `versitygw` (`site.yml --tags versitygw`); network pinned to
   `172.31.201.16/28`, outside ClickHouse's trusted `172.30.0.0/16`; port

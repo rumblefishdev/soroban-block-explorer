@@ -752,6 +752,16 @@ in stellar-x402, never an edit on the server.
    and take `resume_from` again. The new `galexie_start_ledger` goes into
    `inventory.ini.example` and to the other operators.
 
+   Prices' processor starts last. Its metrics key died with the box, and with
+   `prices_box_running=true` the run stops on that before it starts anything. So:
+
+   - add `-e prices_box_running=false` to the run above;
+   - put the new IP in `/prices/production/box-ip` and deploy stellar-prices-api's
+     Compute stack: the key works from that address only;
+   - delete the old key and make a new one, then check it: Prepare, steps 2 to 4, in
+     [Prices' processor on the box](#prices-processor-on-the-box-task-0694-stellar-prices-api-0367);
+   - run `--tags ingestion` with `prices_box_running=true`.
+
 9. Re-point the prod DNS A-record at the new IP. Caddy obtains a new
    LE cert on first request; mind the LE rate limit (5 certs/week
    per domain) if you have already issued recently.
@@ -960,7 +970,8 @@ on_box() { sudo docker compose -f docker-compose.galexie.yml -f docker-compose.g
    - `docker logs --since 10m galexie-galexie-1 | grep -E 'will resume|Uploaded'`
      has `will resume at later start ledger of <cursor + 1>`, then `Uploaded`.
      The first upload comes after under a minute, or after up to ~20 minutes if
-     the core has to catch up;
+     the core has to catch up. On 2026-12-23 it came after 2 minutes, then
+     nothing for 4 while the core waited for a checkpoint;
    - `docker logs ingestion-indexer-1` starts with
      `"ledger_endpoint":"http://versitygw:7070"`, and has no `ERROR`;
    - `cursor` moves, and the continuity query in
@@ -972,7 +983,9 @@ on_box() { sudo docker compose -f docker-compose.galexie.yml -f docker-compose.g
    updated as in Prepare.
 
 A catch-up of the core pages `production-ingestion-stall` once, about 9 minutes
-after the last ledger, and it clears by itself.
+after the last ledger, and it clears by itself. So do prices' two alarms,
+`prices-production-ingestion-stall` and `-lake-fallback`; the second stays on
+for about 20 minutes after the last read from the lake.
 
 **Roll back** (also when versitygw is what broke):
 
