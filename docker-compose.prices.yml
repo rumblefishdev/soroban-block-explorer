@@ -5,8 +5,9 @@
 #
 # Never beside the Lambda `prices-production-ledger-processor`: two would race
 # the cursor. The role `ingestion` checks that before a start, a `docker
-# compose up` by hand does not. And not before Galexie writes to the box store
-# (0691): until then every file would come from the public lake.
+# compose up` by hand does not. It started once Galexie wrote to the box store
+# (0691), and stays when Galexie goes back to S3: every file then comes from the
+# public lake.
 #
 # ## Why it is shaped like this
 #

@@ -445,9 +445,9 @@ multi-region failover plan.
 - triggers the Ledger Processor via S3 object creation events
 - keeps files for 30 days: a lifecycle rule on the whole bucket (task 0689,
   [ADR 0006](../../../lore/2-adrs/0006_no-s3-lifecycle-on-ledger-data.md)).
-  Versioning is off, so an expired file is gone. Older ledgers are read from
-  the public lake: by `backfill-runner`, and by stellar-prices-api's processor
-  when a file is missing here
+  Versioning is off, so an expired file is gone; `backfill-runner` reads older
+  ledgers from the public lake. Stellar-prices-api's processor never reads this
+  bucket
 
 **Box store — versitygw on `ch-prod-01` (stage 2 of 0685, task 0690)**
 

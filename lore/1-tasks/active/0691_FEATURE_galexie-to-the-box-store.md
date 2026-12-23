@@ -83,7 +83,8 @@ to ClickHouse (estimate), both gone on the box; prices re-reads each file
 4. [ ] Watch a few days: `IngestionLagSeconds`, gaps in `ledgers`.
 
 **Rollback** is the same switch the other way, with `--tags galexie,ingestion`
-and never `versitygw`, which fails the run when versitygw is what broke.
+and never `versitygw`, which fails the run when versitygw is what broke. Prices'
+processor stays on: stellar-prices-api#483 deletes the Lambda it went back to.
 
 ## Design Decisions
 
