@@ -50,10 +50,10 @@ task 0520 will lose its test material. This task drains them per
   [R-purge-and-drain-2026-12-01](notes/R-purge-and-drain-2026-12-01.md).
 - Done 12-03: every class attributed (AC 2, table in the 12-01 note);
   `dlq.md` gains the purge case (AC 3).
-- 12-23: testnet has 40 again, all NFTs whose one metadata file nobody serves on
-  IPFS, and 4 throttled doorbells in the other DLQ. Production is at 0.
-  [R-testnet-2026-12-23](notes/R-testnet-2026-12-23.md).
-- Next: the operator purges both testnet DLQs. A redrive would not help.
+- Done 12-23: testnet had 40 again, all NFTs whose one metadata file nobody serves
+  on IPFS, and 4 throttled doorbells in the other DLQ. Both purged, alarms OK by
+  15:58:57 UTC: [R-testnet-2026-12-23](notes/R-testnet-2026-12-23.md).
+- Next: testnet's `nft-metadata` drain; its worker was deployed on 12-22.
 - In force: ADR 0054 (rule 1 as amended by ADR 0062). Rule 2 allows a level alarm on a DLQ only because it
   gets drained (:159-164). `dlq.md` names "cleared because the messages aged
   out" as the failure this rule exists to stop.
