@@ -2,7 +2,7 @@
 id: '0694'
 title: 'FEATURE: Ansible role ingestion — indexer and processor containers on the box; explorer indexer cutover (step 1)'
 type: FEATURE
-status: active
+status: completed
 related_adr: ['0054', '0062']
 related_tasks: ['0685', '0691', '0692', '0693', '0696']
 tags: [priority-high, effort-medium, infra-hetzner, ingestion]
@@ -20,6 +20,13 @@ history:
     status: active
     who: stkrolikiewicz
     note: 'The processor runs on the box too, started in the window of 0691.'
+  - date: '2026-12-23'
+    status: completed
+    who: stkrolikiewicz
+    note: >
+      Closed: the role runs both services. All 86,136 ledgers since the indexer's
+      cutover are there (66061812 to 66147947), and the only lag page was 0691's
+      planned window. PRs: #832, #834, #835, #852, #853, #854.
 ---
 
 # FEATURE: Ansible role `ingestion`; explorer indexer cutover
@@ -33,17 +40,16 @@ the plan (readers first, 2026-12-16).
 
 ## Current state
 
-- **The box is production's indexer since 2026-12-18 13:28:24 UTC**, on the
-  image of `production-2026.12.18-1-Compute` (`edb30398`). The Lambda's
-  mapping is disabled by hand; rollback: `infra-hetzner/README.md`, "Indexer
-  on the box".
-- `indexerBox.live: true` is deployed: Compute's template holds the mapping
-  disabled (read 2026-12-22).
+- **Done: the box is production's indexer since 2026-12-18 13:28:24 UTC**, on the
+  image of `production-2026.12.18-1-Compute` (`edb30398`). Compute's template
+  holds the Lambda's mapping disabled. Rollback: `infra-hetzner/README.md`.
 - **The processor runs since 2026-12-23, 10:16 UTC** (`prices_box_running`), on
   the image of stellar-prices-api's `prod-2026-12-22-3`, reading the box store.
   Its rollback to the Lambda was run once that day (its 0367).
 - In force: never a Lambda and its service at once. The processor never reads
   S3 from the box: it re-reads each file 6–7×, ~50–58 USD a month of egress.
+- Left to other tasks: watching the box store (0691), and the end of the AWS
+  path with a protocol watch that sees the box (0696).
 
 ## Implementation Plan
 
@@ -73,7 +79,7 @@ switch window (0691), reading the box store, with its own cursor and alarms.
 - [x] **Docs updated** — `indexing-pipeline-overview.md`,
       `infrastructure-overview.md`, `security/clickhouse-rbac.md`;
       also `docs/deployment.md`, `docs/backfills.md`, `docs/runbooks/health.md`
-- [ ] **API types regenerated** — N/A — nothing under `crates/api/**`,
+- [x] **API types regenerated** — N/A — nothing under `crates/api/**`,
       `Cargo.{toml,lock}` or `libs/api-types/**`.
 
 ## Design Decisions
