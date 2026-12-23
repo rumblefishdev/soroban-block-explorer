@@ -752,6 +752,16 @@ in stellar-x402, never an edit on the server.
    and take `resume_from` again. The new `galexie_start_ledger` goes into
    `inventory.ini.example` and to the other operators.
 
+   Prices' processor starts last. Its metrics key died with the box, and with
+   `prices_box_running=true` the run stops on that before it starts anything. So:
+
+   - add `-e prices_box_running=false` to the run above;
+   - put the new IP in `/prices/production/box-ip` and deploy stellar-prices-api's
+     Compute stack: the key works from that address only;
+   - delete the old key and make a new one, then check it: Prepare, steps 2 to 4, in
+     [Prices' processor on the box](#prices-processor-on-the-box-task-0694-stellar-prices-api-0367);
+   - run `--tags ingestion` with `prices_box_running=true`.
+
 9. Re-point the prod DNS A-record at the new IP. Caddy obtains a new
    LE cert on first request; mind the LE rate limit (5 certs/week
    per domain) if you have already issued recently.
