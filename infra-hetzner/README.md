@@ -960,7 +960,8 @@ on_box() { sudo docker compose -f docker-compose.galexie.yml -f docker-compose.g
    - `docker logs --since 10m galexie-galexie-1 | grep -E 'will resume|Uploaded'`
      has `will resume at later start ledger of <cursor + 1>`, then `Uploaded`.
      The first upload comes after under a minute, or after up to ~20 minutes if
-     the core has to catch up;
+     the core has to catch up. On 2026-12-23 it came after 2 minutes, then
+     nothing for 4 while the core waited for a checkpoint;
    - `docker logs ingestion-indexer-1` starts with
      `"ledger_endpoint":"http://versitygw:7070"`, and has no `ERROR`;
    - `cursor` moves, and the continuity query in
@@ -972,7 +973,9 @@ on_box() { sudo docker compose -f docker-compose.galexie.yml -f docker-compose.g
    updated as in Prepare.
 
 A catch-up of the core pages `production-ingestion-stall` once, about 9 minutes
-after the last ledger, and it clears by itself.
+after the last ledger, and it clears by itself. So do prices' two alarms,
+`prices-production-ingestion-stall` and `-lake-fallback`; the second stays on
+for about 20 minutes after the last read from the lake.
 
 **Roll back** (also when versitygw is what broke):
 
