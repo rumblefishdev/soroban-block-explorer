@@ -2,7 +2,7 @@
 id: '0689'
 title: 'OPS: 30-day lifecycle on production-stellar-ledger-data; ADR 0006 amended'
 type: OPS
-status: active
+status: completed
 assignee: stkrolikiewicz
 related_adr: ['0006']
 related_tasks: ['0685', '0696']
@@ -17,6 +17,17 @@ history:
     status: active
     who: stkrolikiewicz
     note: 'stellar-prices-api 0366 is on production. Rule, test, ADR and docs in a PR; not deployed.'
+  - date: '2026-12-22'
+    status: active
+    who: stkrolikiewicz
+    note: 'Deployed at 11:36 as production-2026.12.22-2-LedgerBucket (PR #838).'
+  - date: '2026-12-23'
+    status: completed
+    who: stkrolikiewicz
+    note: >
+      Closed: the first run is over, about a day after the deploy. 524,620 files
+      are left, ledgers 65,621,191 to 66,145,810 with no gap; the oldest is from
+      2026-11-23.
 ---
 
 # OPS: 30-day lifecycle on production-stellar-ledger-data
@@ -28,21 +39,13 @@ the deploy nothing is deleted (ADR 0006): 616 GiB, +~85 GiB a month.
 
 ## Current state
 
-- Done: the rule, its test, ADR 0006 and the docs. Not deployed.
-- Next: merge only when deploying, in one sitting: once the rule is on
-  `develop`, any `production-…-all` tag ships it too, at a time nobody picked.
-  Right before the deploy, check that every file in the partitions that cross
-  30 days by then is in the lake (empty output = all there; covers a deploy
-  until ~2026-12-29):
-  `for p in FC17FFFF--65536000-65599999 FC1705FF--65600000-65663999 FC160BFF--65664000-65727999; do comm -23 <(aws s3 ls s3://production-stellar-ledger-data/$p/ | awk '$3>0{print $4}' | sort) <(aws s3 ls --no-sign-request --region us-east-2 s3://aws-public-blockchain/v1.1/stellar/ledgers/pubnet/$p/ | awk '$3>0{print $4}' | sort); done`.
-  Then deploy by hand from `develop`, after
-  `make -C infra build`, in `infra/`:
-  `AWS_PROFILE=soroban-admin pnpm exec cdk --app "node dist/bin/production.js" deploy Explorer-production-LedgerBucket --exclusively --require-approval broadening`.
-  It does not stop to ask: the change touches no IAM. With `--exclusively`
-  CDK also skips building the Rust Lambdas, which the `make` target does.
-- **The first run deletes about 3.0 million files, 531 of 616 GiB, and cannot
-  be undone**: versioning is off. Removing the rule only stops further
-  deletions.
+- **Done: the rule is on production since 2026-12-22, 11:36**, and its first run
+  is over. Every partition listed on 2026-12-23, 16:01: 524,620 files, the
+  oldest from 2026-11-23 01:00. What is gone is in the public lake: checked up to
+  ledger 65,546,072 before the deploy (below), the rest on 2026-12-23.
+- Galexie's `.config.json` expired too, as decision 1 expects.
+- Nothing has been written here since 2026-12-23, 10:07 UTC (0691), so the
+  bucket empties by itself about 2027-01-23. Deleting it is 0696.
 - In force: 30 days in S3 until stage 2; 14 days on the box after it (0690).
 
 ## Context
@@ -108,9 +111,9 @@ S3 Standard in eu-central-1 is $0.0245 per GiB a month.
 ## Acceptance Criteria
 
 - [x] stellar-prices-api 0366 is on production before the rule is deployed
-- [ ] The bucket expires files after 30 days; the oldest object is ≤ 31 days
+- [x] The bucket expires files after 30 days; the oldest object is ≤ 31 days
       old two days after the deploy (S3 promises no time for the removal, so
-      the first run may take longer)
+      the first run may take longer). 30 days old one day after it.
 - [x] ADR 0006 amended
 - [x] **Docs updated** — `docs/architecture/infrastructure/infrastructure-overview.md`
       (retention of raw files) and
