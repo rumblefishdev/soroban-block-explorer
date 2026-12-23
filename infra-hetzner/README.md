@@ -990,7 +990,23 @@ for about 20 minutes after the last read from the lake.
 **Roll back** (also when versitygw is what broke):
 
 1. `on_s3 stop galexie`.
-2. Remove prices' processor, as "Remove" below says.
+2. Leave prices' processor running, with `prices_box_running=true`. What the box
+   store does not have it reads from the public lake: at once, or after two
+   minutes when versitygw gives no answer. `prices-production-lake-fallback`
+   stays on until Galexie writes here again. If its Lambda still exists, S3's
+   events fill the queue again and `prices-production-ledger-processor-lag` may
+   fire: leave the mapping `Disabled`, or two processors race the cursor.
+
+   Two things can still stop it:
+
+   - the lake stands still, as for 84 minutes on 2026-12-18. The processor waits
+     and goes on from its cursor;
+   - versitygw answers, but slowly, with a bad file or without its bucket. Then
+     set `LEDGER_S3_ENDPOINT: http://127.0.0.1:9` in `docker-compose.prices.yml`
+     of your checkout: the run in step 4 installs it, and after two minutes every
+     file comes from the lake. Put the old address back before Galexie returns
+     here.
+
 3. Copy the newest 200 ledgers to S3, read from the disk. Expect the store's
    newest ledger in the answer:
 
@@ -1009,7 +1025,8 @@ for about 20 minutes after the last read from the lake.
    `--tags galexie,ingestion -e galexie_move=true`. Never add `versitygw`: its
    role comes first and fails the run while versitygw is down.
 5. Check as in the switch: Galexie resumes, `cursor` moves, and the indexer's
-   `ledger_endpoint` is `aws`. Then prices' rollback (its 0367, 1e).
+   `ledger_endpoint` is `aws`. Prices' own cursor moves too: the query of step 3
+   of its "Start".
 6. What you changed in `inventory.ini` goes into `inventory.ini.example` and to
    the other operators, as in the switch.
 
