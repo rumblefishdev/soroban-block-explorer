@@ -7,10 +7,10 @@ import { describe, expect, it } from 'vitest';
 
 import { createApp } from '../lib/app.js';
 import { validateConfig, type EnvironmentConfig } from '../lib/types.js';
-import { isAccountAddress } from '../lib/x402.js';
+import { isAccountAddress, x402Errors } from '../lib/x402.js';
 
-// The paid routes under /x402/ (task 0682): testnet sells, for testnet USDC,
-// behind a request limit of their own; production sells nothing yet.
+// The paid routes under /x402/ (tasks 0682 and 0701): testnet sells for testnet
+// USDC and production for mainnet USDC, behind a request limit of their own.
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const production = require('../../envs/production.json') as EnvironmentConfig;
@@ -150,30 +150,55 @@ describe('paid routes under /x402/', () => {
     expect(policies).toContain(':secret:soroban/testnet/x402/api-key-*');
   });
 
-  it('production sells nothing', () => {
-    expect(production.x402).toBeUndefined();
-    expect(pathParts(stack(production, 'ApiGateway'))).not.toContain('x402');
-    expect(apiLambdaEnv(stack(production, 'Compute'))).not.toHaveProperty(
+  it('production sells on mainnet, with a request limit and a key of its own', () => {
+    const gateway = stack(production, 'ApiGateway');
+    expect(pathParts(gateway)).toContain('x402');
+    expect(methodSettings(gateway)).toContainEqual(
+      expect.objectContaining({
+        ResourcePath: '/~1x402~1{proxy+}',
+        HttpMethod: 'GET',
+        ThrottlingRateLimit: 10,
+        ThrottlingBurstLimit: 20,
+      })
+    );
+    expect(apiLambdaEnv(stack(production, 'Compute'))).toMatchObject({
+      X402_PAY_TO: production.x402?.payTo,
+      X402_NETWORK: 'stellar:pubnet',
+      X402_PRICE_USD: '0.001',
+      X402_API_KEY_SECRET_NAME: 'soroban/production/x402/api-key',
+    });
+  });
+
+  it('an environment without x402 sells nothing', () => {
+    const unset = { ...production, x402: undefined };
+    expect(pathParts(stack(unset, 'ApiGateway'))).not.toContain('x402');
+    expect(apiLambdaEnv(stack(unset, 'Compute'))).not.toHaveProperty(
       'X402_PAY_TO'
     );
   });
 
   it('refuses to sell one network’s data for the other’s USDC', () => {
-    const mainnetDataForTestnetUsdc = { ...production, x402: testnet.x402 };
-    expect(() => validateConfig(mainnetDataForTestnetUsdc)).toThrow(
-      /x402 sells testnet data for testnet USDC only/
-    );
-  });
-
-  it('refuses pubnet until stage 2, and an address with a typo', () => {
     const x402 = testnet.x402;
     if (!x402) throw new Error('testnet.json sells nothing');
+    const forPubnetUsdc = { ...x402, network: 'stellar:pubnet' } as const;
+    expect(() => validateConfig({ ...production, x402 })).toThrow(
+      /x402\.network must be "stellar:pubnet"/
+    );
+    expect(() => validateConfig({ ...testnet, x402: forPubnetUsdc })).toThrow(
+      /x402\.network must be "stellar:testnet"/
+    );
     expect(() =>
-      validateConfig({
-        ...testnet,
-        x402: { ...x402, network: 'stellar:pubnet' },
-      })
-    ).toThrow(/x402\.network must be "stellar:testnet" until stage 2/);
+      validateConfig({ ...production, x402: forPubnetUsdc })
+    ).not.toThrow();
+    // A network x402 has no name for sells nothing.
+    expect(x402Errors(x402, 'Test SDF Future Network ; October 2022')).toEqual([
+      expect.stringMatching(/no x402 network for the passphrase/),
+    ]);
+  });
+
+  it('refuses an address with a typo', () => {
+    const x402 = testnet.x402;
+    if (!x402) throw new Error('testnet.json sells nothing');
     const typo =
       x402.payTo.slice(0, -1) + (x402.payTo.endsWith('A') ? 'B' : 'A');
     expect(() =>

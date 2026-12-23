@@ -356,7 +356,7 @@ filter, and had to be corrected — the exception looked like the rule.
 | Liquidity Pools | `GET /liquidity-pools`, `GET /liquidity-pools/:id`, `GET /liquidity-pools/:id/activity`, `GET /liquidity-pools/:id/chart`, `GET /liquidity-pools/:id/participants`                                                                                              |
 | Search          | `GET /search?q=&type=transaction,contract,asset,account,nft,pool&limit=10`                                                                                                                                                                                      |
 
-Paid twins (task 0682), on testnet only: `GET /x402/v1/transactions/:hash`,
+Paid twins (tasks 0682, 0701), on both networks: `GET /x402/v1/transactions/:hash`,
 `GET /x402/v1/contracts/:contract_id/events` and
 `GET /x402/v1/contracts/:contract_id/interface` run the keyed handler behind the
 `stellar-x402` crate's payment layer. They ask for no key and no session (they
