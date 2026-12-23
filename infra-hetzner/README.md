@@ -999,13 +999,14 @@ for about 20 minutes after the last read from the lake.
 
    Two things can still stop it:
 
-   - the lake stands still, as for 84 minutes on 2026-12-18. The processor waits
-     and goes on from its cursor;
-   - versitygw answers, but slowly, with a bad file or without its bucket. Then
-     set `LEDGER_S3_ENDPOINT: http://127.0.0.1:9` in `docker-compose.prices.yml`
-     of your checkout: the run in step 4 installs it, and after two minutes every
-     file comes from the lake. Put the old address back before Galexie returns
-     here.
+   - the lake stands still, as for over 84 minutes on 2026-12-18. The processor
+     waits and goes on from its cursor;
+   - versitygw answers, but slowly or with a bad file; or it has lost its bucket,
+     and the processor starts again. Then set
+     `LEDGER_S3_ENDPOINT: http://127.0.0.1:9` in `docker-compose.prices.yml`: the
+     run in step 4 installs it, and after two minutes every file comes from the
+     lake. Make it a pull request too, or a run from another checkout puts the
+     old address back. Undo it before Galexie returns here.
 
 3. Copy the newest 200 ledgers to S3, read from the disk. Expect the store's
    newest ledger in the answer:
