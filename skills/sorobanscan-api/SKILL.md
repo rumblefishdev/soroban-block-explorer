@@ -125,17 +125,21 @@ When the user chose the connector and said yes, and your tools include `call_pai
 One connector pays on one network, the one in its `STELLAR_X402_NETWORK`; for the
 other the user adds a second one beside it. The server counts every payment it sends, so a refused request (`404`,
 nothing settled) still ends as `payment_unknown` and uses up its daily
-budget. Check the hash or the contract address before calling, and never call
+budget. The same error also comes after a timeout or an answer over the server's
+size limit, when the money may have moved: before you pay again, pass the error's
+`payment` to `check_payment`, and pay only when it says `not_settled`. Check the hash or the contract address before calling, and never call
 with an empty one.
 
 **Setting the connector up.** Without `call_paid_http`, the user sets the
-connector up once, in Claude Desktop: clone its `develop` branch (`git clone -b develop https://github.com/rumblefishdev/stellar-x402`; the default branch does not have these tools yet), build `apps/mcp-local`, and add
+connector up once, in Claude Desktop: clone its `develop` branch (`git clone -b develop https://github.com/rumblefishdev/stellar-x402`; the default branch pays on testnet only), build `apps/mcp-local`, and add
 it to `claude_desktop_config.json` with `STELLAR_X402_DISCOVERY_URL` set to
 `https://x402-facilitator.sorobanscan.com`, `STELLAR_X402_NETWORK` set to
 `stellar:pubnet` or `stellar:testnet`, on mainnet also the `https` URL of a mainnet
 Soroban RPC in `STELLAR_X402_RPC_URL`, the payer's secret in
 `STELLAR_X402_SECRET_KEY`, a `STELLAR_X402_MAX_PER_CALL` (`10000` covers these
-routes) and a `STELLAR_X402_DAILY_BUDGET`. Then they quit Claude Desktop fully
+routes), a `STELLAR_X402_DAILY_BUDGET`, and `STELLAR_X402_MAX_RESPONSE_BYTES` set to
+`1000000`: a large transaction is over the default 100 kB, and an answer refused for
+its size is already paid for. Then they quit Claude Desktop fully
 and start it again: the server shows under + → Connectors, and its tools are
 there in a new conversation. The steps and a config to copy:
 [the server's README, Claude Desktop](https://github.com/rumblefishdev/stellar-x402/blob/develop/apps/mcp-local/README.md#claude-desktop).
@@ -190,7 +194,9 @@ const res = await pay(
 const receipt = res.headers.get('payment-response');
 console.error(
   `HTTP ${res.status}`,
-  receipt ? decodePaymentResponseHeader(receipt) : '(not settled)'
+  receipt
+    ? decodePaymentResponseHeader(receipt)
+    : '(no settlement in the answer)'
 );
 console.log(await res.text());
 if (!res.ok) process.exitCode = 1;
@@ -272,4 +278,4 @@ Refusals are JSON `{"code": …, "message": …}` and are never settled.
 | 404      | `not_found` or `no_data`                   | Unknown on this network, or nothing to sell: a contract with no events, or one without a Wasm interface (a Stellar Asset Contract). Not charged.                                                                                |
 | 503      | `heavy_unavailable`                        | The transaction's archive part could not be read. Not charged; retry later.                                                                                                                                                     |
 | 500, 502 | —                                          | The service could not reach the facilitator. A `500` is not charged: retry with backoff. A `502` can come after the payment was sent and may still settle, as after a `504`.                                                    |
-| 504      | —                                          | A timeout after the payment was sent: it may still settle. Check the payer's last transaction (stderr, or a block explorer) before paying again.                                                                                |
+| 504      | —                                          | A timeout after the payment was sent: it may still settle. Check the payer's last transaction (on a block explorer) before paying again.                                                                                        |
