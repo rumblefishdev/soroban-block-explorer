@@ -131,7 +131,7 @@ size limit, when the money may have moved: before you pay again, pass the error'
 with an empty one.
 
 **Setting the connector up.** Without `call_paid_http`, the user sets the
-connector up once, in Claude Desktop: clone its `develop` branch (`git clone -b develop https://github.com/rumblefishdev/stellar-x402`; the default branch pays on testnet only), build `apps/mcp-local`, and add
+connector up once, in Claude Desktop: clone its `develop` branch (`git clone -b develop https://github.com/rumblefishdev/stellar-x402`), which pays on mainnet too, build `apps/mcp-local`, and add
 it to `claude_desktop_config.json` with `STELLAR_X402_DISCOVERY_URL` set to
 `https://x402-facilitator.sorobanscan.com`, `STELLAR_X402_NETWORK` set to
 `stellar:pubnet` or `stellar:testnet`, on mainnet also the `https` URL of a mainnet
