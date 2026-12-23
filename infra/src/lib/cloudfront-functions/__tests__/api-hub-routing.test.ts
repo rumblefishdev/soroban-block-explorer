@@ -87,19 +87,22 @@ describe('api-hub-routing', () => {
     expect(pass(uri).uri).toBe('/api/index.html');
   });
 
-  it.each([
-    '/api/docs/x402/openapi.json',
-    '/api/prices-api/openapi.json',
-    '/api/docs/prices/v1.2',
-  ])('%s goes to the bucket as asked', (uri) => {
-    expect(pass(uri).uri).toBe(uri);
-  });
+  it.each(['/api/prices-api/openapi.json', '/api/docs/prices/v1.2'])(
+    '%s goes to the bucket as asked',
+    (uri) => {
+      expect(pass(uri).uri).toBe(uri);
+    }
+  );
 
   it.each([
     ['/api', '/api/'],
     ['/api/prices-api', '/api/prices-api/'],
     ['/api/x402-facilitator', '/api/x402-facilitator/'],
     ['/api/openapi.json', '/api/prices-api/openapi.json'],
+    [
+      '/api/docs/x402/openapi.json',
+      'https://x402-facilitator.sorobanscan.com/openapi.json',
+    ],
   ])('%s answers 301 to %s', (uri, location) => {
     const out = redirect(uri);
     expect(out.statusCode).toBe(301);
@@ -111,6 +114,10 @@ describe('api-hub-routing', () => {
     ['/api/prices-api', '/api/prices-api/'],
     ['/api/x402-facilitator', '/api/x402-facilitator/'],
     ['/api/openapi.json', '/api/prices-api/openapi.json'],
+    [
+      '/api/docs/x402/openapi.json',
+      'https://x402-facilitator.sorobanscan.com/openapi.json',
+    ],
   ])('%s keeps its query in the 301', (uri, location) => {
     const out = redirect(uri, { x: { value: '1' } });
     expect(out.headers.location.value).toBe(`${location}?x=1`);
@@ -177,6 +184,13 @@ describe('api-hub-routing', () => {
       expect(
         redirect('/api/openapi.json', {}, moved, old).headers.location.value
       ).toBe('https://sorobanscan.com/api/prices-api/openapi.json');
+    });
+
+    it("moves x402's old openapi.json in one hop", () => {
+      expect(
+        redirect('/api/docs/x402/openapi.json', {}, moved, old).headers.location
+          .value
+      ).toBe('https://x402-facilitator.sorobanscan.com/openapi.json');
     });
 
     it('answers as on a plain host on the new host', () => {

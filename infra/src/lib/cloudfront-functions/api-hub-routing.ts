@@ -30,6 +30,9 @@ export const API_HUB_PAGES = [
  * - Bare `/api`, bare `/api/prices-api` and bare `/api/x402-facilitator` get
  *   their trailing slash (`301`): CloudFront's `<prefix>/*` pattern does not
  *   match the first two, and the two landing pages keep one address each.
+ * - `/api/docs/x402/openapi.json`: `301` to the document the x402 Facilitator
+ *   serves, query kept. The hub's README gave this address to readers that run
+ *   no scripts, and the copy the bucket still holds there is out of date.
  * - Then by the first segment after `/api/`:
  *   - none (`/api/`), or one of `API_HUB_PAGES`: a last segment with a `.` is
  *     a file and goes to the bucket as asked; anything else is rewritten to
@@ -59,6 +62,12 @@ ${legacyHostSnippet(move)}
     uri === '/api/x402-facilitator'
   ) {
     return moved(origin + uri + '/' + search, status);
+  }
+  if (uri === '/api/docs/x402/openapi.json') {
+    return moved(
+      'https://x402-facilitator.sorobanscan.com/openapi.json' + search,
+      status
+    );
   }
   var rest = uri.slice('/api/'.length);
   var first = rest.split('/')[0];
