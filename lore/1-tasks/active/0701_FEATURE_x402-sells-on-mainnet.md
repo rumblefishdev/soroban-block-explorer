@@ -36,8 +36,8 @@ and turns the same three routes on in production.
   - its alarms and channels are in place (stellar-x402 0191, 0194, 0195). With
     one channel payments wait in line, and a buyer at its end can pay and get
     no data;
-  - the mainnet key exists, and its owner has a plan. On `free` the sales stop
-    after 1,000 payments a month, which one buyer can use up for 1 USDC.
+  - mainnet's facilitator knows the API key the testnet API already sends, and
+    its owner is on the `basic` plan there. On `free` the sales stop after 1,000 payments a month, which one buyer can use up for 1 USDC.
 
 ## Context
 
@@ -57,8 +57,9 @@ left for later: a refused key or a stopped facilitator answers `402`, which the
    indexes. Mainnet data still never sells for testnet USDC.
 2. `x402` in `infra/envs/production.json`: the account, `stellar:pubnet`,
    0.001 USD. The testnet settings stay as they are.
-3. A person creates the secret `soroban/production/x402/api-key` with a mainnet
-   key, then deploys `ApiGateway` before `Compute`. The plain release tag deploys
+3. A person creates the secret `soroban/production/x402/api-key` with the key
+   the testnet API uses, since one key serves both networks (stellar-x402
+   0196), then deploys `ApiGateway` before `Compute`. The plain release tag deploys
    `Compute` alone: the routes would then sell without their own request limit
    and share the whole API's.
 4. One paid request on each of the three routes of `api.sorobanscan.com`, right
