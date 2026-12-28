@@ -215,7 +215,7 @@ function ChartEmptyState({ title, hint }: { title: string; hint: string }) {
  * value from that week's Monday and drew a drop up to a bucket earlier
  * than it happened (task 0505: a real Aug 12–16 decline rendered as an
  * Aug 10 cliff on 1Y). Flows (volume / fees) pass 0 — a bar labeled by
- * its bucket start is "the week of Aug 10", which is right.
+ * its bucket start is "the day of Aug 10", which is right.
  */
 export function toChartPoints(
   rows: readonly ChartDataPoint[],
