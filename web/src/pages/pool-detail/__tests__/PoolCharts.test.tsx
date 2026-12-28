@@ -80,6 +80,7 @@ describe('toChartPoints', () => {
 describe('PoolCharts', () => {
   const chart = {
     data: {
+      interval: '1d',
       data_points: [
         {
           bucket: '2026-09-28T00:00:00Z',
@@ -89,6 +90,7 @@ describe('PoolCharts', () => {
       ],
     },
     isLoading: false,
+    isPlaceholderData: false,
     isError: false,
     error: null,
     refetch: vi.fn(),
@@ -104,6 +106,49 @@ describe('PoolCharts', () => {
 
     expect(screen.queryByText('Not indexed yet')).toBeNull();
     expect(screen.getByText('No activity in this period')).toBeInTheDocument();
+  });
+
+  // The day a point is stamped at, in the reader's own time zone.
+  const day = (iso: string) =>
+    new Date(iso).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+
+  it('stamps a daily TVL point at the end of its day', () => {
+    hookMock.usePoolChart.mockReturnValue(chart);
+    renderWithProviders(<PoolCharts poolId="LABC" />);
+
+    expect(
+      screen.getByText(`${day('2026-09-29T00:00:00Z')} · TVL`)
+    ).toBeInTheDocument();
+  });
+
+  // Until 1Y loads, the chart holds 1D's hourly points: they stay at their
+  // hour, not a day later, and the chart is dimmed.
+  it('keeps the last range where it was while a new one loads', () => {
+    const hourly = {
+      ...chart,
+      data: { ...chart.data, interval: '1h' },
+    };
+    hookMock.usePoolChart.mockReturnValue(hourly);
+    const { container } = renderWithProviders(<PoolCharts poolId="LABC" />);
+    const caption = `${day('2026-09-28T01:00:00Z')} · TVL`;
+    expect(screen.getByText(caption)).toBeInTheDocument();
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+
+    hookMock.usePoolChart.mockReturnValue({
+      ...hourly,
+      data: { ...hourly.data },
+      isPlaceholderData: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: '1Y' }));
+
+    expect(screen.getByText(caption)).toBeInTheDocument();
+    expect(container.querySelector('[aria-busy="true"]')).toHaveStyle({
+      opacity: '0.4',
+    });
   });
 
   it('keeps the no-activity state where volume is indexed', () => {
