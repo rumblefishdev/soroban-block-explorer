@@ -147,71 +147,6 @@ impl Sample {
     }
 }
 
-#[cfg(test)]
-mod sample_tests {
-    use super::*;
-
-    /// Keys spanning the WHOLE i64 range, offered in ascending order — the
-    /// order our key-slice read actually produces, and the one first-N used to
-    /// bias on.
-    fn key_at(i: u64, n: u64) -> i64 {
-        (i.wrapping_mul(u64::MAX / n.max(1))) as i64
-    }
-
-    fn fill(n: u64) -> Sample {
-        let mut s = Sample::new();
-        for i in 0..n {
-            let holder = key_at(i, n);
-            s.offer(holder, 0, || format!("{holder}"), || None);
-        }
-        s
-    }
-
-    /// A bucket smaller than the cap keeps EVERYTHING. The defect buckets hold
-    /// a handful of rows and those are the rows an operator reaches for first;
-    /// any selection that thins them is worse than useless.
-    #[test]
-    fn a_bucket_below_the_cap_keeps_every_row() {
-        assert_eq!(fill(17).heap.len(), 17);
-    }
-
-    /// A large bucket is capped, and — the point of the whole exercise — the
-    /// kept rows are drawn from the WHOLE key range, not from the front of the
-    /// arrival order. First-N on this input would keep only the lowest keys.
-    #[test]
-    fn a_large_bucket_is_capped_and_spread_over_the_key_range() {
-        let s = fill(100_000);
-        assert_eq!(s.heap.len(), SAMPLE_CAP);
-
-        let kept: Vec<i64> = s
-            .sorted()
-            .iter()
-            .map(|(_, line, _)| line.parse().expect("line is the holder id"))
-            .collect();
-        let below_zero = kept.iter().filter(|h| **h < 0).count();
-        assert!(
-            below_zero > SAMPLE_CAP / 4 && below_zero < SAMPLE_CAP * 3 / 4,
-            "both halves of the key range must be represented, got {below_zero} of {SAMPLE_CAP} below zero"
-        );
-    }
-
-    /// Order-independence is what lets a dump taken before the seed be compared
-    /// with one taken after. The missing-entry buckets are fed from a `HashMap`
-    /// whose iteration order is seeded per process, so this is not academic.
-    #[test]
-    fn the_kept_set_does_not_depend_on_arrival_order() {
-        let forward = fill(5_000);
-        let mut backward = Sample::new();
-        for i in (0..5_000u64).rev() {
-            let holder = key_at(i, 5_000);
-            backward.offer(holder, 0, || format!("{holder}"), || None);
-        }
-        let a: Vec<_> = forward.sorted().iter().map(|(h, ..)| *h).collect();
-        let b: Vec<_> = backward.sorted().iter().map(|(h, ..)| *h).collect();
-        assert_eq!(a, b, "the same population must yield the same sample");
-    }
-}
-
 /// Sample collectors for every bucket of the comparison, so each verdict can
 /// be eyeballed against real chain identities instead of trusted.
 pub(crate) struct Samples {
@@ -624,5 +559,70 @@ impl Report {
         s.divergent_same_ledger
             .write(dir, "divergent_same_ledger.tsv")?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::*;
+
+    /// Keys spanning the WHOLE i64 range, offered in ascending order — the
+    /// order our key-slice read actually produces, and the one first-N used to
+    /// bias on.
+    fn key_at(i: u64, n: u64) -> i64 {
+        (i.wrapping_mul(u64::MAX / n.max(1))) as i64
+    }
+
+    fn fill(n: u64) -> Sample {
+        let mut s = Sample::new();
+        for i in 0..n {
+            let holder = key_at(i, n);
+            s.offer(holder, 0, || format!("{holder}"), || None);
+        }
+        s
+    }
+
+    /// A bucket smaller than the cap keeps EVERYTHING. The defect buckets hold
+    /// a handful of rows and those are the rows an operator reaches for first;
+    /// any selection that thins them is worse than useless.
+    #[test]
+    fn a_bucket_below_the_cap_keeps_every_row() {
+        assert_eq!(fill(17).heap.len(), 17);
+    }
+
+    /// A large bucket is capped, and — the point of the whole exercise — the
+    /// kept rows are drawn from the WHOLE key range, not from the front of the
+    /// arrival order. First-N on this input would keep only the lowest keys.
+    #[test]
+    fn a_large_bucket_is_capped_and_spread_over_the_key_range() {
+        let s = fill(100_000);
+        assert_eq!(s.heap.len(), SAMPLE_CAP);
+
+        let kept: Vec<i64> = s
+            .sorted()
+            .iter()
+            .map(|(_, line, _)| line.parse().expect("line is the holder id"))
+            .collect();
+        let below_zero = kept.iter().filter(|h| **h < 0).count();
+        assert!(
+            below_zero > SAMPLE_CAP / 4 && below_zero < SAMPLE_CAP * 3 / 4,
+            "both halves of the key range must be represented, got {below_zero} of {SAMPLE_CAP} below zero"
+        );
+    }
+
+    /// Order-independence is what lets a dump taken before the seed be compared
+    /// with one taken after. The missing-entry buckets are fed from a `HashMap`
+    /// whose iteration order is seeded per process, so this is not academic.
+    #[test]
+    fn the_kept_set_does_not_depend_on_arrival_order() {
+        let forward = fill(5_000);
+        let mut backward = Sample::new();
+        for i in (0..5_000u64).rev() {
+            let holder = key_at(i, 5_000);
+            backward.offer(holder, 0, || format!("{holder}"), || None);
+        }
+        let a: Vec<_> = forward.sorted().iter().map(|(h, ..)| *h).collect();
+        let b: Vec<_> = backward.sorted().iter().map(|(h, ..)| *h).collect();
+        assert_eq!(a, b, "the same population must yield the same sample");
     }
 }
