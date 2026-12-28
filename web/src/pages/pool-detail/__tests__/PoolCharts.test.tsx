@@ -80,6 +80,7 @@ describe('toChartPoints', () => {
 describe('PoolCharts', () => {
   const chart = {
     data: {
+      interval: '1d',
       data_points: [
         {
           bucket: '2026-09-28T00:00:00Z',
@@ -89,6 +90,7 @@ describe('PoolCharts', () => {
       ],
     },
     isLoading: false,
+    isPlaceholderData: false,
     isError: false,
     error: null,
     refetch: vi.fn(),
@@ -104,6 +106,29 @@ describe('PoolCharts', () => {
 
     expect(screen.queryByText('Not indexed yet')).toBeNull();
     expect(screen.getByText('No activity in this period')).toBeInTheDocument();
+  });
+
+  // Until 1Y loads, the chart holds 1D's hourly points: they stay at their
+  // hour, not a day later, and the chart says it is busy.
+  it('keeps the last range where it was while a new one loads', () => {
+    const hourly = {
+      ...chart,
+      data: { ...chart.data, interval: '1h' },
+    };
+    hookMock.usePoolChart.mockReturnValue(hourly);
+    const { container } = renderWithProviders(<PoolCharts poolId="LABC" />);
+    const caption = screen.getByText(/· TVL$/).textContent;
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+
+    hookMock.usePoolChart.mockReturnValue({
+      ...hourly,
+      data: { ...hourly.data },
+      isPlaceholderData: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: '1Y' }));
+
+    expect(screen.getByText(/· TVL$/).textContent).toBe(caption);
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
   });
 
   it('keeps the no-activity state where volume is indexed', () => {
