@@ -118,6 +118,20 @@ const EXTENSION_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 /// dev) and is surfaced as [`MtlsError::MissingEnv`] so the operator
 /// can route to a different bundle loader.
 pub async fn fetch_bundle_from_extension(secret_name: &str) -> Result<MtlsBundle, MtlsError> {
+    let secret_string = fetch_secret_string(secret_name).await?;
+    let parsed: BundleJson =
+        serde_json::from_str(&secret_string).map_err(|e| MtlsError::BundleDecode(e.to_string()))?;
+    Ok(MtlsBundle {
+        cert_pem: parsed.cert,
+        key_pem: parsed.key,
+        ca_pem: parsed.ca,
+    })
+}
+
+/// A secret's whole text from the same extension, for any secret the
+/// Lambda may read: the mTLS bundle above, and the API Lambda's key for the
+/// x402 facilitator (`crates/api/src/x402.rs`).
+pub async fn fetch_secret_string(secret_name: &str) -> Result<String, MtlsError> {
     let token = require_env("AWS_SESSION_TOKEN")?;
     let client = reqwest::Client::builder()
         .connect_timeout(EXTENSION_CONNECT_TIMEOUT)
@@ -150,13 +164,7 @@ pub async fn fetch_bundle_from_extension(secret_name: &str) -> Result<MtlsBundle
         .get("SecretString")
         .and_then(|v| v.as_str())
         .ok_or_else(|| MtlsError::Fetch("response missing `SecretString` field".into()))?;
-    let parsed: BundleJson =
-        serde_json::from_str(secret_string).map_err(|e| MtlsError::BundleDecode(e.to_string()))?;
-    Ok(MtlsBundle {
-        cert_pem: parsed.cert,
-        key_pem: parsed.key,
-        ca_pem: parsed.ca,
-    })
+    Ok(secret_string.to_owned())
 }
 
 /// Assemble a [`clickhouse::Client`] that talks HTTPS + mTLS to

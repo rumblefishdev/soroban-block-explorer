@@ -216,6 +216,9 @@ pub(super) struct ClassicBucketChRow {
 ///   a lower bound too, which is not redundant: `closed_at < to` alone matches
 ///   all of history and gives the minmax index nothing to skip (26M → ~209k
 ///   rows).
+/// - `ledgers` is then read only where the pool changed. Joining every ledger
+///   of the window took most of a year's chart: ~2.3 s, now 0.4-1.1 s
+///   (4 pools, 2026-12-28).
 async fn fetch_classic_series(
     client: &clickhouse::Client,
     pool_id_hex: &str,
@@ -226,7 +229,16 @@ async fn fetch_classic_series(
 ) -> Result<ChartInputs, clickhouse::error::Error> {
     let (bucket_fn, series_view, price_bucket_fn) = chart_grain(interval);
     let sql = format!(
-        "SELECT \
+        "WITH lps AS ( \
+             SELECT ledger_sequence, reserve_a, reserve_b, gross_volume_a \
+             FROM liquidity_pool_snapshots \
+             WHERE pool_id = unhex(?) \
+               AND ledger_sequence >= (SELECT min(sequence) FROM ledgers WHERE closed_at >= fromUnixTimestamp64Milli(?)) \
+               AND ledger_sequence <= (SELECT max(sequence) FROM ledgers WHERE closed_at >= fromUnixTimestamp64Milli(?) AND closed_at < fromUnixTimestamp64Milli(?)) \
+             ORDER BY ledger_sequence DESC \
+             LIMIT 1 BY ledger_sequence \
+         ) \
+         SELECT \
             bucket_ms, \
             argMax(reserves, ledger_sequence)                  AS reserves, \
             argMax(price_bucket_s, ledger_sequence)            AS price_bucket_s, \
@@ -242,20 +254,11 @@ async fn fetch_classic_series(
                    nullIf(toFloat64(pa.close_usd), 0), NULL)      AS pa_usd, \
                 toFloat64(lps.gross_volume_a) * pa_usd           AS vol_row, \
                 isNotNull(lps.gross_volume_a) AND isNull(pa_usd) AS unpriced_swap \
-             FROM ( \
-                 SELECT ledger_sequence, reserve_a, reserve_b, gross_volume_a \
-                 FROM liquidity_pool_snapshots \
-                 WHERE pool_id = unhex(?) \
-                   AND ledger_sequence >= (SELECT min(sequence) FROM ledgers WHERE closed_at >= fromUnixTimestamp64Milli(?)) \
-                   AND ledger_sequence <= (SELECT max(sequence) FROM ledgers WHERE closed_at >= fromUnixTimestamp64Milli(?) AND closed_at < fromUnixTimestamp64Milli(?)) \
-                 ORDER BY ledger_sequence DESC \
-                 LIMIT 1 BY ledger_sequence \
-             ) lps \
+             FROM lps \
              JOIN ( \
                  SELECT 1 AS k, sequence, closed_at, {price_bucket_fn}(closed_at) AS price_bucket \
                  FROM ledgers \
-                 WHERE closed_at >= fromUnixTimestamp64Milli(?) \
-                   AND closed_at <  fromUnixTimestamp64Milli(?) \
+                 WHERE sequence IN (SELECT ledger_sequence FROM lps) \
                  LIMIT 1 BY sequence \
              ) l ON l.sequence = lps.ledger_sequence \
              ASOF LEFT JOIN ( \
@@ -279,8 +282,6 @@ async fn fetch_classic_series(
         .bind(from.timestamp_millis()) // min(sequence): closed_at >= from
         .bind(from.timestamp_millis()) // max(sequence): closed_at >= from
         .bind(to.timestamp_millis()) // max(sequence): closed_at <  to
-        .bind(from.timestamp_millis()) // ledgers: closed_at >= from
-        .bind(to.timestamp_millis()) // ledgers: closed_at <  to
         .bind(leg_a.kind) // leg-A price identity
         .bind(leg_a.code.as_str())
         .bind(leg_a.issuer.as_str())
@@ -330,12 +331,7 @@ async fn fetch_soroban_series(
     let (bucket_fn, _, price_bucket_fn) = chart_grain(interval);
     let leg_count = ctx.price.legs.len() as u64;
     let sql = format!(
-        "SELECT \
-            l.bucket_ms AS bucket_ms, \
-            argMax(arrayMap(x -> toNullable(toFloat64(x)), arraySlice(s.reserves, 1, ?)), s.ledger_sequence) AS reserves, \
-            argMax(l.price_bucket_s, s.ledger_sequence) AS price_bucket_s, \
-            count()     AS samples_in_bucket \
-         FROM ( \
+        "WITH s AS ( \
              SELECT ledger_sequence, reserves \
              FROM pool_state_changes \
              WHERE pool_id = unhex(?) \
@@ -343,13 +339,19 @@ async fn fetch_soroban_series(
                AND ledger_sequence <= (SELECT max(sequence) FROM ledgers WHERE closed_at >= fromUnixTimestamp64Milli(?) AND closed_at < fromUnixTimestamp64Milli(?)) \
              ORDER BY ledger_sequence DESC \
              LIMIT 1 BY ledger_sequence \
-         ) s \
+         ) \
+         SELECT \
+            l.bucket_ms AS bucket_ms, \
+            argMax(arrayMap(x -> toNullable(toFloat64(x)), arraySlice(s.reserves, 1, ?)), s.ledger_sequence) AS reserves, \
+            argMax(l.price_bucket_s, s.ledger_sequence) AS price_bucket_s, \
+            count()     AS samples_in_bucket \
+         FROM s \
          JOIN ( \
              SELECT sequence, \
                     toInt64(toUnixTimestamp({price_bucket_fn}(closed_at))) AS price_bucket_s, \
                     toUnixTimestamp64Milli(toDateTime64({bucket_fn}(closed_at), 3, 'UTC')) AS bucket_ms \
              FROM ledgers \
-             WHERE closed_at >= fromUnixTimestamp64Milli(?) AND closed_at < fromUnixTimestamp64Milli(?) \
+             WHERE sequence IN (SELECT ledger_sequence FROM s) \
              LIMIT 1 BY sequence \
          ) l ON l.sequence = s.ledger_sequence \
          GROUP BY bucket_ms \
@@ -357,13 +359,11 @@ async fn fetch_soroban_series(
     );
     let buckets = client
         .query(&sql)
-        .bind(leg_count) // the legs' entries of the reserve vector
         .bind(pool_id_hex)
         .bind(from.timestamp_millis()) // min(sequence): closed_at >= from
         .bind(from.timestamp_millis()) // max(sequence): closed_at >= from
         .bind(to.timestamp_millis()) // max(sequence): closed_at <  to
-        .bind(from.timestamp_millis()) // ledgers: closed_at >= from
-        .bind(to.timestamp_millis()) // ledgers: closed_at <  to
+        .bind(leg_count) // the legs' entries of the reserve vector
         .fetch_all::<SorobanBucketChRow>();
     let volumes = fetch_soroban_volume_series(client, pool_id_hex, ctx, interval, from, to);
     let (buckets, volumes) = futures::try_join!(buckets, volumes)?;

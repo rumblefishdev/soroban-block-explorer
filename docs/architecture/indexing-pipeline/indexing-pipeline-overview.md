@@ -86,6 +86,15 @@ Stellar Network peers / history archives
   -> ClickHouse 26.x (Hetzner ch-prod-01)
 ```
 
+**Production has run the chain below since 2026-12-23**; the one above is its
+rollback. The indexer's `serve` on the box (task 0694) replaces everything after
+the bucket. With `galexie_box_store=true` (task 0691) the bucket is the box store
+on the same host, and nothing in this chain is on AWS:
+
+```text
+  -> Galexie -> versitygw, bucket stellar-ledger-data -> indexer serve -> ClickHouse   (all on ch-prod-01)
+```
+
 The S3 → SNS → SQS → Lambda hop (not a direct S3 → Lambda trigger) is deliberate
 (task 0241), and the SQS message is treated as a **content-free doorbell**, not
 as "process this object":
@@ -129,7 +138,7 @@ as "process this object":
   primary-key lookup of the newest close time. Lambda's recursive-loop
   detection would drop every 17th hop of a chain, so it is switched off for
   this indexer only (`recursiveLoop`, `compute-stack.ts`); the alarm
-  `<env>-indexer-runaway-wakeups` (over 400 wake-up messages sent per 15
+  `<env>-indexer-runaway-wakeups` (over 600 wake-up messages sent per 15
   minutes, twice in a row) stands in for it. On mainnet the body stays
   ignored. An empty database reading the lake starts at the network's first
   closed ledger (2), so testnet rebuilds itself after a reset; an empty
@@ -236,11 +245,12 @@ artifacts continuously.
 Galexie never talks to ClickHouse. Its Docker network (`172.31.201.0/28`) has no
 route to it, and it holds no mTLS bundle. It writes the ledger bucket in `append`
 mode with conditional PUTs (`If-None-Match: *`), so an existing file is never
-overwritten, and authenticates to S3 through IAM Roles Anywhere: a certificate
-whose key never leaves the box, exchanged for 12 h sessions that work only from
-the box's IP. Everything downstream starts at the S3 object, so it does not
-depend on where Galexie runs. The ECS Fargate service of the Ingestion stack is
-kept at zero tasks as the rollback path; see
+overwritten. That bucket is on the box store since 2026-12-23 (task 0691), opened
+with the store's own keys. On S3, the rollback, Galexie authenticates through IAM
+Roles Anywhere: a certificate whose key never leaves the box, exchanged for 12 h
+sessions that work only from the box's IP. Everything downstream starts at the
+ledger file, so it does not depend on where Galexie runs. The ECS Fargate service
+of the Ingestion stack is kept at zero tasks as the rollback path; see
 [`infrastructure-overview.md` §5.1](../infrastructure/infrastructure-overview.md#51-ingestion-components).
 
 The design expectation is roughly one file every 5 to 6 seconds, aligned with ledger-close
@@ -399,8 +409,9 @@ checks for the other. `indexerBox.live` in `infra/envs/production.json` says
 which is production's: `true` is the box, and Compute then deploys the Lambda's
 queue mapping disabled; anything else is the Lambda. Installing the role
 starts nothing; a start needs `indexer_box_running=true` in the inventory, and
-the role refuses it while the mapping is on. Both read the same S3 files and
-continue from the same `max(sequence)`, so a switch either way moves no data:
+the role refuses it while the mapping is on. Both continue from the same
+`max(sequence)`, so a switch either way moves no data. The Lambda reads only S3,
+so Galexie's move to the box store is rolled back before it:
 [cutover and rollback](../../../infra-hetzner/README.md#indexer-on-the-box-task-0694).
 
 It calls the same `reconcile()` in a loop, so every step above is the same code:

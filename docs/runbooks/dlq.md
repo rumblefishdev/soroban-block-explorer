@@ -9,15 +9,17 @@ the messages aged out of retention).
 
 What can legitimately land in each queue:
 
-| Queue                  | Contents mean                                                                                                                                         | Message value                                                                  |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `ledger-processor-dlq` | reconcile failed `maxReceiveCount` times — a ClickHouse/S3 incident                                                                                   | none: doorbells carry no data (the indexer reconciles from its durable cursor) |
-| `enrichment-dlq`       | a DB-write failure during a CH incident, a poison-pill message that crashes/times out the worker, or a fetch that timed out past connect on every try | redrive material / reproduction evidence                                       |
+| Queue                  | Contents mean                                                                                                                                                            | Message value                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `ledger-processor-dlq` | reconcile failed `maxReceiveCount` times — a ClickHouse/S3 incident; or doorbells throttled that often while the Lambda catches up (its `Errors` at 0, `Throttles` high) | none: doorbells carry no data (the indexer reconciles from its durable cursor) |
+| `enrichment-dlq`       | a DB-write failure during a CH incident, a poison-pill message that crashes/times out the worker, or a fetch that timed out past connect on every try                    | redrive material / reproduction evidence                                       |
 
 A fetch answered with 429 or 5xx also lands in `enrichment-dlq` after three
 tries: on an IPFS gateway, or on one issuer's `stellar.toml`. Check first
 whether the gateway still serves backends (`DEFAULT_IPFS_GATEWAYS`); a redrive
-while it refuses them sends the messages back here.
+while it refuses them sends the messages back here. If one file times out on
+every gateway, ask IPFS who has it: an empty list from
+`https://delegated-ipfs.dev/routing/v1/providers/<cid>` means nobody does.
 
 Dead issuer domains do NOT land here (since 2026-08-11): connect-level fetch
 failures classify **permanent** and write the `''` sentinel immediately —
@@ -48,10 +50,10 @@ opportunistically alongside backfills, or quarterly).
      domains are also safe to redrive — the connect failure now classifies
      permanent, so the retry writes the sentinel and acks.)
      If the cause is outside our code (an issuer's `stellar.toml` that
-     times out, a third-party gateway), there is no fix to wait for and a
-     redrive only cycles the messages back: **Purge** once step 2 has
-     recorded every message. A failed fetch wrote no row, so the next
-     `backfill-enrichment-runner` default drain fetches it again
+     times out, a third-party gateway, a file nobody serves), there is no
+     fix to wait for and a redrive only cycles the messages back: **Purge**
+     once step 2 has recorded every message. A failed fetch wrote no row, so
+     the next `backfill-enrichment-runner` default drain fetches it again
      (task 0671, 2026-12-01).
 5. The alarm returns to OK on the empty queue — re-armed for the next
    event. If it pages weekly, fix the producing class; never widen the

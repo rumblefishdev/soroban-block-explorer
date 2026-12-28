@@ -356,7 +356,7 @@ filter, and had to be corrected — the exception looked like the rule.
 | Liquidity Pools | `GET /liquidity-pools`, `GET /liquidity-pools/:id`, `GET /liquidity-pools/:id/activity`, `GET /liquidity-pools/:id/chart`, `GET /liquidity-pools/:id/participants`                                                                                              |
 | Search          | `GET /search?q=&type=transaction,contract,asset,account,nft,pool&limit=10`                                                                                                                                                                                      |
 
-Paid twins (task 0682), on testnet only: `GET /x402/v1/transactions/:hash`,
+Paid twins (tasks 0682, 0701), on both networks: `GET /x402/v1/transactions/:hash`,
 `GET /x402/v1/contracts/:contract_id/events` and
 `GET /x402/v1/contracts/:contract_id/interface` run the keyed handler behind the
 `stellar-x402` crate's payment layer. They ask for no key and no session (they
@@ -365,7 +365,11 @@ lock. Without a payment they answer `402` with the terms; an answer with nothing
 in it is an error that is not settled (`404 no_data`, `503 heavy_unavailable`).
 They are not in the OpenAPI document: a buyer reads the terms from the `402`
 and the stellar-x402 catalog. They exist only with `X402_PAY_TO` set for the
-network the deployment indexes.
+network the deployment indexes. The facilitator's `/verify` and `/settle` get
+our API key as `Authorization: Bearer`. The Lambda reads it at cold start from
+the secret `X402_API_KEY_SECRET_NAME` names (a local run takes `X402_API_KEY`).
+A failed read is logged as an error and payments go without a key; the rest of
+the API is not affected.
 
 ### 6.4 Resource Details
 

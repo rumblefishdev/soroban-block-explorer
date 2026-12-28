@@ -17,3 +17,9 @@ galexie_box_bucket: production-stellar-ledger-data
 galexie_box_region: eu-central-1
 # false: install everything but leave the container down.
 galexie_box_running: false
+# true: Galexie writes to the box store (versitygw) and the indexer reads it
+# there (role ingestion). false: both use galexie_box_bucket, the rollback.
+# Moving a running Galexie takes more than this (tasks/preflight.yml).
+galexie_box_store: false
+# Role versitygw's bucket, fixed in docker-compose.galexie.box-store.yml.
+galexie_box_store_bucket: '{{ versitygw_bucket }}'

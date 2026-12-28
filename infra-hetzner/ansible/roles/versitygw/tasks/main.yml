@@ -77,14 +77,16 @@
   register: versitygw_bucket_dir
 
 # Through the API, so versitygw records the bucket's owner; the keys go to
-# curl on stdin, never on its command line.
+# curl on stdin, never on its command line. Outside us-east-1 S3 wants the
+# region in the body too, and versitygw answers 400 without it.
 - name: Create the bucket
   ansible.builtin.shell:
     cmd: >-
       . /etc/versitygw/root.env &&
       printf 'user = "%s:%s"\n' "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" |
-      curl -sS -K - --fail-with-body --aws-sigv4 'aws:amz:us-east-1:s3'
-      -X PUT http://127.0.0.1:7070/{{ versitygw_bucket }}
+      curl -sS -K - --fail-with-body --aws-sigv4 'aws:amz:eu-central-1:s3'
+      -X PUT -d '<CreateBucketConfiguration><LocationConstraint>eu-central-1</LocationConstraint></CreateBucketConfiguration>'
+      http://127.0.0.1:7070/{{ versitygw_bucket }}
   when: not versitygw_bucket_dir.stat.exists
 
 - name: Cleanup script

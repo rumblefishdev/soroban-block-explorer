@@ -40,7 +40,8 @@ Gateway `5XXError` also counts 502/504 the Lambda log never sees
 1 found, compare with Lambda `Errors`/`Duration` for the same window.
 
 **There is no per-route error count**, and the gateway cannot give one. This
-is a `proxy: true` API: one `{proxy+}` resource with an `ANY` method, so
+is a `proxy: true` API: one `{proxy+}` resource with an `ANY` method (the paid
+routes' `GET /x402/{proxy+}` is the one exception), so
 API Gateway's detailed metrics (`metricsEnabled`) would split every endpoint
 into the same series. Turning them on was tried and reverted 2026-08-27
 (lore-0455). A per-route count has to come from the API Lambda's structured
@@ -66,7 +67,11 @@ Each distinct error class from step 1 ends in exactly one of:
 - **an existing task** — add a dated note there,
 - **a new task** — spawn it,
 - **a known one-off** (deploy window, upstream blip) — say so where the
-  alarm was discussed, with the evidence.
+  alarm was discussed, with the evidence,
+- **a slow x402 settlement** — a `504` on `/x402/v1/...` when a payment passed
+  the gateway's 29 s, or a `502` when the facilitator didn't answer in time.
+  The buyer may have paid and has no data. This loss is accepted until the
+  paid request has one deadline (task 0701): note it there.
 
 No class gets dismissed as noise: if the alarm pages regularly, the fix
 is repairing the 5xx class it points at — never widening the alarm

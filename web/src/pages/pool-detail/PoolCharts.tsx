@@ -11,11 +11,7 @@ import {
 } from '@rumblefish/soroban-block-explorer-ui';
 import { useMemo, useState } from 'react';
 
-import {
-  periodBucketMs,
-  usePoolChart,
-  type ChartPeriod,
-} from '../../api/index.js';
+import { intervalMs, usePoolChart, type ChartPeriod } from '../../api/index.js';
 
 type ChartMetric = 'tvl' | 'volume' | 'fees';
 
@@ -215,7 +211,7 @@ function ChartEmptyState({ title, hint }: { title: string; hint: string }) {
  * value from that week's Monday and drew a drop up to a bucket earlier
  * than it happened (task 0505: a real Aug 12–16 decline rendered as an
  * Aug 10 cliff on 1Y). Flows (volume / fees) pass 0 — a bar labeled by
- * its bucket start is "the week of Aug 10", which is right.
+ * its bucket start is "the day of Aug 10", which is right.
  */
 export function toChartPoints(
   rows: readonly ChartDataPoint[],
@@ -243,10 +239,8 @@ function PoolChartsContent({ poolId }: PoolChartsProps) {
   const [metric, setMetric] = useState<ChartMetric>('tvl');
   const [period, setPeriod] = useState<ChartPeriod>('1D');
 
-  const { data, isLoading, isError, error, refetch } = usePoolChart(
-    poolId,
-    period
-  );
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } =
+    usePoolChart(poolId, period);
 
   // See `toChartPoints` — TVL (a state, argMax over the bucket) is stamped
   // at bucket END; volume / fees (flows) keep the bucket-start label.
@@ -254,9 +248,9 @@ function PoolChartsContent({ poolId }: PoolChartsProps) {
     if (!data) return [];
     const field: 'tvl' | 'volume' | 'fee_revenue' =
       metric === 'fees' ? 'fee_revenue' : metric;
-    const shift = metric === 'tvl' ? periodBucketMs(period) : 0;
+    const shift = metric === 'tvl' ? intervalMs(data.interval) : 0;
     return toChartPoints(data.data_points, field, shift, Date.now());
-  }, [data, metric, period]);
+  }, [data, metric]);
 
   /**
    * Tell "nothing happened" apart from "we cannot price what happened".
@@ -328,7 +322,12 @@ function PoolChartsContent({ poolId }: PoolChartsProps) {
         </Box>
       </Box>
 
-      <Box sx={{ p: 2 }}>
+      {/* While a newly picked range loads, the chart still shows the last one:
+          dimmed, so it does not pass for the new one. */}
+      <Box
+        aria-busy={isPlaceholderData}
+        sx={{ p: 2, opacity: isPlaceholderData ? 0.4 : 1 }}
+      >
         {isError ? (
           <QueryErrorState
             error={error}

@@ -27,6 +27,7 @@ for _which_ command ships _what_.
 | API handler (`crates/api`)                                                  | `make -C infra deploy-production-compute`                                                                           | AWS CDK           |
 | Indexer / Ledger Processor (`crates/indexer`, `xdr-parser`)                 | `make -C infra deploy-production-compute`                                                                           | AWS CDK           |
 | Enrichment worker (`crates/…enrichment…`)                                   | a release's image pinned in `docker-compose.ingestion.yml` + `--tags ingestion` (on `ch-prod-01` since 2026-12-21)  | Ansible           |
+| stellar-prices-api's ledger processor on `ch-prod-01`                       | its release's image pinned in `docker-compose.prices.yml` + `--tags ingestion`                                      | Ansible           |
 | Frontend SPA (`web/`) — **content**                                         | `make -C infra deploy-production-web`                                                                               | AWS CDK           |
 | Galexie version bump                                                        | mirror to ECR + `galexieImageTag` + `docker-compose.galexie.yml` + `deploy-production-ingestion` + `--tags galexie` | AWS CDK + Ansible |
 | API Gateway (cache / throttle / mTLS lock)                                  | `make -C infra deploy-production-apigateway`                                                                        | AWS CDK           |
@@ -111,7 +112,7 @@ and region. What differs from production:
   newest indexed ledger older than 60 s for 3 minutes — also how a testnet
   reset shows up, then follow
   [`docs/runbooks/testnet-reset.md`](runbooks/testnet-reset.md); and
-  `testnet-indexer-runaway-wakeups`, over 400 wake-up messages sent to the
+  `testnet-indexer-runaway-wakeups`, over 600 wake-up messages sent to the
   indexer queue in 15 minutes twice in a row, standing in for the loop guard.
 - **No cost monitor** — it belongs to production
   (`provisionCostAnomalyMonitor`). Neither network owns a ClickHouse DNS
@@ -801,6 +802,10 @@ role `galexie`, task 0687); the ECS service is at `desiredCount 0` and keeps
 only the task definition the protocol watch reads
 ([`galexie-protocol-watch.md`](runbooks/galexie-protocol-watch.md)). A bump
 pins the same digest in both, and `galexie-box.test.ts` fails while they differ.
+It writes to the box store since 2026-12-23 (`galexie_box_store=true` in
+`inventory.ini`, which must match what runs); S3 is the rollback. The move
+between them:
+[`infra-hetzner/README.md`](../infra-hetzner/README.md#galexie-to-the-box-store-task-0691).
 
 The Galexie version is **pinned by ECR image digest** in
 `infra/envs/production.json → galexieImageTag`. CDK resolves it through

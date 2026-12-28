@@ -38,11 +38,8 @@ they will empty by themselves: the alarms will clear with nothing fixed, and
 task 0520 will lose its test material. This task drains them per
 `docs/runbooks/dlq.md`. No alarm or infra change is needed.
 
-**Due by about 2026-11-19.**
-
 ## Current state
 
-- Done: state verified in read-only CloudWatch and SQS, 2026-11-13.
 - Done 2026-11-19: step 1, every message read; testnet redriven at 13:27, 44
   of 46 came back (`dev.radox.net` 5xx, and a testnet worker without 0520's
   gateway fix). Contents, errors and keys:
@@ -52,8 +49,11 @@ task 0520 will lose its test material. This task drains them per
   `sep1-assets` not run (103,438 untried keys); NFT cause noted in 0520:
   [R-purge-and-drain-2026-12-01](notes/R-purge-and-drain-2026-12-01.md).
 - Done 12-03: every class attributed (AC 2, table in the 12-01 note);
-  `dlq.md` gains the purge case (AC 3). Both DLQs still at 0, no page since.
-- Next: testnet's NFTs after its worker is deployed from `develop`.
+  `dlq.md` gains the purge case (AC 3).
+- Done 12-23: testnet had 40 again, all NFTs whose one metadata file nobody serves
+  on IPFS, and 4 throttled doorbells in the other DLQ. Both purged, alarms OK by
+  15:58:57 UTC: [R-testnet-2026-12-23](notes/R-testnet-2026-12-23.md).
+- Next: testnet's `nft-metadata` drain; its worker was deployed on 12-22.
 - In force: ADR 0054 (rule 1 as amended by ADR 0062). Rule 2 allows a level alarm on a DLQ only because it
   gets drained (:159-164). `dlq.md` names "cleared because the messages aged
   out" as the failure this rule exists to stop.

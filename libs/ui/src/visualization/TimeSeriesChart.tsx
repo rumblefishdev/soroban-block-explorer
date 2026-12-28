@@ -267,6 +267,9 @@ export function TimeSeriesChart({
         // width. That is the point — a bucket with no bar is a visible hole
         // rather than a segment drawn straight over it.
         <BarChart
+          // A new range has other bars at other places: an animation would
+          // slide one bucket's bar into another's.
+          skipAnimation
           height={height}
           hideLegend
           grid={{ horizontal: true }}
@@ -276,6 +279,9 @@ export function TimeSeriesChart({
             {
               data: xData,
               scaleType: 'band',
+              // One mark per bar: on a phone a year of them ran together
+              // into a white strip.
+              disableTicks: true,
               valueFormatter: (date: Date, ctx) =>
                 ctx.location === 'tick'
                   ? formatXTick(date)
@@ -301,6 +307,7 @@ export function TimeSeriesChart({
         />
       ) : (
         <LineChart
+          skipAnimation
           height={height}
           hideLegend
           grid={{ horizontal: true }}

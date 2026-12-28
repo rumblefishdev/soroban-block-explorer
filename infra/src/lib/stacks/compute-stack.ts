@@ -17,6 +17,7 @@ import { spaOrigins, type EnvironmentConfig } from '../types.js';
 import { enrichmentQueueName } from '../enrichment-queue.js';
 import { mtlsSecretArn, secretsManagerLayerArn } from '../mtls.js';
 import { stellarXdrMajor } from '../stellar-xdr-pin.js';
+import { x402ApiKeySecretName } from '../x402.js';
 import { PublicLakeKeepalive } from './public-lake-keepalive.js';
 
 const DLQ_RETENTION_DAYS = 14;
@@ -322,13 +323,15 @@ export class ComputeStack extends cdk.Stack {
         SOROBAN_RPC_URLS: config.sorobanRpcUrls.join(','),
         // The paid routes under `/x402/v1/` (task 0682). Without
         // `X402_PAY_TO` the Lambda mounts none of them. An address, a network
-        // name and a price: nothing here is a secret, and the service holds no
-        // key for the account.
+        // name and a price are no secrets, and the service holds no key for the
+        // account. The facilitator's API key is one, so only its secret's name
+        // is here: the Lambda reads the key at cold start.
         ...(config.x402
           ? {
               X402_PAY_TO: config.x402.payTo,
               X402_NETWORK: config.x402.network,
               X402_PRICE_USD: config.x402.priceUsd,
+              X402_API_KEY_SECRET_NAME: x402ApiKeySecretName(config.envName),
             }
           : {}),
         // Verified-source lookups for the contract page (task 0639), only on
@@ -369,6 +372,14 @@ export class ComputeStack extends cdk.Stack {
     });
     this.apiFunction = apiFunction;
     grantMtlsSecretRead(this, apiFunction, apiSecretName);
+    // The same grant, for a secret that is not an mTLS bundle.
+    if (config.x402) {
+      grantMtlsSecretRead(
+        this,
+        apiFunction,
+        x402ApiKeySecretName(config.envName)
+      );
+    }
 
     // ---------------------
     // Ledger Processor Lambda

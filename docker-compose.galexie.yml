@@ -5,6 +5,9 @@
 # so a Galexie deploy or restart never recreates ClickHouse or Caddy, and
 # the other way round.
 #
+# It writes to S3. On the box store it takes docker-compose.galexie.box-store.yml
+# too (task 0691), and an `up` without that file would move it back to S3.
+#
 # ## Why it is shaped like this
 #
 # - **Own network, pinned outside 172.30.0.0/16.** ClickHouse's service

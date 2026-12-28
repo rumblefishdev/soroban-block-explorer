@@ -2,7 +2,7 @@
 id: '0694'
 title: 'FEATURE: Ansible role ingestion — indexer and processor containers on the box; explorer indexer cutover (step 1)'
 type: FEATURE
-status: active
+status: completed
 related_adr: ['0054', '0062']
 related_tasks: ['0685', '0691', '0692', '0693', '0696']
 tags: [priority-high, effort-medium, infra-hetzner, ingestion]
@@ -16,6 +16,17 @@ history:
     status: active
     who: stkrolikiewicz
     note: 'Started: the role and the written cutover first, nothing that changes production.'
+  - date: '2026-12-23'
+    status: active
+    who: stkrolikiewicz
+    note: 'The processor runs on the box too, started in the window of 0691.'
+  - date: '2026-12-23'
+    status: completed
+    who: stkrolikiewicz
+    note: >
+      Closed: the role runs both services. All 86,136 ledgers since the indexer's
+      cutover are there (66061812 to 66147947), and the only lag page was 0691's
+      planned window. PRs: #832, #834, #835, #852, #853, #854.
 ---
 
 # FEATURE: Ansible role `ingestion`; explorer indexer cutover
@@ -29,16 +40,16 @@ the plan (readers first, 2026-12-16).
 
 ## Current state
 
-- **The box is production's indexer since 2026-12-18 13:28:24 UTC**, on the
-  image of `production-2026.12.18-1-Compute` (`edb30398`). The Lambda's
-  mapping is disabled by hand; rollback: `infra-hetzner/README.md`, "Indexer
-  on the box".
-- Next: deploy Compute with `indexerBox.live: true`. Until then no other
-  Compute deploy: it may turn the Lambda back on. Then watch a few days.
-- In force: never the Lambda and the service at once. The processor part
-  waits for stellar-prices-api (0367, then its processor as a service) and
-  never runs on the box while Galexie writes S3: it re-reads each file 6–7×,
-  ~50–58 USD a month of egress; it starts with Galexie's switch (0691).
+- **Done: the box is production's indexer since 2026-12-18 13:28:24 UTC**, on the
+  image of `production-2026.12.18-1-Compute` (`edb30398`). Compute's template
+  holds the Lambda's mapping disabled. Rollback: `infra-hetzner/README.md`.
+- **The processor runs since 2026-12-23, 10:16 UTC** (`prices_box_running`), on
+  the image of stellar-prices-api's `prod-2026-12-22-3`, reading the box store.
+  Its rollback to the Lambda was run once that day (its 0367).
+- In force: never a Lambda and its service at once. The processor never reads
+  S3 from the box: it re-reads each file 6–7×, ~50–58 USD a month of egress.
+- Left to other tasks: watching the box store (0691), and the end of the AWS
+  path with a protocol watch that sees the box (0696).
 
 ## Implementation Plan
 
@@ -60,14 +71,15 @@ switch window (0691), reading the box store, with its own cursor and alarms.
 
 ## Acceptance Criteria
 
-- [ ] The role runs the indexer (since 2026-12-18); the processor added in Galexie's switch window (0691), once
-      its image exists
-- [ ] Explorer indexer on the box for a few days, no gap, no lag alarm
+- [x] The role runs the indexer (since 2026-12-18) and the processor (since
+      2026-12-23)
+- [x] Explorer indexer on the box for a few days, no gap, no lag alarm: none from
+      2026-12-18 to 12-23, but for the one page of 0691's planned window
 - [x] Rollback written in `infra-hetzner/README.md`
 - [x] **Docs updated** — `indexing-pipeline-overview.md`,
       `infrastructure-overview.md`, `security/clickhouse-rbac.md`;
       also `docs/deployment.md`, `docs/backfills.md`, `docs/runbooks/health.md`
-- [ ] **API types regenerated** — N/A — nothing under `crates/api/**`,
+- [x] **API types regenerated** — N/A — nothing under `crates/api/**`,
       `Cargo.{toml,lock}` or `libs/api-types/**`.
 
 ## Design Decisions
@@ -94,6 +106,13 @@ switch window (0691), reading the box store, with its own cursor and alarms.
    Caddy restarts that earlier roles had queued. A container running while the
    inventory says `false` also stops the run: otherwise a new digest would be
    installed and never reach it.
+5. **The processor is a Compose project of its own**, not a service of
+   `ingestion`. Its keys are env files that only root reads, and compose reads
+   them on every command: in `ingestion` a missing one would stop the indexer's
+   `up` and its rollback.
+6. **It reads the store with versitygw's root keys**, as 0690 meant for every
+   reader. They can also write and delete. A read-only account needs
+   versitygw's IAM turned on.
 
 ## Findings
 
@@ -116,3 +135,16 @@ switch window (0691), reading the box store, with its own cursor and alarms.
 - The protocol watch compares the Lambda's `STELLAR_XDR_MAJOR`, not the box's
   image: after the cutover it can pass while the box is behind. Its runbook
   now has the box's step; the watch itself is in 0696's plan.
+- **The processor's container, tested locally (2026-12-22)** with the released
+  image, a ClickHouse 26.3 with our `services.xml` and versitygw v1.11.0: from
+  a cursor set by hand it wrote candles as `prices_writer`, with the files from
+  the public lake (the store was empty). A wrong store key gives
+  `SignatureDoesNotMatch` and retries. SIGTERM ended it in 1 s.
+- **It reads from versitygw (2026-12-22, local):** the image of
+  `prod-2026-12-22-3`, 240 real ledger files in the store and no way out to the
+  lake. All 3,833 SDEX candles of 18 whole minutes equal production's. Not
+  covered: AMM pools (their registry was empty), and the store on the box.
+- **The public lake stops at times**, and it is the processor's fallback and its
+  Lambda's rollback: on 2026-12-22 no new file from 12:22 to after 13:07 UTC,
+  and none from 14:21 to at least 15:20; over 84 minutes on 2026-12-18
+  (stellar-prices-api 0367). Check that it is live before the switch.

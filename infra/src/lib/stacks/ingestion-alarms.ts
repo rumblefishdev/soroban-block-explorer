@@ -102,19 +102,21 @@ export function addIngestionAlarms(
     // Alarm 1e: runaway wake-ups (task 0553)
     // The indexer reading the lake wakes itself, and AWS's loop guard is off
     // for it (compute-stack.ts), so this alarm takes the guard's place. It
-    // counts wake-up messages SENT to the ingest queue: one chain plus the
-    // keepalive is ~13 a minute, ~195 per 15 min, and 400 means chains are
-    // breeding. Not invocations: after a long catch-up the keepalives that
-    // piled up are consumed in a burst (629 invocations in 15 min on
-    // 2026-10-06) while sends stay at 10-14 a minute. Reserved concurrency 1
-    // caps the cost meanwhile. NOT_BREACHING: no wake-ups at all is the stall
-    // alarm's job.
+    // counts wake-up messages SENT to the ingest queue. One chain plus the
+    // keepalive is ~195 per 15 min while the public lake publishes a ledger
+    // ~3 s after its close, and ~357 (416 at most) since 2026-12-23, when it
+    // began to take ~7 s: a wake-up that finds no file yet sends one more.
+    // Two chains at that pace would be ~720. Not invocations: after a long
+    // catch-up the keepalives that piled up are consumed in a burst (629
+    // invocations in 15 min on 2026-10-06, while sends stayed at 10-14 a
+    // minute). Reserved concurrency 1 caps the cost meanwhile. NOT_BREACHING:
+    // no wake-ups at all is the stall alarm's job.
     // ---------------------
     withActions(
       new cloudwatch.Alarm(scope, 'IndexerRunawayAlarm', {
         alarmName: `${config.envName}-indexer-runaway-wakeups`,
         alarmDescription:
-          'Over 400 wake-up messages were sent to the indexer queue in 15 minutes twice in a row - its self-paced wake-ups are multiplying. Check the indexer logs for several chains.',
+          'Over 600 wake-up messages were sent to the indexer queue in 15 minutes twice in a row - its self-paced wake-ups are multiplying. Check the indexer logs for several chains.',
         metric: new cloudwatch.Metric({
           namespace: 'AWS/SQS',
           metricName: 'NumberOfMessagesSent',
@@ -122,7 +124,7 @@ export function addIngestionAlarms(
           period: cdk.Duration.minutes(15),
           statistic: cloudwatch.Stats.SUM,
         }),
-        threshold: 400,
+        threshold: 600,
         comparisonOperator:
           cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
         evaluationPeriods: 2,

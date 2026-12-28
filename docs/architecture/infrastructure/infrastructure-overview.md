@@ -256,10 +256,17 @@ multi-region failover plan.
   ([runbook](../../runbooks/galexie-protocol-watch.md))
 - connects to Stellar network peers via Captive Core; the core's state
   lives on a Docker volume (`/data`)
-- emits one `LedgerCloseMeta` file per ledger close to S3 in `append`
-  mode (zstd, 64 000 files per partition) into `production-stellar-ledger-data`.
-  Uploads are conditional PUTs (`If-None-Match: *`): a file is never
-  overwritten, and a second writer gets 412 and fires no S3 event
+- emits one `LedgerCloseMeta` file per ledger close in `append` mode (zstd,
+  64 000 files per partition). Uploads are conditional PUTs
+  (`If-None-Match: *`): a file is never overwritten, and a second writer gets
+  412 and, on S3, fires no event
+- writes to the box store (versitygw, §5.2) since 2026-12-23
+  (`galexie_box_store=true` in the inventory, task 0691), and the indexer on the
+  box reads there: `docker-compose.galexie.box-store.yml` and
+  `docker-compose.ingestion.box-store.yml` add versitygw's endpoint, network
+  and root keys. S3 gets no files and sends no events, so both Lambdas stay off
+- the rollback, `galexie_box_store=false`, writes to S3,
+  `production-stellar-ledger-data`; the S3 credentials below are for it
 - `restart: unless-stopped`, 120 s stop grace; a restarted Galexie resumes
   at the bucket's newest file + 1
 - isolated from ClickHouse on the same host: its network is pinned to
@@ -339,6 +346,30 @@ multi-region failover plan.
   login, pinned by digest in the compose file. No secret and no setting is in
   the image: the key comes from the box, the settings from the compose file
 
+**Prices' ledger processor on the box (task 0694, stellar-prices-api 0367)**
+
+- stellar-prices-api's `serve` as a container on `ch-prod-01`, an alternative
+  to its Lambda `prices-production-ledger-processor`, never beside it;
+  production's since 2026-12-23. It reads
+  the box store (versitygw, §5.2), with the public lake as its fallback, and
+  never the S3 bucket
+- its own Compose project (`docker-compose.prices.yml`), installed by the
+  Ansible role `ingestion`, which starts it only with
+  `prices_box_running=true`, the Lambda's queue mapping off and the metrics key
+  in place. 512 MiB, read-only root, no capabilities, an unprivileged user, no
+  published port
+- on two networks: the store's (`versitygw`) and ClickHouse's (`app_default`),
+  where it writes as `prices_writer`
+- its keys are two files that only root reads in `/etc/prices-box`: the store's
+  root keys, copied by the role, and the access key of the IAM user
+  `prices-production-ledger-processor-box` (stellar-prices-api's Compute stack),
+  put there by an operator. That user can only publish metrics to
+  `Prices/Ingest`, only from the box's IP. No Roles Anywhere identity
+- the image is built by stellar-prices-api's release into the public GHCR
+  package `ghcr.io/rumblefishdev/stellar-prices-api/prices-ledger-processor`
+  and pinned here by digest: a new version reaches the box through a change in
+  this repository
+
 **Enrichment worker on the box (task 0695)**
 
 - the enrichment worker's `serve` as a container on `ch-prod-01`, production's
@@ -406,20 +437,23 @@ multi-region failover plan.
 
 **S3 bucket `stellar-ledger-data`**
 
+- production's gets no files since 2026-12-23: Galexie writes to the box store
+  below, and this bucket is the rollback (task 0691). The points below
+  describe it in that role
 - receives `LedgerCloseMeta` XDR files
 - acts as transient object storage between Galexie and the Ledger Processor Lambda
 - triggers the Ledger Processor via S3 object creation events
 - keeps files for 30 days: a lifecycle rule on the whole bucket (task 0689,
   [ADR 0006](../../../lore/2-adrs/0006_no-s3-lifecycle-on-ledger-data.md)).
-  Versioning is off, so an expired file is gone. Older ledgers are read from
-  the public lake: by `backfill-runner`, and by stellar-prices-api's processor
-  when a file is missing here
+  Versioning is off, so an expired file is gone; `backfill-runner` reads older
+  ledgers from the public lake. Stellar-prices-api's processor never reads this
+  bucket
 
 **Box store — versitygw on `ch-prod-01` (stage 2 of 0685, task 0690)**
 
 - an S3-compatible server (versitygw v1.11.0, `posix` backend) for the raw
-  ledger files once they leave S3; empty until Galexie writes to it (0691,
-  cutover step 3, after its readers)
+  ledger files. Live since 2026-12-23 (task 0691): Galexie writes to it, the
+  indexer and prices' processor read it
 - its own Compose project (`docker-compose.versitygw.yml`), deployed by the
   Ansible role `versitygw` (`site.yml --tags versitygw`); network pinned to
   `172.31.201.16/28`, outside ClickHouse's trusted `172.30.0.0/16`; port
@@ -429,6 +463,8 @@ multi-region failover plan.
   and fsynced before the PUT is answered (`VGW_FSYNC`), so an acknowledged
   file survives a power cut; conditional PUT (`If-None-Match: *`) as
   Galexie's `append` needs
+- its region is AWS's, `eu-central-1` (`VGW_REGION`): it refuses a request
+  signed for another, and the indexer signs for `AWS_REGION`
 - one bucket, `stellar-ledger-data`; root keys made on the box in
   `/etc/versitygw/root.env` (root `0600`), never leaving it
 - retention: a daily cron (`/usr/local/bin/versitygw-cleanup`) removes files
@@ -553,8 +589,8 @@ asymmetry is deliberate:
 API Gateway stage throttling is independent of all of the above and is the only
 volumetric control on the AWS side (the partner usage plan was removed in task
 0679: on a `{proxy+}` method that requires no API key it limited nothing).
-On testnet the paid routes' `GET /x402/{proxy+}` has a method limit of its own,
-`10` rps / `20` burst (task 0682), so unpaid requests cannot spend the stage's
+The paid routes' `GET /x402/{proxy+}` has a method limit of its own,
+`10` rps / `20` burst (tasks 0682, 0701), so unpaid requests cannot spend the stage's
 budget. It equals Cloudflare's per-address limit, so one caller can fill it;
 callers then get `429` and nothing is charged. Only `GET` is mapped there: other
 methods under `/x402` get the gateway's own `403`.
@@ -699,6 +735,11 @@ redeploying `ApiGateway` as soon as the run ends.
   `galexie-production` bundle it never uses. Secrets live under
   `${mtlsSecretNamePrefix}/<cn>`
   (e.g. `soroban/production/mtls/lambda-api-production`).
+- stores the API Lambda's key for the x402 facilitator under
+  `soroban/<env>/x402/api-key`, created by hand: the Lambda reads it at
+  cold start through the same extension as its mTLS bundle, and starts without
+  it. A new value needs no deploy, but a warm instance keeps the old key until
+  it is replaced
 - stores any other non-browser integration secrets
 
 **CloudWatch + X-Ray**

@@ -3,9 +3,7 @@
  * browser pays USDC for one request. Unset = no paid routes, in the Lambda or
  * on the gateway.
  *
- * Testnet only: testnet data for testnet USDC. Pubnet is stage 2 (0682's
- * Future Work); it needs the facilitator's API key and one deadline for the
- * whole paid request, and neither exists yet.
+ * Each environment sells its own network's data for that network's USDC.
  */
 export interface X402Config {
   /** The Stellar account that is paid. The service holds no key for it. */
@@ -15,7 +13,25 @@ export interface X402Config {
   readonly priceUsd: string;
 }
 
-const TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
+/**
+ * The Secrets Manager secret whose whole text is our API key for the x402
+ * facilitator. The API Lambda reads it at cold start, as it reads its mTLS
+ * bundle (`crates/api/src/x402.rs`). Created by hand; without
+ * it payments go without a key. A new value reaches the Lambda at its next cold
+ * start, with no deploy.
+ *
+ * @example
+ *   x402ApiKeySecretName('testnet') // 'soroban/testnet/x402/api-key'
+ */
+export function x402ApiKeySecretName(envName: string): string {
+  return `soroban/${envName}/x402/api-key`;
+}
+
+/** The x402 name of the network an environment indexes, by its passphrase. */
+const NETWORKS: Record<string, X402Config['network'] | undefined> = {
+  'Test SDF Network ; September 2015': 'stellar:testnet',
+  'Public Global Stellar Network ; September 2015': 'stellar:pubnet',
+};
 
 /**
  * What is wrong with `x402`, for `validateConfig`. The Lambda checks the same
@@ -35,18 +51,15 @@ export function x402Errors(x402: unknown, passphrase: string): string[] {
         `included), got: "${payTo}"`
     );
   }
-  if (network !== 'stellar:testnet') {
-    errors.push(
-      `x402.network must be "stellar:testnet" until stage 2 (0682's Future ` +
-        `Work), got: "${network}"`
-    );
-  }
   // Data of one network is never sold for the other's USDC. Compared exactly,
   // as the Lambda does: futurenet's passphrase also starts with "Test SDF".
-  if (passphrase !== TESTNET_PASSPHRASE) {
+  const indexed = NETWORKS[passphrase];
+  if (indexed === undefined) {
+    errors.push(`no x402 network for the passphrase "${passphrase}"`);
+  } else if (network !== indexed) {
     errors.push(
-      `x402 sells testnet data for testnet USDC only: stellarNetworkPassphrase ` +
-        `must be "${TESTNET_PASSPHRASE}", got: "${passphrase}"`
+      `x402.network must be "${indexed}", the network this environment ` +
+        `indexes, got: "${network}"`
     );
   }
   if (
