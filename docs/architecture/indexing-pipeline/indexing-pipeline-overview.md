@@ -138,7 +138,7 @@ as "process this object":
   primary-key lookup of the newest close time. Lambda's recursive-loop
   detection would drop every 17th hop of a chain, so it is switched off for
   this indexer only (`recursiveLoop`, `compute-stack.ts`); the alarm
-  `<env>-indexer-runaway-wakeups` (over 400 wake-up messages sent per 15
+  `<env>-indexer-runaway-wakeups` (over 600 wake-up messages sent per 15
   minutes, twice in a row) stands in for it. On mainnet the body stays
   ignored. An empty database reading the lake starts at the network's first
   closed ledger (2), so testnet rebuilds itself after a reset; an empty
