@@ -276,6 +276,9 @@ export function TimeSeriesChart({
             {
               data: xData,
               scaleType: 'band',
+              // One mark per bar: on a phone a year of them ran together
+              // into a white strip.
+              disableTicks: true,
               valueFormatter: (date: Date, ctx) =>
                 ctx.location === 'tick'
                   ? formatXTick(date)
