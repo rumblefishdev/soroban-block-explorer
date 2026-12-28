@@ -1,8 +1,8 @@
 //! `NftTokenUriFetcher` — LRU-cached Soroban RPC + HTTP/IPFS client.
 //!
 //! Pipeline: `simulateTransaction(InvokeContract(token_uri, [ScVal::U32]))`
-//! → ScVal::String → `validate_uri` → `ipfs://` to gateway → HTTP GET
-//! → Content-Type branch. See `super::mod` for the side-by-side with
+//! → ScVal::String → (`data:` → read in place) → `validate_uri` → `ipfs://`
+//! to gateway → HTTP GET → Content-Type branch. See `super::mod` for the side-by-side with
 //! SEP-1, the rationale for source-naming, and the defensive-guard list.
 
 use std::sync::Arc;
@@ -22,6 +22,7 @@ use stellar_xdr::{
 use tracing::{debug, instrument};
 
 use super::errors::{NftTokenUriError, is_endpoint_fault};
+use super::inline_metadata::metadata_from_data_uri;
 use super::validate_uri::validate_uri;
 
 /// Body cap for NFT metadata JSON (typical files <10 KB).
@@ -31,30 +32,17 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CACHE_CAPACITY: u64 = 1024;
 const USER_AGENT: &str = concat!("soroban-block-explorer/", env!("CARGO_PKG_VERSION"));
-/// Default Soroban RPC pool — round-robin + failover-on-transient across all
-/// four (task 0311; a single endpoint hits the per-IP 429 wall under
-/// enrichment bursts, and every Lambda shares one NAT egress IP). Keyless,
-/// in-sync endpoints from the 2026-06-22 box sieve. Lives in code, not env,
-/// for the same reason as [`DEFAULT_IPFS_GATEWAYS`]: one good list every
-/// consumer (worker, API, backfill CLI) gets by construction — previously
-/// only the worker's env carried the pool and the other two silently ran on
-/// the single SDF endpoint (lore-0455). `SOROBAN_RPC_URLS` env overrides for
-/// ad-hoc runs.
-pub(super) const DEFAULT_SOROBAN_RPC_URLS: &[&str] = &[
-    "https://mainnet.sorobanrpc.com",
-    "https://soroban-rpc.mainnet.stellar.gateway.fm/",
-    "https://rpc.ankr.com/stellar_soroban",
-    "https://stellar.api.onfinality.io/public",
-];
-/// Default IPFS gateways, tried in order with failover. Both serve path-style
-/// `/ipfs/<CID>` with HTTP 200 in one hop (no redirect needed; since
-/// lore-0455 the client follows same-registrable-domain https redirects
-/// with a bounded budget, so a trailing-slash `301` no longer loses
-/// content) and are reachable from the prod box
-/// (task 0311 sieve, 2026-06-22). The prior single default
-/// `cloudflare-ipfs.com` was sunset by Cloudflare → dead.
+/// Default IPFS gateways, tried in this order on every request. Unlike the
+/// Soroban RPC pool, which belongs to one network and so has no default
+/// ([`crate::soroban_rpc`]), a gateway serves any network's content. The first
+/// one also becomes the stored address of every `ipfs://` image, which browsers
+/// load directly. `ipfs.io` stopped serving backends in 2026 and
+/// `cloudflare-ipfs.com` was sunset before it. Filebase is first because Pinata
+/// answers slower than the API's 3 s budget for a detail page. Filebase states
+/// its public gateway is for testing and light usage, at 200 requests a minute
+/// (lore-0520).
 pub(super) const DEFAULT_IPFS_GATEWAYS: &[&str] = &[
-    "https://ipfs.io/ipfs/",
+    "https://ipfs.filebase.io/ipfs/",
     "https://gateway.pinata.cloud/ipfs/",
 ];
 
@@ -63,10 +51,9 @@ pub(super) const DEFAULT_IPFS_GATEWAYS: &[&str] = &[
 const TOKEN_URI_FN: &str = "token_uri";
 
 /// SEP-50 contract-level `name()` — the collection name (task 0340). Used as a
-/// FALLBACK only: the OZ NFT name lives in instance storage and is captured by
-/// the parser into `soroban_contract_metadata` (#330) + served via COALESCE
-/// (#331). `name()` covers the ledger-uncovered remainder — hand-rolled
-/// contracts with empty instance storage but a WASM-baked `name()`.
+/// FALLBACK only: the indexer runs `name()` locally into
+/// `soroban_contract_metadata` (task 0620) + served via COALESCE (#331). This
+/// call covers the remainder the indexer does not answer.
 const NAME_FN: &str = "name";
 
 /// Char cap for a fetched collection name — a generous bound that only
@@ -89,7 +76,7 @@ pub struct NftTokenUriFetcher {
     /// RPC endpoint pool — round-robin + failover (task 0311). A single
     /// element = the historical single-RPC behaviour.
     rpc_urls: Arc<Vec<String>>,
-    /// IPFS gateway pool — round-robin + failover for `ipfs://` token_uris.
+    /// IPFS gateway pool — in order, with failover, for `ipfs://` token_uris.
     ipfs_gateways: Arc<Vec<String>>,
     /// Round-robin start cursor — spreads each request's first pick across the
     /// pools so no single endpoint is hammered first (proactive 429 avoidance).
@@ -117,23 +104,18 @@ fn env_list(key: &str) -> Option<Vec<String>> {
 }
 
 impl NftTokenUriFetcher {
-    /// Production constructor. RPC pool from `SOROBAN_RPC_URLS` (comma-sep,
-    /// ad-hoc override) → [`DEFAULT_SOROBAN_RPC_URLS`]; IPFS gateway pool from
+    /// Production constructor. RPC pool from `SOROBAN_RPC_URLS` (required —
+    /// [`crate::soroban_rpc::rpc_urls_from_env`]); IPFS gateway pool from
     /// `IPFS_GATEWAY_BASES` (comma-sep) → [`DEFAULT_IPFS_GATEWAYS`].
-    pub fn new() -> Result<Self, reqwest::Error> {
-        let rpc_urls = env_list("SOROBAN_RPC_URLS").unwrap_or_else(|| {
-            DEFAULT_SOROBAN_RPC_URLS
-                .iter()
-                .map(|s| s.to_string())
-                .collect()
-        });
+    pub fn new() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let rpc_urls = crate::soroban_rpc::rpc_urls_from_env()?;
         let ipfs_gateways = env_list("IPFS_GATEWAY_BASES").unwrap_or_else(|| {
             DEFAULT_IPFS_GATEWAYS
                 .iter()
                 .map(|s| s.to_string())
                 .collect()
         });
-        Self::build(rpc_urls, ipfs_gateways)
+        Ok(Self::build(rpc_urls, ipfs_gateways)?)
     }
 
     /// Test / advanced hook: a single RPC endpoint + the default IPFS gateways.
@@ -343,9 +325,13 @@ async fn fetch_uncached(
         simulate_with_failover(client, rpc_urls, start, contract_id, token_u32).await?;
     let uri = decode_string_result(&result_xdr_b64, TOKEN_URI_FN)?;
 
+    // The metadata is in the string itself: nothing to fetch, so no host to check.
+    if uri.trim_start().to_ascii_lowercase().starts_with("data:") {
+        return metadata_from_data_uri(&uri);
+    }
     validate_uri(&uri)?;
     debug!(uri = %uri, "nft token_uri resolved; fetching metadata");
-    fetch_metadata_with_failover(client, &uri, ipfs_gateways, start).await
+    fetch_metadata_with_failover(client, &uri, ipfs_gateways).await
 }
 
 /// Try each RPC in the pool (round-robin from `start`) until one answers.
@@ -375,7 +361,7 @@ async fn simulate_with_failover(
     Err(last.expect("rpc pool is non-empty, so the loop body ran"))
 }
 
-/// Resolve the `token_uri` value to metadata JSON, rotating IPFS gateways with
+/// Resolve the `token_uri` value to metadata JSON, walking IPFS gateways with
 /// failover. An `ipfs://` URI has one candidate per gateway (content-addressed
 /// → identical bytes); an `https://` URI has a single candidate. Advances only
 /// on endpoint faults; a deterministic content error (unsupported type,
@@ -384,9 +370,8 @@ async fn fetch_metadata_with_failover(
     client: &reqwest::Client,
     uri: &str,
     ipfs_gateways: &[String],
-    start: usize,
 ) -> Result<Value, NftTokenUriError> {
-    let candidates = ipfs_candidate_urls(uri, ipfs_gateways, start);
+    let candidates = ipfs_candidate_urls(uri, ipfs_gateways);
     let mut last: Option<NftTokenUriError> = None;
     for url in &candidates {
         match fetch_one_metadata(client, url).await {
@@ -404,16 +389,14 @@ async fn fetch_metadata_with_failover(
 }
 
 /// Ordered candidate URLs for a validated `token_uri` value. `ipfs://<rest>` →
-/// one URL per gateway (round-robin from `start`); `https://…` → the single
-/// direct URL (a specific host — no rotation).
-fn ipfs_candidate_urls(uri: &str, gateways: &[String], start: usize) -> Vec<String> {
+/// one URL per gateway, in pool order; `https://…` → the single direct URL (a
+/// specific host).
+fn ipfs_candidate_urls(uri: &str, gateways: &[String]) -> Vec<String> {
     match uri.strip_prefix("ipfs://") {
-        Some(rest) if !gateways.is_empty() => {
-            let n = gateways.len();
-            (0..n)
-                .map(|k| format!("{}{rest}", gateways[(start + k) % n]))
-                .collect()
-        }
+        Some(rest) if !gateways.is_empty() => gateways
+            .iter()
+            .map(|gateway| format!("{gateway}{rest}"))
+            .collect(),
         _ => vec![uri.to_owned()],
     }
 }
@@ -689,7 +672,7 @@ fn decode_string_result(xdr_b64: &str, function_name: &str) -> Result<String, Nf
 /// `ipfs://...` → `https://<primary-gateway>/ipfs/...`; HTTPS passes through.
 /// Single-gateway resolution (the primary of [`DEFAULT_IPFS_GATEWAYS`]) for the
 /// `image`-field path in `enrich_and_persist::nft_token_uri`; the `token_uri`
-/// metadata fetch itself rotates the full pool via `fetch_metadata_with_failover`.
+/// metadata fetch itself walks the full pool via `fetch_metadata_with_failover`.
 pub(crate) fn resolve_ipfs_to_https(uri: &str) -> String {
     uri.strip_prefix("ipfs://")
         .map(|rest| format!("{}{rest}", DEFAULT_IPFS_GATEWAYS[0]))

@@ -14,6 +14,11 @@
 //! memos included. It exercises the write path (staging, targeted writer,
 //! RMT collapse), which gate 7a's counts cannot see.
 //!
+//! Expected difference (task 0649): rows written before the Soroban recipient
+//! id was read from the event hold `to_muxed_id = NULL` where the decoder now
+//! gives the id — a Soroban transfer to an `M…` (or `W…`). Such a row differs
+//! until its range is re-ingested.
+//!
 //! What it does not prove: that the decoder is right. Same code on both sides.
 //! That is gate 7c (T11), against ledger state read from the network.
 //!
@@ -184,8 +189,11 @@ fn stage_ledger(cache: &Path, seq: u32) -> Vec<StagedLedger> {
                 nfts: &parsed.nfts,
                 nft_events: &parsed.nft_events,
                 lp_positions: &parsed.lp_positions,
-                contract_metadata_writes: &parsed.contract_metadata_writes,
+                // Metadata comes from running functions against the database
+                // (task 0620), not from the ledger alone.
+                contract_metadata_writes: &[],
                 executable_ref_targets: &parsed.executable_ref_targets,
+                contract_instances: &parsed.contract_instances,
                 soroban_token_balances: &parsed.soroban_token_balances,
                 claimable_balances: &parsed.claimable_balances,
                 pool_family_writes: &parsed.pool_family_writes,

@@ -11,8 +11,10 @@ export interface LedgerBucketStackProps extends cdk.StackProps {
 /**
  * S3 bucket for LedgerCloseMeta XDR files from Galexie and backfill.
  *
- * No lifecycle rules — files retained indefinitely.
- * Lifecycle can be added later if storage costs become a concern.
+ * Files expire after 30 days (ADR 0006, amended by task 0689): the live
+ * readers need only the newest, a restore reads older ones from the public
+ * lake. Galexie's `.config.json` expires too; Galexie writes it again at its
+ * next start.
  *
  * S3 event notification for Ledger Processor Lambda is configured
  * in ComputeStack (task 0099) via fromBucketAttributes import.
@@ -36,8 +38,10 @@ export class LedgerBucketStack extends cdk.Stack {
       encryption: s3.BucketEncryption.S3_MANAGED,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       versioned: false,
+      lifecycleRules: [{ expiration: cdk.Duration.days(30) }],
       // Retention is independent of the (now-fixed) encryption choice:
-      // production keeps its data, ephemeral envs auto-clean on teardown.
+      // production's bucket outlives a stack teardown, ephemeral envs'
+      // buckets are emptied and deleted with it.
       removalPolicy: config.kmsEncryption
         ? cdk.RemovalPolicy.RETAIN
         : cdk.RemovalPolicy.DESTROY,

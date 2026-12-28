@@ -5,9 +5,8 @@
 //!
 //! Task 0241 — PG → CH hard swap.
 
-mod handler;
+use indexer::handler;
 
-use aws_sdk_cloudwatch::Client as CloudWatchClient;
 use aws_sdk_s3::Client as S3Client;
 use aws_sdk_sqs::Client as SqsClient;
 use lambda_runtime::{Error, service_fn};
@@ -56,10 +55,10 @@ async fn main() -> Result<(), Error> {
             // structured CW entry tagged with which secret / domain
             // was attempted, instrumentable via CW Logs Insights.
             // `alarm` is a machine contract shared with the
-            // `indexer-ch-write-failures` metric filter — see the
+            // `indexer-failures` metric filter — see the
             // matching comment in `handler/mod.rs::handler`.
             tracing::error!(
-                alarm = "ch_write_failure",
+                alarm = "indexer_failure",
                 cause = "mtls_init",
                 env_name = %env_name,
                 ch_domain = %ch_domain,
@@ -73,7 +72,6 @@ async fn main() -> Result<(), Error> {
     info!("mTLS ClickHouse client ready");
 
     let aws_config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let cw_client = CloudWatchClient::new(&aws_config);
     let sqs_client = SqsClient::new(&aws_config);
 
     let enrichment_publisher =
@@ -113,16 +111,18 @@ async fn main() -> Result<(), Error> {
         (S3Client::new(&aws_config), String::new(), None)
     };
 
-    let state = handler::HandlerState {
+    let state = handler::reconcile::HandlerState {
         s3_client,
         bucket,
         key_prefix,
-        cw_client,
         ch_client,
         enrichment_publisher,
         // Task 0283 live G9 — fresh per cold start; warms across invocations.
         classification_cache: domain::ClassificationCache::new(),
         pacer,
+        lag: handler::ingestion_lag::LagSink::Emf,
+        // Never set: the sender is dropped, the value stays `false`.
+        stop: tokio::sync::watch::channel(false).1,
     };
 
     info!("indexer ready — starting Lambda runtime");

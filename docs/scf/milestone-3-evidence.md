@@ -181,6 +181,13 @@ _Figure — the production dashboard: ingestion and API health on a single pane.
 
 _Figure — production alarms, captured 2026-07-25. The API 5XX-rate, Galexie ingestion-lag, ledger-processor error-rate and ClickHouse-write alarms are in OK state. `prices-` entries belong to a separate project in the same AWS account. One alarm is raised — `production-enrichment-dlq-depth`, which fires whenever the metadata-enrichment queue is non-empty. That queue retries two cosmetic fields, an icon URL and a display name, against sources the asset issuer controls; **97 % of assets carry them** and the rest have no reachable source. No chain data is involved, and no metric reported in § AC6 depends on it._
 
+_Note added 2026-12-02: the alarm names above are as captured.
+`production-indexer-ch-write-failures` was replaced by
+`production-indexer-failures` on 2026-11-12. When tasks 0672 and 0674 reach
+production, `production-galexie-ingestion-lag` and
+`production-ledger-processor-error-rate` are removed, and
+`production-ingestion-stall` covers both._
+
 ### AC4 - Load-test report
 
 **Status: partially met — error rate met with a ~100× margin; p95 not met.**

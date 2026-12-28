@@ -16,6 +16,7 @@ import { validateConfig, type EnvironmentConfig } from '../lib/types.js';
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const testnet = require('../../envs/testnet.json') as EnvironmentConfig;
+const production = require('../../envs/production.json') as EnvironmentConfig;
 
 type Resource = { Type: string; Properties: Record<string, unknown> };
 type Templates = Record<string, Record<string, Resource>>;
@@ -30,7 +31,7 @@ function synth(config: EnvironmentConfig): Templates {
   createApp({ config, cargoWorkspacePath: resolve(here, '../../..') });
   const templates: Templates = {};
   for (const file of readdirSync(out)) {
-    const match = /^Explorer-testnet-(\w+)\.template\.json$/.exec(file);
+    const match = /^Explorer-[a-z]+-(\w+)\.template\.json$/.exec(file);
     if (match?.[1]) {
       templates[match[1]] = JSON.parse(readFileSync(join(out, file), 'utf8'))
         .Resources as Record<string, Resource>;
@@ -95,6 +96,32 @@ describe('testnet environment', () => {
     );
   });
 
+  it.each([testnet, production])(
+    'gives only the $envName API the production verifier service (task 0688)',
+    (config) => {
+      const withVerifier = ofType(
+        'Compute',
+        'AWS::Lambda::Function',
+        synth(config)
+      )
+        .map((f) => ({
+          name: f.Properties['FunctionName'],
+          url: (
+            f.Properties['Environment'] as
+              | { Variables: Record<string, string> }
+              | undefined
+          )?.Variables['SOURCE_VERIFICATION_API_URL'],
+        }))
+        .filter((f) => f.url !== undefined);
+      expect(withVerifier).toEqual([
+        {
+          name: `${config.envName}-soroban-explorer-api`,
+          url: 'https://sv.blocksmith.co/api/query/v1',
+        },
+      ]);
+    }
+  );
+
   it('paused: no queue consumer, no keepalive', () => {
     expect(ingestConsumers(paused)).toHaveLength(0);
     const [keepalive] = ofType('Compute', 'AWS::Scheduler::Schedule', paused);
@@ -125,9 +152,112 @@ describe('testnet environment', () => {
     expect(ofType('CloudWatch', 'AWS::CE::AnomalyMonitor')).toHaveLength(0);
   });
 
+  // Tasks 0674 and 0672: the stall alarm is the one ingestion alarm in both
+  // environments, the alarms that paged on healthy ingestion or could not
+  // fire are gone, and Galexie's memory is a panel, not an alarm.
+  it('gives both environments the same stall alarm and none of the removed ones', () => {
+    const prod = synth(production);
+    const alarms = (from: Templates) =>
+      ofType('CloudWatch', 'AWS::CloudWatch::Alarm', from);
+    const named = (from: Templates, name: string) =>
+      alarms(from).find((a) => a.Properties['AlarmName'] === name);
+    for (const [env, from] of [
+      ['testnet', templates],
+      ['production', prod],
+    ] as const) {
+      const stall = named(from, `${env}-ingestion-stall`);
+      expect(stall?.Properties).toMatchObject({
+        MetricName: 'IngestionLagSeconds',
+        Statistic: 'Maximum',
+        Period: 60,
+        Threshold: 60,
+        EvaluationPeriods: 3,
+        DatapointsToAlarm: 3,
+        TreatMissingData: 'breaching',
+      });
+      // Every alarm pages and recovers in Slack: one alarm losing its
+      // actions would go silent with nothing else noticing.
+      for (const alarm of alarms(from)) {
+        expect(alarm.Properties['AlarmActions']).toEqual([
+          { Ref: expect.stringMatching(/^AlarmTopic/) },
+        ]);
+        expect(alarm.Properties['OKActions']).toEqual(
+          alarm.Properties['AlarmActions']
+        );
+      }
+      const names = alarms(from).map((a) => a.Properties['AlarmName']);
+      for (const gone of [
+        'galexie-ingestion-lag',
+        'ingestion-backlog-age',
+        'ledger-processor-error-rate',
+        'galexie-memory',
+      ]) {
+        expect(names).not.toContain(`${env}-${gone}`);
+      }
+      const worker = named(from, `${env}-enrichment-worker-error-rate`);
+      expect(worker?.Properties).toMatchObject({
+        Namespace: 'AWS/Lambda',
+        MetricName: 'Errors',
+        Threshold: 0,
+      });
+      expect(worker?.Properties['Metrics']).toBeUndefined();
+    }
+    // Task 0673: no disk alarm, and Container Insights off, set explicitly.
+    expect(named(prod, 'production-galexie-ephemeral-storage')).toBeUndefined();
+    const [cluster] = ofType('Ingestion', 'AWS::ECS::Cluster', prod);
+    expect(cluster?.Properties['ClusterSettings']).toEqual([
+      { Name: 'containerInsights', Value: 'disabled' },
+    ]);
+    const dashboard = (from: Templates) =>
+      JSON.stringify(ofType('CloudWatch', 'AWS::CloudWatch::Dashboard', from));
+    expect(dashboard(prod)).toContain('MemoryUtilization');
+    expect(dashboard(templates)).not.toContain('MemoryUtilization');
+  });
+
+  // The indexer wakes itself through its own queue; AWS's loop guard would
+  // drop every 17th hop of that chain, so it is off for this function only
+  // and a runaway alarm takes its place.
+  it('lets the self-paced indexer loop, and alarms if its wake-ups multiply', () => {
+    const indexer = ofType('Compute', 'AWS::Lambda::Function', resumed).find(
+      (f) => f.Properties['FunctionName'] === 'testnet-soroban-explorer-indexer'
+    );
+    expect(indexer?.Properties['RecursiveLoop']).toBe('Allow');
+    const others = ofType('Compute', 'AWS::Lambda::Function', resumed).filter(
+      (f) => f !== indexer
+    );
+    for (const f of others) {
+      expect(f.Properties['RecursiveLoop']).toBeUndefined();
+    }
+    const names = ofType('CloudWatch', 'AWS::CloudWatch::Alarm').map(
+      (a) => a.Properties['AlarmName']
+    );
+    expect(names).toContain('testnet-indexer-runaway-wakeups');
+  });
+
   it('refuses a lake folder next to an own ledger bucket', () => {
     expect(() =>
       validateConfig({ ...testnet, ledgerSource: 'galexie' })
     ).toThrow(/publicArchivePrefix is read only with ledgerSource/);
+  });
+});
+
+// One failed reconcile on testnet (2026-11-03) also paged production: a metric
+// filter's metric carries no dimension, so a shared name is one shared series.
+describe('terminal indexer failure metric', () => {
+  const namespaceOf = (from: Templates): string => {
+    const filter = Object.values(from['CloudWatch'] ?? {}).find(
+      (r) =>
+        r.Type === 'AWS::Logs::MetricFilter' &&
+        JSON.stringify(r.Properties).includes('indexer_failure')
+    );
+    if (!filter) throw new Error('no indexer_failure metric filter');
+    const [transformation] = filter.Properties['MetricTransformations'] as {
+      MetricNamespace: string;
+    }[];
+    return transformation?.MetricNamespace ?? '';
+  };
+
+  it('is a separate series on each network', () => {
+    expect(namespaceOf(templates)).not.toBe(namespaceOf(synth(production)));
   });
 });

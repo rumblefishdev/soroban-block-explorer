@@ -76,17 +76,15 @@ pub async fn list_transactions(
         Ok(maybe) => maybe.map(|t| t as i16),
         Err(resp) => return resp,
     };
-    if let Err(resp) = filters::strkey_opt(
-        params.filter_source_account.as_deref(),
-        'G',
-        "source_account",
-    ) {
-        return resp;
-    }
-    if let Err(resp) = filters::strkey_opt(params.filter_contract_id.as_deref(), 'C', "contract_id")
-    {
-        return resp;
-    }
+    let filter_source_account =
+        match filters::account_id_opt(params.filter_source_account.as_deref()) {
+            Ok(id) => id,
+            Err(resp) => return resp,
+        };
+    let filter_contract_id = match filters::contract_id_opt(params.filter_contract_id.as_deref()) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
 
     // Conditional GET on the LIVE first page only (task 0292): the list is
     // always newest-first, so with no cursor its content is a pure function of
@@ -111,8 +109,8 @@ pub async fn list_transactions(
     let resolved = ResolvedListParams {
         limit: i64::from(pagination.limit),
         cursor: pagination.cursor,
-        source_account: params.filter_source_account,
-        contract_id: params.filter_contract_id,
+        source_account: filter_source_account,
+        contract_id: filter_contract_id,
         op_type,
     };
 
@@ -324,14 +322,31 @@ pub async fn get_transaction(State(state): State<AppState>, Path(hash): Path<Str
     // Finalized tx + full heavy overlay → immutable per Stellar consensus.
     // Degraded response (heavy unavailable) gets short TTL so a retry can
     // pick up the archive sooner.
+    let parse_error = light.parse_error;
     let body = merge_e3_response(light, heavy);
     let cache_value = if body.heavy_fields_status == HeavyFieldsStatus::Ok {
         cache_control::LONG
     } else {
         cache_control::SHORT
     };
+    let degraded = body.heavy_fields_status != HeavyFieldsStatus::Ok;
     let mut resp = Json(body).into_response();
     cache_control::attach(&mut resp, cache_value);
+    // For the paid twin only (task 0682); never sent. A `parse_error` row never
+    // gets its archive part, so it is no data, not an outage: a `5xx` here
+    // would let any caller fire the 5xx alarm at will.
+    if degraded {
+        let (status, code) = if parse_error {
+            (axum::http::StatusCode::NOT_FOUND, errors::NO_DATA)
+        } else {
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                errors::HEAVY_UNAVAILABLE,
+            )
+        };
+        resp.extensions_mut()
+            .insert(crate::x402::Nothing(status, code));
+    }
     resp
 }
 

@@ -19,14 +19,10 @@ diff-production: build
 # Deploying --all ships EVERY pending delta, including changes parked by
 # other tasks: 0312's undeployed CloudflareBootstrap slim-down sat in
 # production for weeks, and any unrelated `make deploy-production` would
-# have shipped it silently as a stowaway. So: show the full diff first,
-# then require a literal "yes". Non-interactive bypass: FORCE=1.
+# have shipped it silently as a stowaway. So the full diff is printed first,
+# into the same output as the deploy; it does not wait for confirmation.
 deploy-production: build
 	pnpm exec cdk --app "$(PRODUCTION_APP)" diff --strict
-	@if [ "$(FORCE)" != "1" ]; then \
-		printf '\nThe deploy is --all: EVERY delta above ships now, parked or not.\nType yes to continue: '; \
-		read ans; [ "$$ans" = "yes" ] || { echo "aborted — nothing deployed"; exit 1; }; \
-	fi
 	pnpm exec cdk --app "$(PRODUCTION_APP)" deploy --all --require-approval broadening
 
 destroy-production: build
@@ -80,35 +76,14 @@ deploy-production-cloudwatch: build
 destroy-production-cloudwatch: build
 	pnpm exec cdk --app "$(PRODUCTION_APP)" destroy Explorer-production-CloudWatch --force
 
-synth-production-hetzner-dns: build
-	pnpm exec cdk --app "$(PRODUCTION_APP)" synth Explorer-production-HetznerDns
-
-diff-production-hetzner-dns: build
-	pnpm exec cdk --app "$(PRODUCTION_APP)" diff Explorer-production-HetznerDns
-
-deploy-production-hetzner-dns: build
-	pnpm exec cdk --app "$(PRODUCTION_APP)" deploy Explorer-production-HetznerDns --require-approval broadening
-
-destroy-production-hetzner-dns: build
-	pnpm exec cdk --app "$(PRODUCTION_APP)" destroy Explorer-production-HetznerDns --force
-
-# --- Cloudflare bootstrap (TF-state bucket for infra/cloudflare/) ---
-# Requires "provisionCloudflareBootstrap": true in envs/production.json.
-
-deploy-production-cloudflare-bootstrap: build
-	pnpm exec cdk --app "$(PRODUCTION_APP)" deploy Explorer-production-CloudflareBootstrap --require-approval broadening
-
-destroy-production-cloudflare-bootstrap: build
-	pnpm exec cdk --app "$(PRODUCTION_APP)" destroy Explorer-production-CloudflareBootstrap --force
-
 # --- Frontend SPA (build + S3 sync + CloudFront invalidation) ---
 # Requires Explorer-production-Delivery already deployed (make deploy-production-delivery).
-# VITE_API_BASE_URL is baked from cloudflareApiDomainName — the SPA calls the API
-# through the Cloudflare-fronted host (task 0277), NOT the legacy apiDomainName.
+# VITE_API_BASE_URL is baked from sorobanscanApiDomainName — the SPA calls the API
+# through its Cloudflare-fronted host (tasks 0277, 0662), NOT the legacy apiDomainName.
 
 build-production-web:
 	cd .. && VITE_STELLAR_NETWORK=mainnet \
-		VITE_API_BASE_URL=https://$$(jq -r '.cloudflareApiDomainName' infra/envs/production.json) \
+		VITE_API_BASE_URL=https://$$(jq -r '.sorobanscanApiDomainName' infra/envs/production.json) \
 		VITE_TURNSTILE_SITE_KEY=$$(jq -r '.turnstileSiteKey // ""' infra/envs/production.json) \
 		pnpm nx build @rumblefish/soroban-block-explorer-web
 	@cd .. && KEY=$$(jq -r '.turnstileSiteKey // ""' infra/envs/production.json); \
@@ -148,7 +123,7 @@ deploy-production-web: build-production-web
 # --- Testnet (task 0553) ---
 # Same recipes as production against envs/testnet.json. The SPA calls the
 # API through its Cloudflare host, so build-testnet-web needs
-# enableCloudflareApiDomain=true there first.
+# sorobanscanApiDomainName there first.
 
 synth-testnet: build
 	pnpm exec cdk --app "$(TESTNET_APP)" synth
@@ -158,15 +133,11 @@ diff-testnet: build
 
 deploy-testnet: build
 	pnpm exec cdk --app "$(TESTNET_APP)" diff --strict
-	@if [ "$(FORCE)" != "1" ]; then \
-		printf '\nThe deploy is --all: EVERY delta above ships now, parked or not.\nType yes to continue: '; \
-		read ans; [ "$$ans" = "yes" ] || { echo "aborted — nothing deployed"; exit 1; }; \
-	fi
 	pnpm exec cdk --app "$(TESTNET_APP)" deploy --all --require-approval broadening
 
 build-testnet-web:
 	cd .. && VITE_STELLAR_NETWORK=testnet \
-		VITE_API_BASE_URL=https://$$(jq -r '.cloudflareApiDomainName' infra/envs/testnet.json) \
+		VITE_API_BASE_URL=https://$$(jq -r '.sorobanscanApiDomainName' infra/envs/testnet.json) \
 		VITE_TURNSTILE_SITE_KEY=$$(jq -r '.turnstileSiteKey // ""' infra/envs/testnet.json) \
 		pnpm nx build @rumblefish/soroban-block-explorer-web
 	@cd .. && KEY=$$(jq -r '.turnstileSiteKey // ""' infra/envs/testnet.json); \

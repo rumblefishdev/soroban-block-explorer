@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! # 1. API against prod CH (this binary)
-//! cargo run -p api --bin local
+//! SOROBAN_RPC_URLS=https://mainnet.sorobanrpc.com cargo run -p api --bin local
 //!
 //! # 2. point the SPA's dev proxy at it — web/.env.development.local
 //! #    (gitignored; DEV_API_KEY is only needed for the prod-API target)
@@ -25,10 +25,15 @@
 //! CORS) and Vite forwards `/v1` here. Both local pieces are machine-scoped
 //! and deliberately untracked — nothing to commit to run this.
 //!
-//! Env (all optional):
+//! Env, required:
+//! - `SOROBAN_RPC_URLS` — comma-separated Soroban RPC endpoints of the
+//!   network the ClickHouse holds (production's list: `sorobanRpcUrls` in
+//!   `infra/envs/production.json`)
+//!
+//! Env, optional:
 //! - `LOCAL_MTLS_DIR` — dir with `<user>.crt`, `<user>.key`, `ca.crt`
 //!   (default `infra-hetzner/ca/out/$USER`)
-//! - `LOCAL_CH_DOMAIN` — Caddy mTLS host (default `ch.sorobanscan.rumblefish.dev`)
+//! - `LOCAL_CH_DOMAIN` — Caddy mTLS host (default `ch.sorobanscan.com`)
 //! - `LOCAL_PORT` — listen port (default 9100)
 
 use api::runtime_enrichment::RuntimeEnrichment;
@@ -47,8 +52,7 @@ async fn main() {
     let user = std::env::var("USER").unwrap_or_else(|_| "dev".into());
     let mtls_dir =
         std::env::var("LOCAL_MTLS_DIR").unwrap_or_else(|_| format!("infra-hetzner/ca/out/{user}"));
-    let domain =
-        std::env::var("LOCAL_CH_DOMAIN").unwrap_or_else(|_| "ch.sorobanscan.rumblefish.dev".into());
+    let domain = std::env::var("LOCAL_CH_DOMAIN").unwrap_or_else(|_| "ch.sorobanscan.com".into());
     let port: u16 = std::env::var("LOCAL_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -79,9 +83,15 @@ async fn main() {
         stellar_archive: StellarArchiveFetcher::new(aws_sdk_s3::Client::new(&aws_config)),
         sep1: Sep1Fetcher::new().expect("failed to build SEP-1 fetcher"),
         nft_token_uri: api::runtime_enrichment::nft_token_uri::NftTokenUriFetcher::new()
-            .expect("failed to build NFT token_uri fetcher"),
+            .unwrap_or_else(|e| panic!("failed to build NFT token_uri fetcher: {e}")),
         wasm_code: api::runtime_enrichment::wasm_code::WasmCodeFetcher::new()
-            .expect("failed to build wasm-code RPC client"),
+            .unwrap_or_else(|e| panic!("failed to build wasm-code RPC client: {e}")),
+        account_sponsors: api::runtime_enrichment::account_sponsors::AccountSponsorsFetcher::new()
+            .unwrap_or_else(|e| panic!("failed to build account sponsors RPC client: {e}")),
+        // Set on both networks (task 0688); unset, as in a local run,
+        // `/verification` answers `unavailable`.
+        source_verification: api::runtime_enrichment::source_verification::fetcher_from_env()
+            .unwrap_or_else(|e| panic!("failed to build source verification HTTP client: {e}")),
     };
 
     let passphrase = std::env::var("STELLAR_NETWORK_PASSPHRASE")

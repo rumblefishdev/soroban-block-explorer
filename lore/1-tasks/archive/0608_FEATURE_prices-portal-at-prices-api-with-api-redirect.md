@@ -54,7 +54,7 @@ every old URL — `/api…`, and `/pricing-api…` from the first attempt — an
 `301` to the same path under `/prices-api`, query string kept, so no link
 already shared breaks.
 
-## Stan teraz
+## Current state
 
 - Done: `/prices-api/` live on production since 2026-10-02 ~10:55 UTC;
   `/api…` and `/pricing-api…` answer `301` there, query string kept.

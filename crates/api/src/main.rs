@@ -16,6 +16,7 @@ mod ops;
 mod search;
 pub mod state;
 mod transactions;
+mod x402;
 // Runtime details enrichment — S3 archive reread + HTTP stellar.toml fetch.
 // stellar_archive submodule drives E3 (`/transactions/:hash`) and E14
 // (`/contracts/:id/events`); sep1 submodule drives E9 (`/assets/:id`).
@@ -48,7 +49,7 @@ fn app(config: &AppConfig, state: AppState) -> Router {
     // then stamp the runtime `servers` block (resolved from
     // AppConfig.base_url) onto the registered spec.
     let (router, mut spec) = openapi::register_routes()
-        .with_state(state)
+        .with_state(state.clone())
         .split_for_parts();
     spec.servers = Some(vec![utoipa::openapi::server::Server::new(&config.base_url)]);
 
@@ -78,8 +79,8 @@ fn app(config: &AppConfig, state: AppState) -> Router {
         router
     };
 
-    // ── Access layer (task 0277 paid-API; docs/paid-api/plan-platne-api.md):
-    // free tier via Turnstile → session JWT, paid tier via X-API-Key. Built only
+    // ── Access layer (task 0277 paid-API): free tier via Turnstile → session
+    // cookie (task 0677), paid tier via X-API-Key. Built only
     // when ARMED (jwt_secret set) so it deploys "dark"; sits INSIDE the edge-secret
     // lock (which runs first), so only Cloudflare traffic reaches the auth gate.
     let auth_config = config
@@ -94,15 +95,17 @@ fn app(config: &AppConfig, state: AppState) -> Router {
             api_keys: std::sync::Arc::new(config.api_keys.clone()),
         });
 
-    // `/auth/session` — verify a Turnstile token, mint a free-tier session JWT.
+    // `/auth/session` — verify a Turnstile token, set the free-tier session cookie.
     // Exempt from the gate (it is called precisely to OBTAIN a session).
     let router = match auth_config.clone() {
         Some(a) => router.route(
             "/auth/session",
-            post(move |body: Json<auth::SessionRequest>| {
-                let a = a.clone();
-                async move { auth::session(a, body).await }
-            }),
+            post(
+                move |headers: axum::http::HeaderMap, body: Json<auth::SessionRequest>| {
+                    let a = a.clone();
+                    async move { auth::session(a, headers, body).await }
+                },
+            ),
         ),
         None => router,
     };
@@ -112,6 +115,11 @@ fn app(config: &AppConfig, state: AppState) -> Router {
         Some(a) => router.layer(axum::middleware::from_fn_with_state(a, auth::require_auth)),
         None => router,
     };
+
+    // The paid routes (task 0682), when `X402_PAY_TO` is set. Added AFTER the
+    // auth gate's layer, so they ask for no key and no session, and BEFORE the
+    // edge lock's, so a buyer still has to come through Cloudflare.
+    let router = x402::mount(router, config, state);
 
     // Origin lock (task 0277 Step 2, ADR 0048): reject any request that did NOT
     // arrive through the Cloudflare edge — i.e. that carries no matching
@@ -132,24 +140,32 @@ fn app(config: &AppConfig, state: AppState) -> Router {
     // here and must carry `Access-Control-Allow-Origin` themselves or the browser
     // blocks the read. Outermost so even 401/403 responses get the header.
     // `None` (CORS_ALLOW_ORIGIN unset) = no CORS layer (same-origin/non-browser).
-    match config
+    // A comma-separated list serves the SPA on its old and new hosts at once
+    // (task 0663): the response echoes the request's origin when it is listed.
+    // Credentials allowed: the session is a cookie the SPA sends with every
+    // read (task 0677); the browser drops a credentialed response without it.
+    let origins: Vec<axum::http::HeaderValue> = config
         .cors_allow_origin
         .as_deref()
-        .and_then(|o| axum::http::HeaderValue::from_str(o).ok())
-    {
-        Some(origin) => router.layer(
-            tower_http::cors::CorsLayer::new()
-                .allow_origin(origin)
-                .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
-                .allow_headers([
-                    axum::http::header::AUTHORIZATION,
-                    axum::http::header::CONTENT_TYPE,
-                    axum::http::header::ACCEPT,
-                    axum::http::HeaderName::from_static("x-api-key"),
-                ]),
-        ),
-        None => router,
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|o| axum::http::HeaderValue::from_str(o.trim()).ok())
+        .filter(|o| !o.is_empty())
+        .collect();
+    if origins.is_empty() {
+        return router;
     }
+    router.layer(
+        tower_http::cors::CorsLayer::new()
+            .allow_origin(tower_http::cors::AllowOrigin::list(origins))
+            .allow_credentials(true)
+            .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
+            .allow_headers([
+                axum::http::header::CONTENT_TYPE,
+                axum::http::header::ACCEPT,
+                axum::http::HeaderName::from_static("x-api-key"),
+            ]),
+    )
 }
 
 #[cfg(feature = "swagger-ui")]
@@ -174,13 +190,13 @@ async fn main() {
         .json()
         .init();
 
-    let config = AppConfig::from_env();
+    let mut config = AppConfig::from_env();
     tracing::info!("api cold start");
 
-    // Overlap the two independent cold-start network fetches: the mTLS bundle
-    // fetch from the Secrets Lambda Extension and the AWS SDK config load. Both
-    // are tens to hundreds of milliseconds; running them sequentially would
-    // double the cold-start budget.
+    // Overlap the independent cold-start network fetches: the mTLS bundle and
+    // the x402 facilitator key from the Secrets Lambda Extension, and the AWS
+    // SDK config load. Each is tens to hundreds of milliseconds; running them
+    // sequentially would add up the cold-start budget.
     let database = db_clickhouse::database_from_env();
     let ch_fut = db_clickhouse::mtls::client_from_lambda_env(&database);
     let aws_config_fut = aws_config::defaults(aws_config::BehaviorVersion::latest())
@@ -190,7 +206,12 @@ async fn main() {
         ))
         .timeout_config(runtime_enrichment::stellar_archive::default_timeout_config())
         .load();
-    let (ch, aws_config) = tokio::join!(ch_fut, aws_config_fut);
+    let x402_fut = x402::with_key_from_secret(
+        config.x402.take(),
+        std::env::var("X402_API_KEY_SECRET_NAME").ok(),
+    );
+    let (ch, aws_config, x402) = tokio::join!(ch_fut, aws_config_fut, x402_fut);
+    config.x402 = x402;
     let ch = ch.expect("failed to build mTLS ClickHouse client");
 
     let s3_client = aws_sdk_s3::Client::new(&aws_config);
@@ -198,9 +219,15 @@ async fn main() {
         stellar_archive: StellarArchiveFetcher::new(s3_client),
         sep1: Sep1Fetcher::new().expect("failed to build SEP-1 stellar.toml HTTP client"),
         nft_token_uri: runtime_enrichment::nft_token_uri::NftTokenUriFetcher::new()
-            .expect("failed to build NFT token_uri HTTP client"),
+            .unwrap_or_else(|e| panic!("failed to build NFT token_uri HTTP client: {e}")),
         wasm_code: runtime_enrichment::wasm_code::WasmCodeFetcher::new()
-            .expect("failed to build wasm-code RPC client"),
+            .unwrap_or_else(|e| panic!("failed to build wasm-code RPC client: {e}")),
+        account_sponsors: runtime_enrichment::account_sponsors::AccountSponsorsFetcher::new()
+            .unwrap_or_else(|e| panic!("failed to build account sponsors RPC client: {e}")),
+        // Set on both networks (task 0688); unset, as in a local run,
+        // `/verification` answers `unavailable`.
+        source_verification: runtime_enrichment::source_verification::fetcher_from_env()
+            .unwrap_or_else(|e| panic!("failed to build source verification HTTP client: {e}")),
     };
 
     let raw_passphrase = std::env::var("STELLAR_NETWORK_PASSPHRASE").unwrap_or_else(|_| {

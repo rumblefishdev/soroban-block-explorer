@@ -124,13 +124,17 @@ The backend implementation direction implied by the current design is:
   `libs/api-types` codegen pipeline (task 0096). A secondary `extract_openapi`
   binary in the `api` crate dumps the spec at build time, so codegen does not
   require booting the Lambda. The spec also declares the access-layer security
-  schemes (task 0277/0287) — `api_key` (`x-api-key` header, paid tier) and
-  `bearer_jwt` (free-tier session JWT) — as a global OR requirement, so Swagger
-  UI renders an "Authorize" dialog and "Try it out" can reach the gated `/v1`
-  surface; `/health` and `POST /auth/session` opt out with an empty per-path
-  requirement. `/auth/session` is listed in `ApiDoc`'s `paths(...)` rather than
+  scheme (task 0277/0287) `api_key` (`x-api-key` header, paid tier) as a
+  global requirement, so Swagger UI renders an "Authorize" dialog and "Try it
+  out" can reach the gated `/v1` surface; `/health` and `POST /auth/session`
+  opt out with an empty per-path requirement. The free tier's session is the
+  HttpOnly cookie `__Host-session` that `POST /auth/session` sets (204,
+  `SameSite=Strict`, 15 min, task 0677); Swagger cannot set it, so it is no
+  scheme in the spec. The gate reads only that cookie or `x-api-key`; it logs
+  one `session minted` / `session rejected` line each, with `cookie_present`. `/auth/session` is listed in `ApiDoc`'s `paths(...)` rather than
   `register_routes`, because it is mounted only when the auth layer is armed and
-  the spec must describe it either way (task 0510).
+  the spec must describe it either way (task 0510). The paid x402 routes
+  (§6.3) are outside the gate and outside the spec.
 - **AWS Lambda** for serverless compute and on-demand scaling (via cargo-lambda)
 - **API Gateway** for public HTTP ingress, throttling, request validation, and response
   caching
@@ -194,6 +198,14 @@ The backend serves data from the block explorer's own database, adding:
     a 24 h LRU cache (1024 entries) keyed by lowercase home_domain. Currently
     consumed only by `GET /v1/assets/{id}`; future detail endpoints
     (accounts, etc.) will reuse the same fetcher
+  - **`runtime_enrichment::source_verification`** — reads a verifier
+    aggregator's Query API for the contract page's Verified Code tab
+    (task 0639). Configured per network by
+    `SOURCE_VERIFICATION_API_URL` (both networks read the same service,
+    task 0688); unset, the client does not exist. 2 s connect, 5 s per
+    call, body capped at 1 MB, no redirects. It never downloads a source
+    archive: it only names one, on the verifier's own host. Failures are
+    errors the handler reports, not empty results.
   - **`runtime_enrichment::nft_token_uri`** — drives the detail-only
     `metadata` field on `GET /v1/nfts/:id` (task 0195 §2d). Per ADR 0043
     detail-only carve-out — the `nfts.metadata` JSONB column was dropped
@@ -332,24 +344,42 @@ filter, and had to be corrected — the exception looked like the rule.
 
 ### 6.3 Endpoint Inventory
 
-| Resource        | Endpoint(s)                                                                                                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Network         | `GET /network/stats`                                                                                                                                                                                                |
-| Transactions    | `GET /transactions`, `GET /transactions/:hash`                                                                                                                                                                      |
-| Ledgers         | `GET /ledgers`, `GET /ledgers/:sequence`                                                                                                                                                                            |
-| Accounts        | `GET /accounts`, `GET /accounts/:account_id`, `GET /accounts/:account_id/transactions`                                                                                                                              |
-| Assets          | `GET /assets`, `GET /assets/:id`, `GET /assets/:id/transactions`                                                                                                                                                    |
-| Contracts       | `GET /contracts`, `GET /contracts/:contract_id`, `GET /contracts/:contract_id/interface`, `GET /contracts/:contract_id/decompiled`, `GET /contracts/:contract_id/invocations`, `GET /contracts/:contract_id/events` |
-| NFTs            | `GET /nfts`, `GET /nfts/:id`, `GET /nfts/:id/transfers`                                                                                                                                                             |
-| Liquidity Pools | `GET /liquidity-pools`, `GET /liquidity-pools/:id`, `GET /liquidity-pools/:id/activity`, `GET /liquidity-pools/:id/chart`, `GET /liquidity-pools/:id/participants`                                                  |
-| Search          | `GET /search?q=&type=transaction,contract,asset,account,nft,pool&limit=10`                                                                                                                                          |
+| Resource        | Endpoint(s)                                                                                                                                                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Network         | `GET /network/stats`                                                                                                                                                                                                                                            |
+| Transactions    | `GET /transactions`, `GET /transactions/:hash`                                                                                                                                                                                                                  |
+| Ledgers         | `GET /ledgers`, `GET /ledgers/:sequence`                                                                                                                                                                                                                        |
+| Accounts        | `GET /accounts`, `GET /accounts/:account_id`, `GET /accounts/:account_id/transactions`                                                                                                                                                                          |
+| Assets          | `GET /assets`, `GET /assets/:id`, `GET /assets/:id/transactions`                                                                                                                                                                                                |
+| Contracts       | `GET /contracts`, `GET /contracts/:contract_id`, `GET /contracts/:contract_id/interface`, `GET /contracts/:contract_id/decompiled`, `GET /contracts/:contract_id/verification`, `GET /contracts/:contract_id/invocations`, `GET /contracts/:contract_id/events` |
+| NFTs            | `GET /nfts`, `GET /nfts/:id`, `GET /nfts/:id/transfers`                                                                                                                                                                                                         |
+| Liquidity Pools | `GET /liquidity-pools`, `GET /liquidity-pools/:id`, `GET /liquidity-pools/:id/activity`, `GET /liquidity-pools/:id/chart`, `GET /liquidity-pools/:id/participants`                                                                                              |
+| Search          | `GET /search?q=&type=transaction,contract,asset,account,nft,pool&limit=10`                                                                                                                                                                                      |
+
+Paid twins (tasks 0682, 0701), on both networks: `GET /x402/v1/transactions/:hash`,
+`GET /x402/v1/contracts/:contract_id/events` and
+`GET /x402/v1/contracts/:contract_id/interface` run the keyed handler behind the
+`stellar-x402` crate's payment layer. They ask for no key and no session (they
+are added after the auth gate's layer, `x402::mount`) and stay behind the edge
+lock. Without a payment they answer `402` with the terms; an answer with nothing
+in it is an error that is not settled (`404 no_data`, `503 heavy_unavailable`).
+They are not in the OpenAPI document: a buyer reads the terms from the `402`
+and the stellar-x402 catalog. They exist only with `X402_PAY_TO` set for the
+network the deployment indexes. The facilitator's `/verify` and `/settle` get
+our API key as `Authorization: Bearer`. The Lambda reads it at cold start from
+the secret `X402_API_KEY_SECRET_NAME` names (a local run takes `X402_API_KEY`).
+A failed read is logged as an error and payments go without a key; the rest of
+the API is not affected.
 
 ### 6.4 Resource Details
 
 #### Network
 
 **`GET /network/stats`** - Chain overview: current ledger sequence, TPS, total accounts,
-total contracts.
+total contracts. `tps` is operations per second over the ledgers closed in the 60 s
+before the head ledger closed, including the operations of failed transactions (task
+0669). The window's first ledger is left out of the sum, because its operations predate
+the measured span.
 
 This endpoint exists to support top-level explorer summary views and should remain small,
 fast, and cacheable with short TTLs.
@@ -358,6 +388,13 @@ fast, and cacheable with short TTLs.
 
 **`GET /transactions`** - Paginated list. Query params: `limit`, `cursor`,
 `filter[source_account]`, `filter[contract_id]`, `filter[operation_type]`.
+
+An address with a sub-account id is answered as its base address,
+checksum-checked: a `W…` (CAP-0084) as its `C…` wherever a contract id is
+taken — the `/contracts/:contract_id` paths, the transactions'
+`filter[contract_id]` and search — and
+an `M…` as its `G…` wherever an account id is taken — the `/accounts/:account_id`
+paths, `filter[source_account]` and search.
 
 **`GET /transactions/:hash`** - Full detail for a single transaction (supports both normal
 and advanced representations):
@@ -410,7 +447,8 @@ Deliberately omits address search (exact lookup is the global-search redirect) a
 balance ranking / `xlm_supply_percent` (no index / no XLM-supply source — see task 0274).
 
 **`GET /accounts/:account_id`** - Account detail: current balances, sequence number,
-and first/last seen ledger.
+first/last seen ledger, and `nft_count` — the NFTs the account holds now (the merged
+`nfts` row, the same rule as `GET /nfts?filter[owner]=`).
 
 **`GET /accounts/:account_id/transactions`** - Paginated transactions involving this
 account.
@@ -449,8 +487,8 @@ verbatim. A bare numeric is rejected with `400 invalid_id`.
 
 The displayed `name`, `symbol`, and `decimals` are **read-composed from side
 tables**, not from the `assets` row — `assets.name` has had no writer since task 0297. On the ClickHouse read path `name` resolves `asset_enrichment.name`
-(classic/SAC enrichment, task 0231) → `soroban_contract_metadata.name` (on-chain
-SEP-41 `METADATA`, task 0297) → `'Stellar Lumens'` for native; `symbol` /
+(classic/SAC enrichment, task 0231) → `soroban_contract_metadata.name` (the
+contract's own SEP-41 / SEP-50 `name()`, run by the indexer, tasks 0297/0620) → `'Stellar Lumens'` for native; `symbol` /
 `decimals` come from `soroban_contract_metadata`. `decimals` is 7 for native
 and classic/SAC (fixed by the protocol) and `null` for a Soroban token that
 publishes none we could read — its raw amounts then render as "—", never
@@ -488,7 +526,8 @@ types, return types).
 WASM (task 0465, issue #374). The handler resolves `wasm_hash` and reads the program
 bytes from `wasm_programs.code` (task 0620), so a program archived on the ledger still
 decompiles; only a program whose bytes are not indexed yet is fetched live from Soroban
-RPC (`getLedgerEntries`, pool from `SOROBAN_RPC_URLS`). The decompiled output is not
+RPC (`getLedgerEntries`, pool from `SOROBAN_RPC_URLS` — the network's `sorobanRpcUrls`,
+required, no default in code). The decompiled output is not
 stored: the handler runs the pinned `soroban-ret` crate on the blocking pool with a 10 s in-handler
 timeout. `?format=rust` (default) returns reconstructed Rust with completeness markers
 (`functions`, `todo_holes`, `unknown_vars` — counts, not percentages, per the
@@ -497,6 +536,21 @@ soroban-ret team's guidance); when Rust emission fails the same response degrade
 WAT directly. 404 for SAC / pre-upload contracts (no WASM by design) and for code neither
 indexed nor live on the ledger. Output is immutable per (`wasm_hash`, decompiler version) —
 responses carry the `LONG` cache header.
+
+**`GET /contracts/:contract_id/verification`** - What independent source verifiers say
+about the contract's current WASM (task 0639). The handler resolves `wasm_hash` as
+`/decompiled` does (CAP-85 references included) and asks a verifier aggregator's Query
+API (`GET {SOURCE_VERIFICATION_API_URL}/wasms/{wasm_hash}`) on request; nothing is stored.
+The aggregate is reduced to one `status` — `verified` (source published),
+`verified_private`, `mismatched` (submitted source rebuilds to other code), `disputed`,
+`unverified` or `none` — plus every verifier's own answer, the shown record's archive
+(`url`, `sha256`) and its build recipe (SEP-58 `bldimg` / `bldopt`, package,
+manifest path, report link). `source` and `build` are given only for the verified states — submitted source that did not reproduce the on-chain code is never offered. The status comes from the verifiers' own answers (any `verified` with a published archive → `verified`, without one → `verified_private`, `verified` and `mismatched` together → `disputed`); the aggregator's `agreement` is descriptive by its SEP and not read. An answer with a verifier listed as unavailable is a 500 unless the code was verified or disputed: an outage is never reported as `none` or `mismatched`. Every verifier keeps its own copy of the same archive (one `source_sha256`); the first usable copy of any verifier is taken — one on that verifier's own host (a domain, not an IP literal) — with the recipe of the same verifier; when copies exist but none is usable, a 500 `source_archive_invalid`. The API never downloads the archive: the browser does, checks its sha256 and unpacks it (task 0688), because a Lambda response is limited to 6 MB and published archives unpack to 66 MB. On a network without a verifier service
+(`SOURCE_VERIFICATION_API_URL` unset, as in a local run) it answers 200 with `status:
+"unavailable"` and null `wasm_hash` / `checked_at`, asking neither the database nor the
+service, under the `LONG` cache header (it changes only with a deploy). 404 for an unknown
+contract and for one without WASM; 500 `source_verification_failed` when the service cannot
+be read. `MEDIUM` cache header otherwise: a verification can land at any time.
 
 **`GET /contracts/:contract_id/invocations`** - Paginated list of contract invocations.
 
@@ -509,7 +563,14 @@ place where indexed contract metadata and decoded usage history are exposed.
 
 **`GET /nfts`** - Paginated list of NFTs. Query params: `limit`, `cursor`,
 `filter[collection]` (exact match), `filter[contract_id]` (C-StrKey), `filter[name]`
-(substring; rejects `%`/`_` literals — `crates/api/src/nfts/queries.rs`).
+(substring; rejects `%`/`_` literals — `crates/api/src/nfts/queries.rs`), `filter[owner]`
+(G-StrKey; the NFTs that account holds now, matched on the merged `nfts` row so a token
+sold in a later batch never lists under its previous owner). `filter[owner]` takes no
+other filter (400 `invalid_filter`) and is served by its own read, `fetch_held_by`: it
+reads each source for the owner's tokens and folds them with `GROUP BY` instead of
+joining them, because every JOIN builds a hash table per server thread whatever the
+row count (measured in task 0675). An NFT whose contract has no `soroban_contracts`
+row fails that read; the unfiltered list drops such a row.
 
 **`GET /nfts/:id`** - NFT detail: name, token ID, collection, contract, owner, metadata,
 media URL. The owner (`owner`) is a `G…` account or a `C…` contract, resolved through
@@ -526,8 +587,9 @@ quality may vary significantly.
 **`GET /liquidity-pools`** - Paginated list of pools. Query params: `limit`, `cursor`,
 `filter[asset_code]` (case-insensitive **substring** of either leg, so `USD`
 matches the `USDC` pools; `A/B` is a pair query where each needle claims its own
-leg in either order; native legs match on `XLM` despite storing an empty code —
-tasks 0246/0440. The same parameter also accepts a pool **identifier** in the
+leg in either order; native legs match on `XLM` despite storing an empty code;
+a Soroban token, whose stored code is empty, matches on its self-declared
+symbol or name — tasks 0246/0440/0636. The same parameter also accepts a pool **identifier** in the
 `L…` SEP-23 form, which selects that one pool instead of matching codes —
 task 0470), `filter[pool_kind]` (`classic` | `soroban`; an unknown value is
 **rejected with 400**, never ignored — a silently dropped filter returns a page
@@ -688,7 +750,9 @@ prefix branches). The raw `q` is also fed to the trigram / FTS branches (`assets
 `pool_id`, the full ORDER BY key. Anything else is treated as an asset code and matched
 with the SAME rule the pools list uses — case-insensitive substring against either leg,
 `A/B` pair syntax where each needle claims its own leg in either order, and native XLM
-resolved by `asset_type = 0` rather than by its (empty) stored code. The predicate is
+resolved by `asset_type = 0` rather than by its (empty) stored code, and a Soroban
+token by its symbol or name (task 0636; the search asset bucket matches the same and
+labels such a hit by its symbol). The predicate is
 defined once in `crates/api/src/common/pool_asset_codes.rs` and called by both
 `/v1/search` and `/v1/liquidity-pools`, so the two surfaces cannot answer the same
 question differently. Before this, a non-hash query matched no pool at all: `KALE`
@@ -756,10 +820,9 @@ Two endpoints carry **conditional** logic:
   applies in this case as well, so a fix that ever re-parses the row
   cleanly surfaces within one ledger cycle.
 
-The 10s value matches the API Gateway `apiGatewayCacheTtlMutable` config in
-`infra/envs/{staging,production}.json`. Lowering below 10s is wasted (gateway
-clamps to its configured floor); raising above 10s would expose stale data
-past one Stellar ledger cycle (~5s).
+Raising the 10s value would expose stale data past one Stellar ledger cycle
+(~5s). There is no API Gateway stage cache (not adopted, task 0455; its config
+was removed in task 0679), so only browsers honour these headers.
 
 #### Conditional GET — `ETag` / `304` on the Live tier (task 0292)
 

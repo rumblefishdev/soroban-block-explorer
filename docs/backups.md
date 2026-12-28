@@ -31,9 +31,15 @@ the immutable MergeTree parts into the data dir's `shadow/` (**~0 extra disk —
 full local copy**), Borg pushes that frozen tree to the Hetzner BX21 Storage Box
 (client-side encrypted + deduplicated), then `UNFREEZE` releases the hardlinks.
 
-It freezes the `default` database only. Testnet's `testnet` database is left
-out on purpose (task 0553): it is rebuilt from the public data lake by a
-backfill from genesis, the same path a testnet reset takes.
+It backs up two databases, one after the other: the explorer's `default`, then
+`prices` (task 0686), which belongs to
+[stellar-prices-api](https://github.com/rumblefishdev/stellar-prices-api).
+`prices` goes last, so a failure there cannot cost the explorer its backup; a
+failure in `default` does skip `prices`, until the next run. The copies that old
+repairs left in `prices` (names matching `bak` or `0139`) are skipped, and each run
+logs their names. Testnet's `testnet` database is left out on purpose (task 0553):
+it is rebuilt from the public data lake by a backfill from genesis, the same path a
+testnet reset takes.
 
 This **replaced** the original `BACKUP DATABASE … TO Disk` mechanism, which wrote
 a full local copy (~737 GiB) that could not fit on this box — dataset ≈ disk size
@@ -43,7 +49,7 @@ and why a routine local backup is not an option.
 **Consistency — without pausing the indexer.** Tables are frozen with the
 **marker table first**. The indexer writes that marker row **last**, as a commit
 marker (a marker row implies all its children are already in the DB). Freezing it
-first makes the backup's marker a **conservative high-water mark** — every marker
+first (in `prices` the marker is `ingest_cursor`) makes the backup's marker a **conservative high-water mark** — every marker
 row in the archive has its child rows present, no orphans — with **no indexer
 pause**. The script fails loudly rather than ship an orphan-prone backup if the
 marker is missing, renamed, or not frozen first.
@@ -59,12 +65,16 @@ marker is missing, renamed, or not frozen first.
   failed run never pins disk. Orphaned shadow dirs >24 h old are swept.
 
 **Retention:** `borg prune --keep-daily 0 --keep-weekly 4 --keep-monthly 0
---glob-archives 'ch-*'`, then `borg compact` on **every** run so pruned segments
-are actually reclaimed. Archives are named `ch-<stamp>`.
+--glob-archives '<prefix>-*'`, then `borg compact`, after **each** database so pruned
+segments are actually reclaimed. Archives are named `ch-<stamp>` (`default`) and
+`prices-<stamp>`. The prefixes must differ: prune keeps one archive a week per
+prefix, so with a shared one each database would delete the other's.
 
 **The archive is self-describing.** It carries:
 
 - `_schema.sql` — the **live** `CREATE` of every frozen table + dictionaries.
+- `_views.sql` — the `CREATE` of every view. The restore applies it last, after
+  the data is attached. Archives from before task 0686 do not have it.
 - `_table_uuids.tsv` — the uuid↔name map (Atomic DBs store parts under opaque
   UUIDs, which differ on a fresh box).
 
@@ -96,12 +106,12 @@ Before something destructive (a backfill, a redrain, an engine swap) you want a
 snapshot that **sits there until you say otherwise**, independent of the weekly
 cron. Two ways, with very different costs:
 
-|            | **A. `BACKUP … TO Disk`**                                  | **B. Pinned Borg archive**                     |
-| ---------- | ---------------------------------------------------------- | ---------------------------------------------- |
-| Where      | **local**, `/srv/backups` on the box                       | **off-box**, the Storage Box                   |
-| Cost       | **full local copy** (~760 GiB) — needs free disk ≥ dataset | deduplicated ≈ free; **0 local disk**          |
-| Cron-proof | the cron doesn't know it exists                            | name outside `ch-*` → `prune` never matches it |
-| Status     | **what we actually use**                                   | **not yet used in prod**                       |
+|            | **A. `BACKUP … TO Disk`**                                  | **B. Pinned Borg archive**                                    |
+| ---------- | ---------------------------------------------------------- | ------------------------------------------------------------- |
+| Where      | **local**, `/srv/backups` on the box                       | **off-box**, the Storage Box                                  |
+| Cost       | **full local copy** (~760 GiB) — needs free disk ≥ dataset | deduplicated ≈ free; **0 local disk**                         |
+| Cron-proof | the cron doesn't know it exists                            | name outside `ch-*` and `prices-*` → `prune` never matches it |
+| Status     | **what we actually use**                                   | **not yet used in prod**                                      |
 
 ### A. `BACKUP … TO Disk` — the one we actually use
 
@@ -134,8 +144,8 @@ docker exec app-clickhouse-1 clickhouse-client -q \
 
 ### B. Pinned Borg archive — off-box, cheap — **not yet used in prod**
 
-The weekly prune only considers archives matching `--glob-archives 'ch-*'`. An
-archive named **outside** that glob is therefore **never pruned** — it just sits
+The weekly prune only considers archives named `ch-*` or `prices-*`. An
+archive named **outside** those globs is therefore **never pruned** — it just sits
 in the repo, deduplicated against the weeklies, costing almost nothing and **zero
 local disk**:
 
@@ -184,7 +194,7 @@ multi-machine backfill moved data; see
 ➡️ **[`infra-hetzner/README.md` § Disaster recovery](../infra-hetzner/README.md#disaster-recovery)**
 — the full procedure: `borg list` / `borg extract`, recreate the exact schema from
 `_schema.sql`, `ATTACH PART` per table via `_table_uuids.tsv`, `chown 101:101`,
-`SYSTEM RELOAD DICTIONARIES`, completeness check, resume point.
+`SYSTEM RELOAD DICTIONARIES`, `_views.sql`, completeness check, resume point.
 
 Two things to carry in your head:
 
@@ -198,21 +208,29 @@ still the operator's **first live exercise** — rehearse on a throwaway box bef
 you need it.
 
 **A backup older than a schema swap restores the old shape.** `_schema.sql` is the
-schema on the day of the backup. A table rebuilt and swapped since, or added since,
-comes back as it was — for example `soroban_events` before its rekey, without
-`contract_activity`. The deployed code then fails on it: the indexer's inserts
-are refused and the readers query columns that are not there. Redo the change on
+schema on the day of the backup. A table rebuilt and swapped since comes back as it
+was — for example `soroban_events` before its rekey. The deployed code then fails
+on it: the indexer's inserts are refused and the readers query columns that are not there. Redo the change on
 the restored database before resuming ingest — the rekey is filled inside
 ClickHouse from the restored tables, no archive read
 ([`docs/backfills.md` § Canonical event location fill](backfills.md#canonical-event-location-fill-task-0541--in-db-per-5k-ledger-slice))
 — then re-ingest the gap below. A dropped column comes back the same way: a
 backup taken before task 0538 dropped `transactions.id` restores it without a
 `DEFAULT`, and the indexer refuses every insert until
-`ALTER TABLE transactions DROP COLUMN id` is run on the restored database.
+`ALTER TABLE transactions DROP COLUMN id` is run on the restored database. A table
+added since the backup is left alone: on a new box it is empty.
 
 ---
 
 ## After a restore — re-ingest the gap
+
+The steps below are for `default`. In `prices`, the ledger processor catches up by
+itself from `ingest_cursor`, once it is started again (stop it before the restore:
+[`infra-hetzner/README.md`](../infra-hetzner/README.md#total-loss), step 5). Two
+things do not come back: the `usd_rate` and
+`oracle_prices` readings since the backup, and coarse candles older than the 7 days
+the rollup views look back (roll those by hand, `preroll-live-gap.sql` in
+stellar-prices-api).
 
 **This is the step that gets missed.** Restoring rolls the database back. It does
 **not** roll back the ingestion pipeline: the Lambdas already consumed the S3/SQS
@@ -229,7 +247,7 @@ them**. Left alone, the restored DB simply stays short.
 2. **Re-ingest the gap yourself:**
 
    ```bash
-   backfill-runner run --start <resume_from> --end <tip>
+   CLICKHOUSE_DATABASE=default backfill-runner run --start <resume_from> --end <tip>
    ```
 
    `run` is a **gap-filler** — it reads `ledgers` and skips what is already there,
@@ -238,9 +256,9 @@ them**. Left alone, the restored DB simply stays short.
 
    ⚠️ It does **not** apply contract upgrades: a contract whose code changed
    inside the gap (Wasm upgrade or CAP-85 reference) keeps its pre-gap
-   `wasm_hash` / reference in `soroban_contracts`. List the gap's
-   `executable_update` events before trusting those rows (task 0548, "The sink
-   gap, measured").
+   `wasm_hash` / reference in `soroban_contracts`. The repair is step 2 of
+   [`docs/backfills.md` § After any backfill](backfills.md#after-any-backfill)
+   (task 0640).
 
 3. **If the data is bad _in place_** rather than missing (the range is still in
    `ledgers`), `run` will **no-op silently**. You need `--reindex` to bypass the
@@ -259,16 +277,16 @@ them**. Left alone, the restored DB simply stays short.
 
 ## Where things live
 
-| Thing                   | Path                                                                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Backup script           | `/usr/local/bin/ch-backup` (rendered from `infra-hetzner/ansible/roles/backup/templates/ch-backup.sh.j2` — do not edit by hand) |
-| Cron                    | `/etc/cron.d/ch-backup`                                                                                                         |
-| Log                     | `/var/log/ch-backup.log` (rotated weekly, 26 weeks)                                                                             |
-| Borg passphrase         | `/etc/soroban-backup/borg.passphrase`                                                                                           |
-| Borg SSH key            | `/root/.ssh/borg_ed25519` (root has no default identity — `BORG_RSH` must point at it)                                          |
-| Local pre-op snapshots  | host `/srv/backups` (container `/backups/`)                                                                                     |
-| Disk config             | `crates/db-clickhouse/config.d/backups.xml`                                                                                     |
-| Storage Box / retention | `infra-hetzner/ansible/group_vars/all.yml` + the `soroban-prod / ansible-env` password-manager entry                            |
+| Thing                   | Path                                                                                                                                   |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Backup script           | `/usr/local/bin/ch-backup` (rendered from `infra-hetzner/ansible/roles/backup/templates/ch-backup.sh.j2` — do not edit by hand)        |
+| Cron                    | `/etc/cron.d/ch-backup`                                                                                                                |
+| Log                     | `/var/log/ch-backup.log` (rotated weekly, 26 weeks)                                                                                    |
+| Borg passphrase         | `/etc/soroban-backup/borg.passphrase`; its source is `BORG_PASSPHRASE` in the Secrets Manager secret `soroban/production/operator/env` |
+| Borg SSH key            | `/root/.ssh/borg_ed25519` (root has no default identity — `BORG_RSH` must point at it)                                                 |
+| Local pre-op snapshots  | host `/srv/backups` (container `/backups/`)                                                                                            |
+| Disk config             | `crates/db-clickhouse/config.d/backups.xml`                                                                                            |
+| Storage Box / retention | `infra-hetzner/ansible/group_vars/all.yml` + the Secrets Manager secret `soroban/production/operator/env`                              |
 
 Passphrase rotation (and the leak-response variant, which `borg key
 change-passphrase` does **not** cover) is documented in

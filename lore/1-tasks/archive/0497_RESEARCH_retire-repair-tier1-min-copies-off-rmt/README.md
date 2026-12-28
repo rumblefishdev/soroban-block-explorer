@@ -72,7 +72,7 @@ is lost on live ingest as well as on parallel backfill. The goal is to move
 every such value off the replaced rows, entry by entry, until the subcommand
 and the mandatory step in `docs/backfills.md` can be deleted.
 
-## Stan teraz (2026-10-01)
+## Current state (2026-10-01)
 
 | Entry                                                    | State                                                                                                                                                                                                                                                                                             |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

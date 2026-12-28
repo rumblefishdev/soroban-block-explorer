@@ -25,6 +25,7 @@
 //! invite drift if Caddy's behaviour ever changed under our feet.
 
 use std::io::Cursor;
+use std::path::Path;
 use std::time::Duration;
 
 use rustls::ClientConfig;
@@ -117,6 +118,20 @@ const EXTENSION_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 /// dev) and is surfaced as [`MtlsError::MissingEnv`] so the operator
 /// can route to a different bundle loader.
 pub async fn fetch_bundle_from_extension(secret_name: &str) -> Result<MtlsBundle, MtlsError> {
+    let secret_string = fetch_secret_string(secret_name).await?;
+    let parsed: BundleJson =
+        serde_json::from_str(&secret_string).map_err(|e| MtlsError::BundleDecode(e.to_string()))?;
+    Ok(MtlsBundle {
+        cert_pem: parsed.cert,
+        key_pem: parsed.key,
+        ca_pem: parsed.ca,
+    })
+}
+
+/// A secret's whole text from the same extension, for any secret the
+/// Lambda may read: the mTLS bundle above, and the API Lambda's key for the
+/// x402 facilitator (`crates/api/src/x402.rs`).
+pub async fn fetch_secret_string(secret_name: &str) -> Result<String, MtlsError> {
     let token = require_env("AWS_SESSION_TOKEN")?;
     let client = reqwest::Client::builder()
         .connect_timeout(EXTENSION_CONNECT_TIMEOUT)
@@ -149,13 +164,7 @@ pub async fn fetch_bundle_from_extension(secret_name: &str) -> Result<MtlsBundle
         .get("SecretString")
         .and_then(|v| v.as_str())
         .ok_or_else(|| MtlsError::Fetch("response missing `SecretString` field".into()))?;
-    let parsed: BundleJson =
-        serde_json::from_str(secret_string).map_err(|e| MtlsError::BundleDecode(e.to_string()))?;
-    Ok(MtlsBundle {
-        cert_pem: parsed.cert,
-        key_pem: parsed.key,
-        ca_pem: parsed.ca,
-    })
+    Ok(secret_string.to_owned())
 }
 
 /// Assemble a [`clickhouse::Client`] that talks HTTPS + mTLS to
@@ -261,6 +270,67 @@ pub async fn client_from_lambda_env(database: &str) -> Result<clickhouse::Client
     client_with_mtls(&domain, &bundle, database)
 }
 
+/// The ClickHouse client of an operator CLI (`backfill-runner`, `enrich`),
+/// from its `--clickhouse-url` / `--ch-cert` / `--ch-key` / `--ch-ca` flags.
+/// Panics loudly at startup on a bad config (mismatched mTLS flags,
+/// unreadable PEM).
+///
+/// Reads ClickHouse env vars (user, password) via
+/// [`crate::Config::from_env`]; the `--clickhouse-url` CLI flag already
+/// overrides `CLICKHOUSE_URL` for the URL field because clap reads the same
+/// env var.
+///
+/// `CLICKHOUSE_DATABASE` is required, never defaulted
+/// ([`crate::operator_database`]).
+///
+/// When `ch_cert` + `ch_key` + `ch_ca` are all supplied (task 0307), the client
+/// connects over mTLS to the Caddy-fronted endpoint: the PEMs are read into an
+/// `MtlsBundle` and `client_with_mtls` presents the client cert (whose CN Caddy
+/// maps to a CH user via `CLICKHOUSE_CN_USER_MAP`). `cfg.url` must be the https
+/// Caddy host; user/password are ignored on that path.
+pub fn client_from_cli_flags(
+    clickhouse_url: Option<&str>,
+    ch_cert: Option<&Path>,
+    ch_key: Option<&Path>,
+    ch_ca: Option<&Path>,
+) -> clickhouse::Client {
+    let mut cfg = crate::Config::from_env();
+    cfg.database = match crate::operator_database(std::env::var("CLICKHOUSE_DATABASE").ok()) {
+        Ok(database) => database,
+        Err(message) => panic!("{message}"),
+    };
+    eprintln!("ClickHouse database: {}", cfg.database);
+    if let Some(url) = clickhouse_url {
+        cfg.url = url.to_string();
+    }
+    match (ch_cert, ch_key, ch_ca) {
+        (Some(cert), Some(key), Some(ca)) => {
+            let read = |p: &Path| {
+                std::fs::read_to_string(p)
+                    .unwrap_or_else(|e| panic!("read mTLS PEM {}: {e}", p.display()))
+            };
+            let bundle = MtlsBundle {
+                cert_pem: read(cert),
+                key_pem: read(key),
+                ca_pem: read(ca),
+            };
+            // `client_with_mtls` prepends `https://`, so hand it the
+            // bare host — strip any scheme / trailing slash from cfg.url.
+            let domain = cfg
+                .url
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .trim_end_matches('/');
+            client_with_mtls(domain, &bundle, &cfg.database)
+                .unwrap_or_else(|e| panic!("mTLS client build failed: {e}"))
+        }
+        (None, None, None) => crate::client(&cfg),
+        _ => {
+            panic!("--ch-cert / --ch-key / --ch-ca must all be set together (mTLS) or all omitted")
+        }
+    }
+}
+
 fn require_env(key: &'static str) -> Result<String, MtlsError> {
     match std::env::var(key) {
         Ok(v) if !v.is_empty() => Ok(v),
@@ -296,35 +366,4 @@ fn install_default_crypto_provider() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Three concatenated PEM-encoded certs from the same on-disk
-    /// well-formed test bundle would be ideal here; we only verify the
-    /// parser shape (zero / non-zero result) since the actual TLS path
-    /// is exercised end-to-end by the cutover smoke test, not in unit
-    /// tests.
-    #[test]
-    fn parse_certs_rejects_empty_pem() {
-        assert!(parse_certs("").map(|v| v.is_empty()).unwrap_or(true));
-    }
-
-    #[test]
-    fn require_env_errors_when_unset() {
-        let r = require_env("DEFINITELY_NOT_SET_VAR_FOR_TEST_0241");
-        assert!(matches!(r, Err(MtlsError::MissingEnv(_))));
-    }
-
-    #[test]
-    fn bundle_debug_redacts_pem_material() {
-        let b = MtlsBundle {
-            cert_pem: "SECRET-CERT".into(),
-            key_pem: "SECRET-KEY".into(),
-            ca_pem: "SECRET-CA".into(),
-        };
-        let rendered = format!("{b:?}");
-        assert!(!rendered.contains("SECRET-CERT"));
-        assert!(!rendered.contains("SECRET-KEY"));
-        assert!(!rendered.contains("SECRET-CA"));
-    }
-}
+mod tests;

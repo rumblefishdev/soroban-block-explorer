@@ -28,6 +28,7 @@
 # ## Required environment variables on the host
 #
 #   CH_DOMAIN               public DNS name (Caddy serves on this)
+#   CH_DOMAIN_ALIASES       optional extra names, space-separated (a rename)
 #   ACME_EMAIL              contact email for Let's Encrypt
 #   CLICKHOUSE_PASSWORD     password for the `default` CH user
 #
@@ -83,6 +84,7 @@ services:
     environment:
       # Read by the Caddyfile via {$VAR} substitution.
       CH_DOMAIN: ${CH_DOMAIN:?CH_DOMAIN must be set}
+      CH_DOMAIN_ALIASES: ${CH_DOMAIN_ALIASES:-}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set}
     # Caddy is a tiny static binary; 256 MiB is generous. Pinning
     # prevents an unexpected memory leak from competing with CH
@@ -122,13 +124,12 @@ services:
     ports: !override
       - '127.0.0.1:8123:8123'
       - '127.0.0.1:9000:9000'
-      # No host mapping for 9363 (Prometheus metrics): the listener
-      # inside the container binds to 127.0.0.1 (see config.d/prometheus.xml
-      # for the rationale). A host port mapping with `userland-proxy:
-      # false` cannot reach a container-loopback listener anyway —
-      # publishing it would only create a confusing dead port on
-      # the host. Scrapers reach the endpoint via `docker exec` or
-      # by sharing the container's network namespace.
+      # No host mapping for 9363 (Prometheus metrics): the endpoint
+      # has no authentication, so it stays off the host. It listens on
+      # every interface inside the container (config.d/prometheus.xml).
+      # A scraper reaches it as `clickhouse:9363` from a metrics network
+      # only it and `clickhouse` join, not from the Compose network,
+      # where `dev_shared` has admin with no password (ADR 0062).
     # `!override` on volumes too: the base file mounts a named
     # volume at /var/lib/clickhouse, prod replaces it with a bind
     # mount under /srv/ so backups and recovery operate on host
@@ -204,11 +205,15 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD must be set}
       CLICKHOUSE_DB: default
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-    # Hard memory ceiling slightly above the engine-side
-    # `max_server_memory_usage` (100 GiB in config.d/memory.xml).
-    # 108 GiB leaves the engine room to track allocations without
-    # the kernel OOM-killer hitting first.
-    mem_limit: 108g
+    # Hard memory ceiling above the engine-side
+    # `max_server_memory_usage` (85 GiB in config.d/memory.xml).
+    # The 7 GiB between them is memory the engine does not track,
+    # so the engine refuses work before the kernel OOM-killer
+    # fires. 92 GiB (108 until task 0687) makes the box's container
+    # limits fit its RAM with Galexie and x402's mainnet beside it;
+    # the budget is in memory.xml. The page cache this cgroup holds
+    # counts against it too and is reclaimed at the limit.
+    mem_limit: 92g
     restart: unless-stopped
 
   db-clickhouse-init:

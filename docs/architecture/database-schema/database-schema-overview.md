@@ -149,6 +149,10 @@ Stellar archive, not stored in the DB):
 - `wasm_programs` — one row per WASM program keyed by `wasm_hash`: its bytes
   (`code`, so a contract's own functions can be executed,
   [ADR 0061](../../../lore/2-adrs/0061_execute-contract-view-functions-locally.md)) and the interface read from them (`metadata`)
+- `contract_instances` — each contract's instance entry (executable and
+  instance storage) as the XDR of its `LedgerEntryData`, keyed by the 32-byte
+  contract id, latest per contract — what running a contract's functions reads
+  ([ADR 0061](../../../lore/2-adrs/0061_execute-contract-view-functions-locally.md))
 - `soroban_events_appearances` — contract-event appearance index (partitioned)
 - contract invocations — folded into `contract_activity` (task 0586)
 
@@ -778,9 +782,17 @@ Design notes (every figure measured — lore task 0540 and its research note):
 - **`amount` NULL means non-fungible** (`{token_id}`), and nothing else: an
   unrecognised payload never becomes a row — it is rejected, counted and raised
   as an ingest error (`xdr_parser::asset_transfers`).
-- **Endpoints are the underlying `G…`** even when the envelope named an `M…`;
-  the multiplexing id goes to `*_muxed_id` so the account page finds the row and
-  the exchange sub-account survives. `*_kind` is the StrKey's first letter
+- **Endpoints are the underlying `G…` / `C…`** even when the envelope or the
+  event named an `M…` / `W…` (CAP-0084 muxed contract); the multiplexing id
+  goes to `*_muxed_id` so the account or contract page finds the row and the
+  sub-account survives. A Soroban transfer's `to_muxed_id` comes from its
+  event — as the token contract emitted it: SEP-41 defines the field for every
+  token, and a token can only speak for its own transfers — a classic
+  operation's from the envelope. The parser resolves all of this
+  (`xdr_parser::asset_transfers`); staging only hashes the StrKeys. Rows written before task
+  0649 deployed hold NULL for a Soroban transfer to an `M…`; they gain the
+  id only when their range is re-ingested, so NULL there does not mean "no
+  sub-account". `*_kind` is the StrKey's first letter
   (measured: 84% `G`, 11–16% `L` classic pools, up to 5.8% `B` claimable
   balances, up to 1.2% `C` contracts). `G` resolves through `accounts`, `C`
   through `soroban_contracts`; `L` and `B` have no resolving table today — the
@@ -908,7 +920,7 @@ CREATE TABLE soroban_contracts (
     is_sac                  BOOLEAN     NOT NULL DEFAULT false,
     executable_owner_id     BIGINT      REFERENCES soroban_contracts(id),   -- CAP-85 / 0548
     executable_tag          TEXT,                                           -- CAP-85 / 0548
-    name                    VARCHAR(256),                                   -- ADR 0042; legacy/empirically empty — on-chain token name lives in instance-storage METADATA, see task 0297
+    name                    VARCHAR(256),                                   -- ADR 0042; legacy/empirically empty — a token's name lives in `soroban_contract_metadata`, read from its own functions (task 0620)
     search_vector           TSVECTOR GENERATED ALWAYS AS (
                                 to_tsvector('simple', COALESCE(name, '') || ' ' || contract_id)
                             ) STORED,
@@ -967,14 +979,14 @@ CREATE INDEX idx_contracts_prefix ON soroban_contracts (contract_id text_pattern
 > No backfill exists or can exist: references are impossible before the
 > protocol-28 vote, so the table is complete from its first row.
 
-> **On-chain token metadata (task 0297, ClickHouse).** `name` / `symbol` /
-> `decimals` for Soroban tokens are on-ledger in the contract's instance storage
-> under `Symbol("METADATA")` (a `{decimal, name, symbol}` struct — NOT a
-> standalone `Symbol("name")` entry; the `name` column above is empirically
-> empty). On the CH datastore the parser recovers them into a dedicated side
-> table `soroban_contract_metadata(contract_id, name, symbol, decimals, version)`
+> **On-chain token metadata (tasks 0297, 0620, ClickHouse).** `name` / `symbol`
+> / `decimals` of Soroban tokens (SEP-41) and NFTs (SEP-50) are what the
+> contract's own functions return; the indexer runs them locally whenever the
+> contract's instance changes (the `name` column above is empirically empty).
+> They land in a dedicated side table
+> `soroban_contract_metadata(contract_id, name, symbol, decimals, version)`
 > — `ReplacingMergeTree(version)`, key `contract_id` — written by the indexer
-> (`created` + `updated`, SACs skipped) and composed at read (`LEFT JOIN`;
+> (SACs skipped) and composed at read (`LEFT JOIN`;
 > `decimals` is 7 for native and classic/SAC, `null` for a Soroban token that
 > publishes none — never a guessed 7). It is a separate table, not columns
 > on `soroban_contracts`: RMT whole-row replace + that table's multiple writers

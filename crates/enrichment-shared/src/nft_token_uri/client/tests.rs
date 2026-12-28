@@ -4,7 +4,7 @@ use super::*;
 fn resolve_ipfs_swaps_scheme() {
     assert_eq!(
         resolve_ipfs_to_https("ipfs://QmFoo/1.json"),
-        "https://ipfs.io/ipfs/QmFoo/1.json"
+        "https://ipfs.filebase.io/ipfs/QmFoo/1.json"
     );
     assert_eq!(
         resolve_ipfs_to_https("https://example.com/1.json"),
@@ -555,29 +555,22 @@ fn trailing_slash_redirect_is_followed_and_offhost_is_not() {
 }
 
 #[test]
-fn ipfs_candidates_rotate_and_passthrough() {
+fn ipfs_candidates_keep_pool_order_and_passthrough() {
     let gws = vec![
         "https://gw-a/ipfs/".to_owned(),
         "https://gw-b/ipfs/".to_owned(),
     ];
-    // ipfs:// → one URL per gateway, order rotated by `start`.
+    // ipfs:// → one URL per gateway, always the first gateway first.
     assert_eq!(
-        super::ipfs_candidate_urls("ipfs://QmX/1.json", &gws, 0),
+        super::ipfs_candidate_urls("ipfs://QmX/1.json", &gws),
         vec![
             "https://gw-a/ipfs/QmX/1.json",
             "https://gw-b/ipfs/QmX/1.json"
         ]
     );
+    // https:// → single passthrough.
     assert_eq!(
-        super::ipfs_candidate_urls("ipfs://QmX/1.json", &gws, 1),
-        vec![
-            "https://gw-b/ipfs/QmX/1.json",
-            "https://gw-a/ipfs/QmX/1.json"
-        ]
-    );
-    // https:// → single passthrough, no rotation.
-    assert_eq!(
-        super::ipfs_candidate_urls("https://host.example/1.json", &gws, 0),
+        super::ipfs_candidate_urls("https://host.example/1.json", &gws),
         vec!["https://host.example/1.json"]
     );
 }
@@ -644,4 +637,39 @@ async fn live_mainnet_zero_arg_token_uri_success() {
         uri.starts_with("https://") || uri.starts_with("ipfs://"),
         "URI scheme not recognised: {uri}"
     );
+}
+
+// ---- task 0654: metadata inlined as a data: URI ----
+
+#[tokio::test]
+async fn data_uri_metadata_is_read_without_asking_a_gateway() {
+    let rpc = MockServer::start().await;
+    let xdr = scval_string_b64("data:application/json,{\"name\":\"Stroopies 0\"}");
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": { "latestLedger": 1, "results": [{ "auth": [], "xdr": xdr }] },
+        })))
+        .mount(&rpc)
+        .await;
+    let gateway = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&gateway)
+        .await;
+
+    let client = reqwest::Client::new();
+    let contract = stellar_strkey::Contract([0xCD; 32]).to_string();
+    let got = super::fetch_uncached(
+        &client,
+        &[rpc.uri()],
+        &[format!("{}/ipfs/", gateway.uri())],
+        0,
+        &contract,
+        "0",
+    )
+    .await
+    .expect("inline metadata resolves");
+    assert_eq!(got, json!({ "name": "Stroopies 0" }));
 }

@@ -1,0 +1,33 @@
+---
+# The ingestion services on ch-prod-01: the explorer's (tasks 0692, 0694,
+# 0695), tasks/service.yml once for each, then stellar-prices-api's processor.
+# Run: ansible-playbook ... --tags ingestion, with the inventory's blocks
+# (inventory.ini.example).
+
+- name: The indexer
+  ansible.builtin.import_tasks: service.yml
+  vars:
+    service_name: indexer
+    service_trust_anchor_arn: '{{ indexer_box_trust_anchor_arn }}'
+    service_profile_arn: '{{ indexer_box_profile_arn }}'
+    service_role_arn: '{{ indexer_box_role_arn }}'
+    service_running: '{{ indexer_box_running }}'
+    # It reads the store Galexie writes to (role galexie's switch, task 0691).
+    service_compose_files: "{{ ['docker-compose.ingestion.yml'] + (['docker-compose.ingestion.box-store.yml'] if galexie_box_store | bool else []) }}"
+    service_env_files: "{{ ['/etc/versitygw/root.env'] if galexie_box_store | bool else [] }}"
+
+# Skipped until the inventory has its ARNs, so an operator without them can
+# still update the indexer. preflight.yml stops the run if the worker runs, or
+# should, and they are missing.
+- name: The enrichment worker
+  ansible.builtin.import_tasks: service.yml
+  vars:
+    service_name: enrichment
+    service_trust_anchor_arn: '{{ enrichment_box_trust_anchor_arn }}'
+    service_profile_arn: '{{ enrichment_box_profile_arn }}'
+    service_role_arn: '{{ enrichment_box_role_arn }}'
+    service_running: '{{ enrichment_box_running }}'
+  when: enrichment_box_role_arn is defined and 'REPLACE_WITH' not in enrichment_box_role_arn
+
+- name: Prices' ledger processor
+  ansible.builtin.import_tasks: prices.yml

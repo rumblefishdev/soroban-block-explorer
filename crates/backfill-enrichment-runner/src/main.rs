@@ -32,11 +32,11 @@
 //! - **`--force-retry`** = drop the filter and walk every key. `enrich_*`
 //!   is idempotent — a later run upgrades a sentinel to a real value (or
 //!   clears a removed one) via a newer-`version` INSERT.
-//! - **`--retry-sentinels`** = re-attempt ONLY existing all-`''` sentinel rows
-//!   (candidate source flips to the side table itself). Real values — incl.
-//!   partials (one real column + one `''`) — are left untouched, so a retry
-//!   cannot clobber a good value with a regressed source. Mutually exclusive
-//!   with `--force-retry`.
+//! - **`--retry-sentinels`** = re-attempt ONLY rows the fetch found nothing for
+//!   (assets: all-`''`; NFTs: empty `name` + `media_url`, keys in `nfts`), from
+//!   the side table. Rows with a fetched value are left untouched, so a retry
+//!   cannot clobber it with a regressed source. Mutually exclusive with
+//!   `--force-retry`.
 //!
 //! There is no surrogate `id` on ClickHouse (PR #175), so unlike the old
 //! Postgres drain there is no `--id` single-row mode; address a single row
@@ -44,16 +44,34 @@
 //!
 //! ## Connection
 //!
-//! Reads `CLICKHOUSE_URL` / `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` /
-//! `CLICKHOUSE_DATABASE` (`db_clickhouse::Config::from_env`).
+//! The same flags as `backfill-runner`, built by the same
+//! `db_clickhouse::mtls::client_from_cli_flags`:
+//!
+//! - plain HTTP — `--clickhouse-url` / `CLICKHOUSE_URL` plus
+//!   `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` (a local ClickHouse);
+//! - mTLS — `--ch-cert` / `--ch-key` / `--ch-ca` (or `CLICKHOUSE_CERT` /
+//!   `CLICKHOUSE_KEY` / `CLICKHOUSE_CA`), all three together, with
+//!   `--clickhouse-url https://<ch host>`: the production ClickHouse behind
+//!   Caddy, which maps the certificate's CN to a ClickHouse user.
+//!
+//! `CLICKHOUSE_DATABASE` is required: `testnet` for the testnet explorer,
+//! `default` for mainnet; unset, the run stops. `nft-metadata` and
+//! `nft-collection-name` also need `SOROBAN_RPC_URLS`, the Soroban RPC pool
+//! of the same network.
 //!
 //! ```bash
+//! CLICKHOUSE_URL=http://localhost:8123 SOROBAN_RPC_URLS=<rpc urls> cargo run -p backfill-enrichment-runner -- nft-metadata --force-retry
 //! CLICKHOUSE_URL=http://localhost:8123 cargo run -p backfill-enrichment-runner -- sep1-assets --concurrency 10
-//! CLICKHOUSE_URL=http://localhost:8123 cargo run -p backfill-enrichment-runner -- nft-metadata --force-retry
-//! CLICKHOUSE_URL=http://localhost:8123 cargo run -p backfill-enrichment-runner -- nft-collection-name
+//! CLICKHOUSE_URL=http://localhost:8123 SOROBAN_RPC_URLS=<rpc urls> cargo run -p backfill-enrichment-runner -- nft-collection-name
 //! CLICKHOUSE_URL=http://localhost:8123 cargo run -p backfill-enrichment-runner -- status
+//!
+//! # production ClickHouse over mTLS, testnet database
+//! CLICKHOUSE_DATABASE=testnet SOROBAN_RPC_URLS=https://soroban-testnet.stellar.org \
+//!   cargo run -p backfill-enrichment-runner -- --clickhouse-url https://<ch host> \
+//!   --ch-cert <user>.crt --ch-key <user>.key --ch-ca ca.crt nft-metadata --retry-sentinels
 //! ```
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -76,6 +94,26 @@ struct Cli {
     /// `debug`, so verbose maps to `debug` (not `info`).
     #[arg(long, short, global = true)]
     verbose: bool,
+
+    /// ClickHouse HTTP endpoint (e.g. `http://localhost:8123`, or the https
+    /// Caddy host with the mTLS flags). Overrides `CLICKHOUSE_URL`. Same flag
+    /// as `backfill-runner`.
+    #[arg(long, env = "CLICKHOUSE_URL", global = true)]
+    clickhouse_url: Option<String>,
+
+    /// Client certificate (PEM) for mTLS to the Caddy-fronted ClickHouse.
+    /// `--ch-cert` / `--ch-key` / `--ch-ca` go together; all three absent →
+    /// plain client.
+    #[arg(long, env = "CLICKHOUSE_CERT", global = true)]
+    ch_cert: Option<PathBuf>,
+
+    /// Client private key (PEM) — pairs with `--ch-cert`.
+    #[arg(long, env = "CLICKHOUSE_KEY", global = true)]
+    ch_key: Option<PathBuf>,
+
+    /// CA cert (PEM) that signed the client cert — pairs with `--ch-cert`.
+    #[arg(long, env = "CLICKHOUSE_CA", global = true)]
+    ch_ca: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -120,9 +158,9 @@ struct DrainArgs {
     #[arg(long)]
     force_retry: bool,
 
-    /// Re-enrich ONLY existing all-`''` sentinel rows (permanent-fail
-    /// "tried-nothing"); real values are left untouched. Walks the side table,
-    /// not the base table. Mutually exclusive with `--force-retry`.
+    /// Re-enrich ONLY rows the fetch found nothing for (permanent-fail
+    /// "tried-nothing"); fetched values are left untouched. Walks the side
+    /// table, not the base table. Mutually exclusive with `--force-retry`.
     #[arg(long, conflicts_with = "force_retry")]
     retry_sentinels: bool,
 }
@@ -145,8 +183,8 @@ enum DrainMode {
     /// Only keys with no side-table row yet (`(key) NOT IN *_enrichment`).
     /// The default (no flag).
     Untried,
-    /// Only existing all-`''` sentinel rows — re-attempt permanent fails
-    /// without touching real values (no clobber). `--retry-sentinels`.
+    /// Only rows the fetch found nothing for — re-attempt permanent fails
+    /// without touching fetched values (no clobber). `--retry-sentinels`.
     Sentinels,
     /// Every key, real + sentinel alike. `--force-retry`.
     All,
@@ -203,7 +241,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .with_env_filter(filter)
         .with_writer(writer)
         .init();
-    let client = db_clickhouse::client(&db_clickhouse::Config::from_env());
+    let client = db_clickhouse::mtls::client_from_cli_flags(
+        cli.clickhouse_url.as_deref(),
+        cli.ch_cert.as_deref(),
+        cli.ch_key.as_deref(),
+        cli.ch_ca.as_deref(),
+    );
 
     let report = match cli.command {
         Command::Sep1Assets(args) => {
@@ -435,8 +478,8 @@ fn nft_base(mode: DrainMode) -> &'static str {
         }
         DrainMode::All => "FROM nfts FINAL WHERE 1 = 1",
         DrainMode::Sentinels => {
-            "FROM nft_enrichment FINAL \
-             WHERE name = '' AND media_url = '' AND collection_name = ''"
+            "FROM nft_enrichment FINAL WHERE name = '' AND media_url = '' \
+             AND (contract_id, token_id) IN (SELECT contract_id, token_id FROM nfts)"
         }
     }
 }
@@ -470,11 +513,11 @@ async fn select_nft_chunk(
 
 /// Candidate predicate: enrichment rows still lacking a collection name AND
 /// whose contract has NO ledger-sourced name — the `name()` RPC is a FALLBACK
-/// only (task 0340 redirect). The parser now captures the OZ NFT collection
-/// name into `soroban_contract_metadata` from the ledger (Fix A / #330) and the
-/// read path serves it via COALESCE (Fix B / #331), so those contracts need no
-/// RPC. This drains only the ledger-uncovered remainder — hand-rolled contracts
-/// (empty instance storage, name baked in WASM). The drain walks DISTINCT
+/// only. The indexer runs the contract's own `name()` locally into
+/// `soroban_contract_metadata` (task 0620) and the read path serves it via
+/// COALESCE (Fix B / #331), so those contracts need no RPC. This drains only
+/// the remainder the indexer does not answer (a program declaring `name()`
+/// without `symbol()`, or a `name()` that reads persistent data). The drain walks DISTINCT
 /// contracts; the per-contract INSERT-SELECT re-applies the predicate, so a
 /// re-run is a no-op for already-stamped rows (idempotent).
 ///
@@ -592,11 +635,23 @@ async fn print_status(client: &Client) -> Result<(), Box<dyn std::error::Error +
     )
     .await?;
     let a_rows = cnt(client, "SELECT count() FROM asset_enrichment FINAL").await?;
+    // The same predicate the drain walks: `rows` also counts keys that are not
+    // candidates, so `candidates - rows` would hide untried ones.
+    let a_untried = cnt(
+        client,
+        &format!("SELECT count() {}", sep1_base(DrainMode::Untried)),
+    )
+    .await?;
     let (a_icon_r, a_icon_s) = col(client, "asset_enrichment", "icon_url").await?;
     let (a_name_r, a_name_s) = col(client, "asset_enrichment", "name").await?;
 
     let n_cand = cnt(client, "SELECT count() FROM nfts FINAL").await?;
     let n_rows = cnt(client, "SELECT count() FROM nft_enrichment FINAL").await?;
+    let n_untried = cnt(
+        client,
+        &format!("SELECT count() {}", nft_base(DrainMode::Untried)),
+    )
+    .await?;
     let (n_name_r, n_name_s) = col(client, "nft_enrichment", "name").await?;
     let (n_media_r, n_media_s) = col(client, "nft_enrichment", "media_url").await?;
     let (n_coll_r, n_coll_s) = col(client, "nft_enrichment", "collection_name").await?;
@@ -619,10 +674,7 @@ async fn print_status(client: &Client) -> Result<(), Box<dyn std::error::Error +
     println!("# enrich — status\n");
 
     println!("## `asset_enrichment` (classic/SAC assets)\n");
-    println!(
-        "candidates: {a_cand} | rows (tried): {a_rows} | untried: {}\n",
-        a_cand.saturating_sub(a_rows)
-    );
+    println!("candidates: {a_cand} | rows (tried): {a_rows} | untried: {a_untried}\n");
     println!("| column     | real | `''` sentinel |");
     println!("| ---------- | ---: | ------------: |");
     println!("| `icon_url` | {a_icon_r:>4} | {a_icon_s:>13} |");
@@ -630,10 +682,7 @@ async fn print_status(client: &Client) -> Result<(), Box<dyn std::error::Error +
     println!("\nrows: {a_row_real} all-real · {a_row_part} partial · {a_row_sent} all-sentinel");
 
     println!("\n## `nft_enrichment`\n");
-    println!(
-        "candidates: {n_cand} | rows (tried): {n_rows} | untried: {}\n",
-        n_cand.saturating_sub(n_rows)
-    );
+    println!("candidates: {n_cand} | rows (tried): {n_rows} | untried: {n_untried}\n");
     println!("| column            | real | `''` sentinel |");
     println!("| ----------------- | ---: | ------------: |");
     println!("| `name`            | {n_name_r:>4} | {n_name_s:>13} |");
@@ -760,262 +809,5 @@ fn print_report(r: &BackfillReport) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn db_err() -> EnrichError {
-        EnrichError::Database(clickhouse::error::Error::Custom("boom".to_owned()))
-    }
-
-    #[test]
-    fn effective_chunk_no_limit_returns_chunk_size() {
-        assert_eq!(effective_chunk(200, None, 0), 200);
-        assert_eq!(effective_chunk(200, None, 1_000), 200);
-    }
-
-    #[test]
-    fn effective_chunk_caps_at_remaining_when_below_chunk_size() {
-        assert_eq!(effective_chunk(200, Some(50), 0), 50);
-        assert_eq!(effective_chunk(200, Some(50), 30), 20);
-    }
-
-    #[test]
-    fn effective_chunk_full_chunk_when_remaining_exceeds_chunk_size() {
-        assert_eq!(effective_chunk(200, Some(1_000), 0), 200);
-    }
-
-    #[test]
-    fn limit_reached_no_limit_is_false() {
-        assert!(!limit_reached(None, 0));
-        assert!(!limit_reached(None, 1_000_000));
-    }
-
-    #[test]
-    fn limit_reached_below_cap_is_false() {
-        assert!(!limit_reached(Some(50), 49));
-    }
-
-    #[test]
-    fn limit_reached_at_or_above_cap_is_true() {
-        assert!(limit_reached(Some(50), 50));
-        assert!(limit_reached(Some(50), 51));
-    }
-
-    #[test]
-    fn report_new_initialises_counters_to_zero() {
-        let r = BackfillReport::new("sep1-assets");
-        assert_eq!(r.kind, "sep1-assets");
-        assert_eq!(r.processed, 0);
-        assert_eq!(r.enriched, 0);
-        assert_eq!(r.sentinel, 0);
-        assert_eq!(r.unreachable, 0);
-        assert_eq!(r.db_failed, 0);
-    }
-
-    #[test]
-    fn tally_real_and_sentinel_increment_separately() {
-        let mut r = BackfillReport::new("sep1-assets");
-        tally(&mut r, "k", Ok(EnrichOutcome::Real));
-        tally(&mut r, "k2", Ok(EnrichOutcome::Sentinel));
-        assert_eq!(r.processed, 2);
-        assert_eq!(r.enriched, 1);
-        assert_eq!(r.sentinel, 1);
-        assert_eq!(r.unreachable, 0);
-        assert_eq!(r.db_failed, 0);
-    }
-
-    #[test]
-    fn tally_transient_increments_unreachable() {
-        let mut r = BackfillReport::new("sep1-assets");
-        tally(
-            &mut r,
-            "1-USDC-42-7",
-            Err(EnrichError::Transient("dns fail".into())),
-        );
-        assert_eq!(r.processed, 1);
-        assert_eq!(r.unreachable, 1);
-    }
-
-    #[test]
-    fn tally_database_error_increments_db_failed() {
-        let mut r = BackfillReport::new("sep1-assets");
-        tally(&mut r, "k", Err(db_err()));
-        assert_eq!(r.processed, 1);
-        assert_eq!(r.db_failed, 1);
-    }
-
-    #[test]
-    fn tally_mixed_outcomes_accumulate_correctly() {
-        let mut r = BackfillReport::new("nft-metadata");
-        tally(&mut r, "a", Ok(EnrichOutcome::Real));
-        tally(&mut r, "b", Ok(EnrichOutcome::Sentinel));
-        tally(
-            &mut r,
-            "c",
-            Err(EnrichError::Transient("upstream 502".into())),
-        );
-        tally(&mut r, "d", Err(db_err()));
-        tally(&mut r, "e", Ok(EnrichOutcome::Real));
-        assert_eq!(r.processed, 5);
-        assert_eq!(r.enriched, 2);
-        assert_eq!(r.sentinel, 1);
-        assert_eq!(r.unreachable, 1);
-        assert_eq!(r.db_failed, 1);
-    }
-
-    /// CH-backed candidate-query smoke (task 0231 step 5): `select_sep1_chunk`
-    /// returns only classic assets (type 1; a SAC is a facet, ADR 0051) with no
-    /// `asset_enrichment` row, skips the enriched one, excludes native;
-    /// `--force-retry` drops the NOT-IN. `#[ignore]` (needs live local CH).
-    #[tokio::test]
-    #[ignore = "needs live local ClickHouse"]
-    async fn select_sep1_chunk_skips_enriched_and_native() {
-        let client = db_clickhouse::client(&db_clickhouse::Config::from_env());
-        // 1 classic un-enriched, 1 classic-with-SAC-facet enriched (type 1 now,
-        // ADR 0051), 1 native (type-excluded).
-        client
-            .query(
-                "INSERT INTO assets \
-                 (asset_type, asset_code, issuer_id, contract_id) \
-                 VALUES (1,'AAA',7001,0), \
-                        (1,'BBB',7002,0), \
-                        (0,'',0,0)",
-            )
-            .execute()
-            .await
-            .expect("seed assets");
-        client
-            .query(
-                "INSERT INTO asset_enrichment \
-                 (asset_type, asset_code, issuer_id, contract_id, icon_url, name, version) \
-                 VALUES (1,'BBB',7002,0,'i','n',now64(3))",
-            )
-            .execute()
-            .await
-            .expect("seed enrichment");
-
-        // Standard → only AAA (BBB enriched-skip, native type-skip).
-        let got = select_sep1_chunk(&client, None, 100, DrainMode::Untried)
-            .await
-            .expect("candidate query");
-        assert_eq!(
-            got,
-            vec![AssetKey {
-                asset_type: 1,
-                asset_code: "AAA".into(),
-                issuer_id: 7001,
-                contract_id: 0,
-            }],
-        );
-
-        // Force → AAA + BBB (NOT-IN dropped), still no native.
-        let forced = select_sep1_chunk(&client, None, 100, DrainMode::All)
-            .await
-            .expect("force-retry query");
-        assert_eq!(forced.len(), 2);
-        assert!(forced.iter().all(|k| k.asset_type == 1));
-
-        client
-            .query(
-                "ALTER TABLE assets DELETE WHERE asset_code IN ('AAA','BBB') \
-                 OR (asset_type = 0 AND asset_code = '')",
-            )
-            .execute()
-            .await
-            .expect("cleanup assets");
-        client
-            .query("ALTER TABLE asset_enrichment DELETE WHERE asset_code = 'BBB'")
-            .execute()
-            .await
-            .expect("cleanup enrichment");
-    }
-
-    /// NFT counterpart — `select_nft_chunk` skips the enriched key, returns the
-    /// rest; `--force-retry` returns all. `#[ignore]`.
-    #[tokio::test]
-    #[ignore = "needs live local ClickHouse"]
-    async fn select_nft_chunk_skips_enriched() {
-        let client = db_clickhouse::client(&db_clickhouse::Config::from_env());
-        client
-            .query("INSERT INTO nfts (contract_id, token_id) VALUES (6001,'1'),(6002,'2')")
-            .execute()
-            .await
-            .expect("seed nfts");
-        client
-            .query(
-                "INSERT INTO nft_enrichment \
-                 (contract_id, token_id, name, media_url, collection_name, version) \
-                 VALUES (6001,'1','n','m','c',now64(3))",
-            )
-            .execute()
-            .await
-            .expect("seed nft enrichment");
-
-        let got = select_nft_chunk(&client, None, 100, DrainMode::Untried)
-            .await
-            .expect("candidate query");
-        assert_eq!(
-            got,
-            vec![NftKey {
-                contract_id: 6002,
-                token_id: "2".into(),
-            }],
-        );
-
-        let forced = select_nft_chunk(&client, None, 100, DrainMode::All)
-            .await
-            .expect("force-retry");
-        assert_eq!(forced.len(), 2);
-
-        client
-            .query("ALTER TABLE nfts DELETE WHERE contract_id IN (6001,6002)")
-            .execute()
-            .await
-            .expect("cleanup nfts");
-        client
-            .query("ALTER TABLE nft_enrichment DELETE WHERE contract_id = 6001")
-            .execute()
-            .await
-            .expect("cleanup enrichment");
-    }
-
-    /// `--retry-sentinels` mode: candidate = existing all-`''` rows only.
-    /// A real row and a PARTIAL (real icon + `''` name) must be excluded —
-    /// proving partials are never re-fetched/clobbered. `#[ignore]`.
-    #[tokio::test]
-    #[ignore = "needs live local ClickHouse"]
-    async fn select_sep1_chunk_sentinels_excludes_real_and_partial() {
-        let client = db_clickhouse::client(&db_clickhouse::Config::from_env());
-        client
-            .query(
-                "INSERT INTO asset_enrichment \
-                 (asset_type, asset_code, issuer_id, contract_id, icon_url, name, version) VALUES \
-                 (1,'REAL',8001,0,'https://i','n',now64(3)), \
-                 (1,'PART',8002,0,'https://i','',now64(3)), \
-                 (1,'SENT',8003,0,'','',now64(3))",
-            )
-            .execute()
-            .await
-            .expect("seed enrichment");
-
-        let got = select_sep1_chunk(&client, None, 100, DrainMode::Sentinels)
-            .await
-            .expect("sentinels query");
-        assert_eq!(
-            got,
-            vec![AssetKey {
-                asset_type: 1,
-                asset_code: "SENT".into(),
-                issuer_id: 8003,
-                contract_id: 0,
-            }],
-            "only the all-'' row — real + partial excluded"
-        );
-
-        client
-            .query("ALTER TABLE asset_enrichment DELETE WHERE asset_code IN ('REAL','PART','SENT')")
-            .execute()
-            .await
-            .expect("cleanup");
-    }
-}
+#[path = "tests/main_tests.rs"]
+mod tests;

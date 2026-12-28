@@ -50,8 +50,8 @@ that source, not an independent redesign.
 ## 2. Architectural Role
 
 The indexing pipeline sits between canonical Stellar data sources and the explorer's owned
-ClickHouse schema (hosted on the Hetzner AX52 box; Lambdas reach it via the Caddy mTLS
-reverse proxy at `ch.sorobanscan.rumblefish.dev`).
+ClickHouse schema (hosted on the Hetzner box `ch-prod-01`; Lambdas reach it via the Caddy
+mTLS reverse proxy at `ch.sorobanscan.com`).
 
 Its role is to:
 
@@ -77,13 +77,22 @@ ends at ClickHouse on Hetzner via the mTLS proxy:
 
 ```text
 Stellar Network peers / history archives
-  -> Galexie on ECS Fargate (eu-central-1)
+  -> Galexie on Hetzner ch-prod-01 (Docker Compose; S3 credentials via IAM Roles Anywhere)
   -> S3 bucket: stellar-ledger-data
   -> SNS topic: {env}-ledger-events    (S3 ObjectCreated notification; fan-out, task 0306)
   -> SQS queue: ledger-ingest          (SNS subscription, rawMessageDelivery=true)
   -> Lambda: Ledger Processor (eu-central-1, ARM64, out-of-VPC; SQS event-source-mapping)
-  -> Caddy mTLS reverse proxy (Hetzner AX52)
-  -> ClickHouse 26.x (Hetzner AX52)
+  -> Caddy mTLS reverse proxy (Hetzner ch-prod-01)
+  -> ClickHouse 26.x (Hetzner ch-prod-01)
+```
+
+**Production has run the chain below since 2026-12-23**; the one above is its
+rollback. The indexer's `serve` on the box (task 0694) replaces everything after
+the bucket. With `galexie_box_store=true` (task 0691) the bucket is the box store
+on the same host, and nothing in this chain is on AWS:
+
+```text
+  -> Galexie -> versitygw, bucket stellar-ledger-data -> indexer serve -> ClickHouse   (all on ch-prod-01)
 ```
 
 The S3 → SNS → SQS → Lambda hop (not a direct S3 → Lambda trigger) is deliberate
@@ -126,7 +135,11 @@ as "process this object":
   only when it stored new ledgers itself (the chain had died), and a chain
   message whose ledger another chain already stored is dropped, so two chains
   merge. About one wake per ledger; per wake one extra ClickHouse read, a
-  primary-key lookup of the newest close time. On mainnet the body stays
+  primary-key lookup of the newest close time. Lambda's recursive-loop
+  detection would drop every 17th hop of a chain, so it is switched off for
+  this indexer only (`recursiveLoop`, `compute-stack.ts`); the alarm
+  `<env>-indexer-runaway-wakeups` (over 400 wake-up messages sent per 15
+  minutes, twice in a row) stands in for it. On mainnet the body stays
   ignored. An empty database reading the lake starts at the network's first
   closed ledger (2), so testnet rebuilds itself after a reset; an empty
   database reading our own bucket (mainnet) waits for a seeding backfill.
@@ -146,7 +159,9 @@ workstations and lands directly into the same Hetzner ClickHouse (the
 
 The pipeline depends on seven primary runtime components:
 
-- **Galexie on ECS Fargate (eu-central-1)** for canonical ledger export
+- **Galexie on the Hetzner box `ch-prod-01`** for canonical ledger export — a
+  Docker container beside ClickHouse, on its own network with no route to it,
+  writing S3 with IAM Roles Anywhere credentials (§5.1)
 - **S3** for transient `LedgerCloseMeta` object storage
 - **`{env}-ledger-events` SNS topic** as the fan-out point so S3 doorbells reach
   both the indexer's queue and a second tenant (prices-api) on its own queue
@@ -157,12 +172,13 @@ The pipeline depends on seven primary runtime components:
 - **Ledger Processor Lambda** for event-driven parsing and persistence (ARM64,
   out-of-VPC, AWS Parameters and Secrets Lambda Extension for mTLS cert
   retrieval; driven by an SQS event-source-mapping with
-  `ReportBatchItemFailures`)
+  `ReportBatchItemFailures`), or in its place the same code as a container on
+  `ch-prod-01`, which needs neither the topic nor the queue (§5.2.1)
 - **Caddy reverse proxy on Hetzner** terminates mTLS, validates the client
   cert chain, maps the cert CN → CH user via `CLICKHOUSE_CN_USER_MAP`, and
   forwards to the local CH on loopback (per
   [`security/clickhouse-rbac.md`](../security/clickhouse-rbac.md))
-- **ClickHouse 26.x on Hetzner AX52** as the explorer's owned storage target
+- **ClickHouse 26.x on Hetzner `ch-prod-01`** as the explorer's owned storage target
 
 ### 3.3 Why the Pipeline Is Structured This Way
 
@@ -219,10 +235,23 @@ The pipeline should preserve this artifact contract unless the main overview cha
 
 ### 5.1 Live Source
 
-Live ingestion uses self-hosted Galexie running continuously on ECS Fargate.
+Live ingestion uses self-hosted Galexie running continuously on the Hetzner box
+`ch-prod-01`, the ClickHouse host, as its own Docker Compose project
+(`docker-compose.galexie.yml`, deployed by the Ansible role `galexie`).
 
 Galexie connects to Stellar network peers through Captive Core and exports ledger-close
 artifacts continuously.
+
+Galexie never talks to ClickHouse. Its Docker network (`172.31.201.0/28`) has no
+route to it, and it holds no mTLS bundle. It writes the ledger bucket in `append`
+mode with conditional PUTs (`If-None-Match: *`), so an existing file is never
+overwritten. That bucket is on the box store since 2026-12-23 (task 0691), opened
+with the store's own keys. On S3, the rollback, Galexie authenticates through IAM
+Roles Anywhere: a certificate whose key never leaves the box, exchanged for 12 h
+sessions that work only from the box's IP. Everything downstream starts at the
+ledger file, so it does not depend on where Galexie runs. The ECS Fargate service
+of the Ingestion stack is kept at zero tasks as the rollback path; see
+[`infrastructure-overview.md` §5.1](../infrastructure/infrastructure-overview.md#51-ingestion-components).
 
 The design expectation is roughly one file every 5 to 6 seconds, aligned with ledger-close
 cadence.
@@ -248,7 +277,21 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    for `asset_transfers`; a token event the decoder rejects is logged as an
    `error!` for the ledger (per-event detail on the
    `xdr_parser::asset_transfers` target) and never becomes a row
-3. for each ledger in the batch: call
+3. for each ledger in the batch: first, for every contract whose instance
+   changed in the ledger and whose program declares `decimals` (SEP-41
+   token) or `name` and `symbol` (SEP-50 NFT), run the declared functions
+   among `decimals` / `name` / `symbol` locally
+   (`indexer::contract_metadata::contract_metadata_writes`,
+   `crates/contract-executor`) over this ledger's instances and programs plus
+   `wasm_programs` / `contract_instances`. These are the only
+   `soroban_contract_metadata` writes; the parser reads no metadata. A
+   contract whose run fails or needs persistent data writes nothing and keeps
+   its row. ClickHouse reads: one per ledger for the changed programs'
+   interfaces, then per contract its program's bytes and any other contract's
+   instance a run asks for; a read error fails the ledger, as a write error
+   does (task 0620,
+   [ADR 0061](../../../lore/2-adrs/0061_execute-contract-view-functions-locally.md)).
+   `backfill-runner run` does the same. Then call
    `db_clickhouse::persist::persist_ledger_clickhouse(&client, &parsed.*)`
    — the same wrapper backfill's `Sink::persist_ledger` fallback drives.
    It stages rows via
@@ -275,13 +318,15 @@ duplicate `ledgers` rows for those sequences (see §5.3 note).
    almost always infra turbulence; availability beats a marginal retry
    cost on an unrecognised permanent error (3 wasted retries → same DLQ
    terminal state). See `is_retryable_bad_response` /
-   `CH_PERMANENT_CODES` in `crates/indexer/src/handler/mod.rs`
-5. emit a CW custom metric `LastProcessedLedgerSequence` after each
-   ledger's commit — fire-and-forget; failures are warn-logged but do not
-   abort the batch
-6. **enrichment SQS publish is stubbed** (task 0241) — re-enablement
-   awaits the paired CH-aware rewrite of producer + `enrichment-worker`
-   write path. See [`enrichment.md`](./enrichment.md) for the design intent
+   `CH_PERMANENT_CODES` in `crates/indexer/src/handler/persist_retry.rs`
+5. print `IngestionLagSeconds` as one EMF line on stdout after each
+   ledger's commit; CloudWatch Logs turns it into the custom metric, with
+   no API call (task 0673). The service binary sends the same series itself
+   (§5.2.1)
+6. after a file's ledgers are stored, publish its enrichment candidates to
+   SQS: the classic/SAC assets and freshly minted NFTs that a ClickHouse
+   anti-join does not find enriched yet (task 0231, fail-open; a failed
+   publish never fails the file). See [`enrichment.md`](./enrichment.md)
    The per-table column-by-column write order, FK dependencies, and the
    `liquidity_pools` orphan sentinel handling (per
    [ADR 0041](../../../lore/2-adrs/0041_lp-positions-orphan-handling-state-filter-and-sentinel-pool.md))
@@ -349,6 +394,72 @@ Postgres (task 0244); its ordering rationale is preserved in
 The schema design rationale it relied on (BYTEA hashes, surrogate IDs, etc.)
 carries forward to the ClickHouse schema per ADRs 0024 / 0026 / 0029 / 0030 / 0031.
 
+#### 5.2.1 The same loop as a service (`serve`)
+
+`crates/indexer` builds a second binary, `serve` (`src/bin/serve.rs`,
+`indexer::serve`), for running the indexer as a long-lived process beside
+ClickHouse (task 0693). Its image (`crates/Dockerfile`: linux/amd64,
+Debian slim, run as root) is built by the release workflow and pushed to GHCR
+([deployment guide](../../deployment.md#releases-and-the-ci-deploy-path)).
+The Ansible role `ingestion` installs it on `ch-prod-01`, pinned by digest in
+`docker-compose.ingestion.yml` (task 0694).
+
+**One of the two runs, never both**: they would race the cursor, and neither
+checks for the other. `indexerBox.live` in `infra/envs/production.json` says
+which is production's: `true` is the box, and Compute then deploys the Lambda's
+queue mapping disabled; anything else is the Lambda. Installing the role
+starts nothing; a start needs `indexer_box_running=true` in the inventory, and
+the role refuses it while the mapping is on. Both continue from the same
+`max(sequence)`, so a switch either way moves no data. The Lambda reads only S3,
+so Galexie's move to the box store is rolled back before it:
+[cutover and rollback](../../../infra-hetzner/README.md#indexer-on-the-box-task-0694).
+
+It calls the same `reconcile()` in a loop, so every step above is the same code:
+a reconcile that stored ledgers is followed at once, one that found nothing by a
+1 s wait, a failed one by an `error!` carrying `alarm = "indexer_failure"` and a
+`cause` (`s3`, `parse`, `clickhouse`, `timeout`) and a wait of 5 s that doubles
+with each failure in a row, up to 60 s. Nothing wakes it: it finds
+the next file by asking S3 for the key after the newest `ledgers` row. It keeps
+no state of its own.
+
+Two limits on time, the first in `reconcile()` and so in the Lambda too:
+
+- **One step**: the cursor query, the HEAD, or one file from download to
+  enrichment publish, may take 120 s (`FILE_TIMEOUT`). Past it the reconcile
+  fails with `cause = "timeout"`. The clients set no limit of their own, so a
+  request that never answers would otherwise hold the loop.
+- **One reconcile** in `serve` is abandoned after 720 s, as the Lambda's
+  function timeout did. A backstop: each step has its own limit.
+
+**Stopping.** A kill before a ledger's `ledgers` row leaves the ledger to be
+written again by the next start. A file's enrichment candidates are published
+after that row, so a kill in between would lose them: `serve` therefore takes
+SIGTERM, finishes the file it is on and exits. Only SIGKILL can lose them.
+
+What differs from the Lambda:
+
+- **ClickHouse** — plain HTTP to `CLICKHOUSE_URL` with a user and password
+  (`db_clickhouse::Config::from_env`), no mTLS bundle and no Secrets Manager.
+  `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and
+  `CLICKHOUSE_DATABASE` must be set; there are no defaults. On the box it is
+  `ingestion_writer` at `http://clickhouse:8123` over ClickHouse's Docker
+  network, where that user has no password (the variable is a placeholder).
+- **Configuration** — `ENV_NAME`, `BUCKET_NAME`, `STELLAR_NETWORK_PASSPHRASE`
+  and `ENRICHMENT_QUEUE_URL` are required too, and so is an AWS region
+  (`AWS_REGION`); it exits without them. It reads our own bucket only and refuses the public data lake
+  or a `PUBLIC_ARCHIVE_PREFIX`. `LEDGER_S3_ENDPOINT` points it at another
+  S3-compatible store, which then needs its own keys in
+  `LEDGER_S3_ACCESS_KEY_ID` and `LEDGER_S3_SECRET_ACCESS_KEY`: the AWS
+  identity still signs the SQS and CloudWatch calls.
+- **`IngestionLagSeconds`** — a process outside Lambda has no EMF, so it sends
+  the metric with `PutMetricData`: every 15 s, what each minute recorded since
+  the last send as a count, sum, minimum and maximum, under the same namespace
+  and `Environment` dimension. CloudWatch adds the parts of a minute, and the
+  stall alarm reads the maximum, so it sees the same series. A stretch with no
+  ledger sends nothing (the alarm treats missing data as breaching); a call
+  that is refused or unanswered after 10 s is sent again with the next one, for
+  up to two hours of minutes.
+
 ### 5.3 Write Target
 
 The live ingestion path writes directly to the explorer's owned ClickHouse
@@ -363,6 +474,7 @@ schema on Hetzner. That write includes both:
 - derived explorer-facing state (`accounts`, `soroban_contracts`,
   `wasm_programs` (each program's bytes and interface,
   [ADR 0061](../../../lore/2-adrs/0061_execute-contract-view-functions-locally.md)),
+  `contract_instances` (each contract's instance entry, whole),
   `assets`, `nfts`, `nfts_pending`, the
   ownership changes located by each change's source event
   `nft_ownership_changes{,_pending}` (task 0424), `liquidity_pools`,
@@ -437,7 +549,7 @@ mismatch against Horizon on 980 stratified samples.
 Live ingestion and backfill now write to the same Hetzner CH instance. The
 indexer crate's `parse_ledger` half is shared; the persist half is two-flavored:
 
-- **live (Lambda):** Galexie (ECS Fargate eu-central-1) → S3
+- **live (Lambda):** Galexie (Hetzner `ch-prod-01`) → S3
   `stellar-ledger-data` → `ledger-ingest` SQS → Ledger Processor Lambda →
   Caddy mTLS → Hetzner CH
 - **backfill (CLI):** `backfill-runner` → same parse path
@@ -576,12 +688,12 @@ Allocation rule (codified by [ADR 0043](../../../lore/2-adrs/0043_field-allocati
 The normal live path is:
 
 ```text
-Galexie (ECS Fargate eu-central-1) -> S3 (~5-6 s per ledger)
-                                    -> ledger-ingest SQS
-                                    -> Lambda Ledger Processor
-                                    -> Caddy mTLS (Hetzner)
-                                    -> ClickHouse 26.x
-                                    (total ~<10 s from ledger close to DB write)
+Galexie (Hetzner ch-prod-01) -> S3 (~5-6 s per ledger)
+                             -> ledger-ingest SQS
+                             -> Lambda Ledger Processor
+                             -> Caddy mTLS (Hetzner)
+                             -> ClickHouse 26.x
+                             (total ~<10 s from ledger close to DB write)
 ```
 
 This sets the baseline expectation for ingestion freshness. The
@@ -593,7 +705,8 @@ CH max sequence) at steady state.
 The pipeline currently assumes:
 
 - **Galexie restart recovery**: Galexie is checkpoint-aware and resumes from the last
-  exported ledger automatically
+  exported ledger automatically (`append` starts at the bucket's newest file + 1);
+  Docker restarts the container when it exits (`restart: unless-stopped`)
 - **Ledger Processor failure recovery**: the doorbell reconcile resumes from
   the durable cursor (`max(sequence)`), so recovery needs no per-event state.
   A reconcile that hits a gap or its time budget acks the doorbell; a hard
@@ -642,9 +755,11 @@ For the indexing pipeline, that means:
 
 - no hidden dependency on internal-only ingestion services
 - no hidden dependency on external explorer APIs
-- a fully reproducible Galexie -> S3 -> Lambda -> CH flow (the CH side is
-  Ansible-managed on a generic Linux box; `infra-hetzner/` is provider-neutral
-  apart from the bare-metal provisioning bit)
+- a fully reproducible Galexie -> S3 -> Lambda -> CH flow (the CH side and
+  Galexie are Ansible-managed on a generic Linux box; `infra-hetzner/` is
+  provider-neutral apart from the bare-metal provisioning bit, and the `galexie`
+  role expects IAM Roles Anywhere's `aws_signing_helper` on the host, which
+  stellar-x402's playbook installs on `ch-prod-01`)
 
 ## 9. Boundaries and Delivery Notes
 

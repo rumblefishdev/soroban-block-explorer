@@ -55,7 +55,7 @@ export default function PrivacyPolicyPage() {
     <Stack spacing={3} sx={{ maxWidth: 880, mx: 'auto' }}>
       <PageHeader
         title="Privacy Policy"
-        subtitle="Last updated: September 23, 2026"
+        subtitle="Last updated: December 16, 2026"
       />
       <Card component="article" sx={proseSx}>
         <p>
@@ -282,6 +282,14 @@ export default function PrivacyPolicyPage() {
         <p>
           The processing of information by that third-party server is governed
           by the policies and practices of its operator.
+        </p>
+
+        <h3>Verified source code</h3>
+        <p>
+          When you open the Verified Code tab of a contract, your browser
+          downloads the source archive directly from the verifier that published
+          it, such as BlockSmith. The verifier may therefore receive your IP
+          address, browser information and the request for that archive.
         </p>
 
         <h2>7. Hosting and Infrastructure</h2>

@@ -10,6 +10,7 @@ pub mod asset_code;
 pub mod claimable_balance;
 pub mod classification;
 pub mod contract;
+pub mod contract_instance;
 pub mod error;
 pub mod event;
 pub mod event_filters;
@@ -36,7 +37,6 @@ pub mod public_archive;
 pub mod sac;
 pub mod scval;
 pub mod state;
-pub mod token_metadata;
 pub mod transaction;
 pub mod types;
 
@@ -64,25 +64,23 @@ pub use op_source::extract_op_source_per_contract;
 pub use operation::{extract_operations, op_result_code, tx_op_results, tx_op_results_any};
 pub use sac::{
     MAINNET_PASSPHRASE, SacOverride, TESTNET_PASSPHRASE, derive_sac_contract_id, derive_sac_strkey,
-    extract_sac_identities, net_id, network_id, passphrase_for, sac_override_from_event_topics,
+    net_id, network_id, passphrase_for, sac_override_from_event_topics,
 };
 pub use scval::scval_to_typed_json;
 pub use state::{
     SacBalanceValue, decode_sac_balance_value, dedup_final_pool_snapshots, detect_assets,
     detect_classic_credit_assets, detect_nfts, extract_account_states,
-    extract_contract_deployments, extract_contract_metadata_writes, extract_liquidity_pools,
-    extract_lp_positions, extract_nft_ownership_events, extract_soroban_token_balances,
-    native_asset_singleton,
+    extract_contract_deployments, extract_liquidity_pools, extract_lp_positions,
+    extract_nft_ownership_events, extract_soroban_token_balances, native_asset_singleton,
 };
-pub use token_metadata::TokenMetadata;
 pub use transaction::{collect_tx_results, extract_transactions};
 pub use types::{
     ContractFunction, EventBody, EventOrigin, ExtractedAccountState, ExtractedAsset,
-    ExtractedContractDeployment, ExtractedContractMetadata, ExtractedEvent, ExtractedInvocation,
-    ExtractedLedger, ExtractedLedgerEntryChange, ExtractedLiquidityPool,
-    ExtractedLiquidityPoolSnapshot, ExtractedLpPosition, ExtractedNft, ExtractedNftEvent,
-    ExtractedOperation, ExtractedSorobanBalance, ExtractedTransaction, ExtractedWasmProgram,
-    NftEvent, SacAssetIdentity,
+    ExtractedContractDeployment, ExtractedEvent, ExtractedInvocation, ExtractedLedger,
+    ExtractedLedgerEntryChange, ExtractedLiquidityPool, ExtractedLiquidityPoolSnapshot,
+    ExtractedLpPosition, ExtractedNft, ExtractedNftEvent, ExtractedOperation,
+    ExtractedSorobanBalance, ExtractedTransaction, ExtractedWasmProgram, NftEvent,
+    SacAssetIdentity,
 };
 
 use stellar_xdr::{LedgerCloseMetaBatch, ReadXdr};

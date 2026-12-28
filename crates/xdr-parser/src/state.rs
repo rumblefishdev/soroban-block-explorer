@@ -11,10 +11,9 @@ use tracing::{instrument, warn};
 
 use crate::classification::{ContractClassification, classify_contract_from_wasm_spec};
 use crate::types::{
-    ExtractedAccountState, ExtractedAsset, ExtractedContractDeployment, ExtractedContractMetadata,
-    ExtractedLedgerEntryChange, ExtractedLiquidityPool, ExtractedLiquidityPoolSnapshot,
-    ExtractedLpPosition, ExtractedNft, ExtractedNftEvent, ExtractedSorobanBalance,
-    ExtractedWasmProgram, NftEvent, SacAssetIdentity,
+    ExtractedAccountState, ExtractedAsset, ExtractedContractDeployment, ExtractedLedgerEntryChange,
+    ExtractedLiquidityPool, ExtractedLiquidityPoolSnapshot, ExtractedLpPosition, ExtractedNft,
+    ExtractedNftEvent, ExtractedSorobanBalance, ExtractedWasmProgram, NftEvent, SacAssetIdentity,
 };
 use domain::{AssetFamily, ContractType, NftEventType};
 
@@ -27,15 +26,11 @@ use domain::{AssetFamily, ContractType, NftEventType};
 /// Identifies new contract instances by looking for `contract_data` entries
 /// with the contract instance key. Detects SACs from the executable type.
 ///
-/// `sac_identities` maps `contract_id` (the deterministic preimage hash
-/// per stellar-core, see `crate::sac::derive_sac_contract_id`) to the
-/// underlying classic asset for every SAC found in the current batch's
-/// transaction envelopes (top-level `CreateContract` ops AND
-/// `CreateContractHostFn` auth entries — task 0160). For SAC
-/// deployments without a matching identity (e.g. replay from
-/// mid-ledger without the original deploy tx) the deployment still
-/// lands here with `sac_asset: None`; `detect_assets` then skips the
-/// asset row with a `tracing::warn` rather than fabricate one.
+/// A SAC's identity (the asset it wraps) is read from the instance entry
+/// itself — see [`crate::sac::sac_identity_from_instance`]; `network_id` is
+/// what proves the name derives to the contract. An instance whose storage
+/// names no asset lands with `sac_asset: None`; `detect_assets` then skips
+/// the asset row with a `tracing::warn` rather than fabricate one.
 ///
 /// `deployer_by_contract` maps `contract_id` to the per-op effective
 /// source for every `CreateContract*` reachable from the batch's
@@ -51,7 +46,7 @@ use domain::{AssetFamily, ContractType, NftEventType};
 pub fn extract_contract_deployments(
     changes: &[ExtractedLedgerEntryChange],
     tx_source_account: &str,
-    sac_identities: &HashMap<String, SacAssetIdentity>,
+    network_id: &[u8; 32],
     deployer_by_contract: &HashMap<String, String>,
 ) -> Vec<ExtractedContractDeployment> {
     let mut deployments = Vec::new();
@@ -89,12 +84,10 @@ pub fn extract_contract_deployments(
             ContractType::Other
         };
 
-        // Task 0160: SAC identity is keyed by the deterministic preimage
-        // hash (== contract_id). Lookup is O(1) and correlation-free —
-        // works across multi-SAC tx, factory deploys (auth entries), and
-        // batch boundaries.
         let sac_asset = if is_sac {
-            sac_identities.get(&contract_id).cloned()
+            data.get("val").and_then(|val| {
+                crate::sac::sac_identity_from_instance(&contract_id, val, network_id)
+            })
         } else {
             None
         };
@@ -119,60 +112,7 @@ pub fn extract_contract_deployments(
     deployments
 }
 
-/// Extract token-metadata writes from contract-instance `created` / `updated`
-/// changes that carry a `Symbol("METADATA")` struct in instance storage.
-///
-/// Reads the typed `change.token_metadata` (populated in `ledger_entry_changes`,
-/// chain-verified location — task 0297) rather than re-decoding. Emits one
-/// [`ExtractedContractMetadata`] per qualifying change, for the
-/// `soroban_contract_metadata` side table (task 0297).
-///
-/// - `created` + `updated` + `restored` carry the current value and are kept;
-///   `state` (pre-image) and `removed` are ignored. `restored` matters because
-///   an instance restored from archival is the first time live ingestion may
-///   see a contract's METADATA — dropping it would leave a cold-start hole.
-/// - **SACs are skipped at extraction**: `entry_token_metadata` already returns
-///   `None` for SAC instances (their name/symbol/decimals derive from the asset
-///   identity), so a SAC change simply has no `token_metadata` to emit here.
-pub fn extract_contract_metadata_writes(
-    changes: &[ExtractedLedgerEntryChange],
-) -> Vec<ExtractedContractMetadata> {
-    let mut out = Vec::new();
-    for change in changes {
-        // Cheap structural guards first, so we never clone metadata for a
-        // change we then drop.
-        if change.entry_type != "contract_data" {
-            continue;
-        }
-        if !matches!(
-            change.change_type.as_str(),
-            "created" | "updated" | "restored"
-        ) {
-            continue;
-        }
-        if !is_contract_instance_key(&change.key) {
-            continue;
-        }
-        let Some(contract_id) = extract_contract_id_from_key(&change.key) else {
-            continue;
-        };
-        // `None` for SACs (skipped at extraction) and for instances without a
-        // METADATA struct — both correctly drop out here.
-        let Some(metadata) = change.token_metadata.clone() else {
-            continue;
-        };
-        out.push(ExtractedContractMetadata {
-            contract_id,
-            metadata,
-            ledger: change.ledger_sequence,
-        });
-    }
-    out
-}
-
-/// Pull the `contract` StrKey from a ContractData ledger key. Used by
-/// `extract_contract_metadata_writes` to dispatch instance-storage METADATA
-/// writes to the right contract row.
+/// Pull the `contract` StrKey from a ContractData ledger key.
 fn extract_contract_id_from_key(key: &Value) -> Option<String> {
     key.get("contract")
         .and_then(|v| v.as_str())
@@ -648,13 +588,11 @@ pub fn extract_lp_positions(changes: &[ExtractedLedgerEntryChange]) -> Vec<Extra
 ///    (ADR 0051): a `classic_credit` (type 1) or `native` (type 0) row with the
 ///    SAC handle in `sac_contract_id` (the deploy's derived `C…`) + `sac_deployed
 ///    = true`; the key `contract_id` stays unset (reserved for soroban identity).
-///    Identity comes from `deployment.sac_asset` (resolved from
-///    `ContractIdPreimage::FromAsset` via `crate::sac::extract_sac_identities`
-///    in the indexer). Two shapes:
+///    Identity comes from `deployment.sac_asset` (read from the SAC's own
+///    instance entry, `crate::sac::sac_identity_from_instance`). Two shapes:
 ///    - `Credit { code, issuer }` → the classic_credit row for that pair.
 ///    - `Native` → the native (type 0) row (NULL code/issuer).
-///    - `None` (SAC deployment whose creating preimage is not in this
-///      batch) is logged as a warn and skipped — better to lose one row
+///    - `None` (SAC instance whose storage names no asset) is logged as a warn and skipped — better to lose one row
 ///      than fabricate identity.
 /// 2. **WASM-based deployments classifying as
 ///    [`ContractClassification::Fungible`]** — [`AssetFamily::Soroban`]

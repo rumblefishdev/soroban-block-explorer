@@ -21,6 +21,11 @@
 #   --tags hetzner      Robot API side-channel
 #   --tags storagebox   Cloud API: Borg Storage Box subaccount +
 #                       authorised_keys + first-run validation
+#   --tags galexie      Galexie (task 0687)
+#   --tags versitygw    box store for raw ledger files (task 0690)
+#   --tags ingestion    the indexer, the enrichment worker and prices' ledger
+#                       processor: identities, containers (tasks 0692, 0694,
+#                       0695)
 #
 # `--check --diff` is supported on every task; use it before
 # applying real changes.
@@ -32,9 +37,9 @@
   tasks:
     - name: Required environment values must be set
       # `| trim | length > 0` catches the whitespace-only case that
-      # bare `| length > 0` lets through — a typical paste-from-
-      # password-manager mistake where a trailing newline / space
-      # ends up as the entire value.
+      # bare `| length > 0` lets through — a typical hand-edit
+      # mistake where a trailing newline / space ends up as the
+      # entire value.
       ansible.builtin.assert:
         that:
           - hcloud_robot_user | trim | length > 0
@@ -68,7 +73,7 @@
                                      CLICKHOUSE_CN_USER_MAP via Caddy)
             BORG_PASSPHRASE         (random 40-byte base64)
             CH_DOMAIN               (Caddy site address — e.g.
-                                     ch.sorobanscan.rumblefish.dev)
+                                     ch.sorobanscan.com)
             ACME_EMAIL              (Let's Encrypt account email)
             OPERATOR_SSH_PUBKEYS    (one OpenSSH public key per line —
                                      who can SSH into the deploy user)
@@ -81,8 +86,11 @@
           the `storagebox` play discovers them from the Cloud API. Set them
           in env only to pin/override or to enable a `--tags backup`-only
           re-run (see group_vars/all.yml).
-          See infra-hetzner/README.md for the canonical password-manager
-          source for these values.
+          They all live in AWS Secrets Manager; load them fresh with:
+            eval "$(aws secretsmanager get-secret-value --region eu-central-1 \
+              --secret-id soroban/production/operator/env \
+              --query SecretString --output text)"
+          (infra-hetzner/README.md, "Prerequisites").
 
     - name: Every clickhouse_cn_user_pairs entry must be `<cn>:<user>` with safe chars
       # Mirrors the validation in infra-hetzner/ca/issue-client-cert.sh
@@ -177,6 +185,18 @@
           bypass this check and re-run as root.
       when: not (force_root | default(false) | bool)
       tags: always
+
+    - name: Check where Galexie writes, before anything changes
+      ansible.builtin.import_role:
+        name: galexie
+        tasks_from: preflight
+      tags: [galexie, ingestion]
+
+    - name: Check the ingestion services may start, before anything changes
+      ansible.builtin.import_role:
+        name: ingestion
+        tasks_from: preflight
+      tags: [ingestion]
   roles:
     - role: base
       tags: [base]
@@ -190,6 +210,26 @@
       tags: [app]
     - role: backup
       tags: [backup]
+    # Box store for raw ledger files, stage 2 of 0685 (task 0690). Before
+    # Galexie, which joins its network and writes to it with
+    # galexie_box_store=true (task 0691).
+    - role: versitygw
+      tags: [versitygw]
+    # Mainnet Galexie, the live ledger writer (task 0687). The container
+    # stays down unless inventory.ini says galexie_box_running=true.
+    - role: galexie
+      tags: [galexie]
+    # The indexer: its IAM Roles Anywhere identity (task 0692) and its
+    # container, which stays down unless inventory.ini says
+    # indexer_box_running=true (task 0694). A full run skips the role until
+    # inventory.ini has its ARNs (the stack's outputs, not the example's
+    # REPLACE_WITH_ values); --tags ingestion without them fails on the
+    # preflight's check. The enrichment worker (task 0695) is the role's
+    # second service, skipped until its own ARNs are there too. The third is
+    # stellar-prices-api's ledger processor, down unless prices_box_running=true.
+    - role: ingestion
+      tags: [ingestion]
+      when: (indexer_box_role_arn is defined and 'REPLACE_WITH' not in indexer_box_role_arn) or 'ingestion' in ansible_run_tags
 
 - name: Hetzner Storage Box — authorise Borg key + first-run validation
   # Controller-side, but every task delegates to the box: the box

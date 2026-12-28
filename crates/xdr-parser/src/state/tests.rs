@@ -2,6 +2,10 @@ use super::*;
 use serde_json::json;
 use std::collections::HashMap;
 
+/// Network id for tests whose contract ids are placeholders: no SAC identity
+/// can derive to them, so the network does not matter.
+const ANY_NETWORK: [u8; 32] = [0; 32];
+
 fn make_change(
     entry_type: &str,
     change_type: &str,
@@ -18,7 +22,6 @@ fn make_change(
         operation_index: None,
         ledger_sequence: 100,
         created_at: 1700000000,
-        token_metadata: None,
     }
 }
 
@@ -152,7 +155,7 @@ fn extract_wasm_contract_deployment() {
     )];
 
     let deployments =
-        extract_contract_deployments(&changes, "GDEPLOYER", &HashMap::new(), &HashMap::new());
+        extract_contract_deployments(&changes, "GDEPLOYER", &ANY_NETWORK, &HashMap::new());
     assert_eq!(deployments.len(), 1);
     assert_eq!(deployments[0].contract_id, "CABC123");
     assert_eq!(
@@ -185,11 +188,39 @@ fn extract_sac_deployment() {
     )];
 
     let deployments =
-        extract_contract_deployments(&changes, "GDEPLOYER", &HashMap::new(), &HashMap::new());
+        extract_contract_deployments(&changes, "GDEPLOYER", &ANY_NETWORK, &HashMap::new());
     assert_eq!(deployments.len(), 1);
     assert!(deployments[0].is_sac);
     assert_eq!(deployments[0].contract_type, ContractType::Token);
     assert!(deployments[0].wasm_hash.is_none());
+}
+
+/// Task 0571: a SAC deployed by another contract leaves no asset in its
+/// envelope; the identity comes from the instance entry itself, read through
+/// the production encoder (`entry_as_current_change`).
+#[test]
+fn extract_sac_deployment_takes_identity_from_the_instance_entry() {
+    use crate::sac::tests::{BCB_SAC, BCB_SAC_INSTANCE, entry_data};
+    use stellar_xdr::{LedgerEntry, LedgerEntryExt};
+    let entry = LedgerEntry {
+        last_modified_ledger_seq: 64_951_791,
+        data: entry_data(BCB_SAC_INSTANCE),
+        ext: LedgerEntryExt::V0,
+    };
+    let mut change = crate::ledger_entry_changes::entry_as_current_change(&entry).unwrap();
+    change.change_type = "created".into();
+
+    let net = crate::sac::network_id(crate::sac::MAINNET_PASSPHRASE);
+    let deployments = extract_contract_deployments(&[change], "GDEPLOYER", &net, &HashMap::new());
+    assert_eq!(deployments.len(), 1);
+    assert_eq!(deployments[0].contract_id, BCB_SAC);
+    assert_eq!(
+        deployments[0].sac_asset,
+        Some(SacAssetIdentity::Credit {
+            code: "BCB".into(),
+            issuer: "GD7P2H4MSVW3V6L34YFX7YZBIMWAOSSZVXELJANBPKMDRO34DYV37BCB".into(),
+        })
+    );
 }
 
 #[test]
@@ -211,7 +242,7 @@ fn skip_non_instance_contract_data() {
     )];
 
     let deployments =
-        extract_contract_deployments(&changes, "GDEPLOYER", &HashMap::new(), &HashMap::new());
+        extract_contract_deployments(&changes, "GDEPLOYER", &ANY_NETWORK, &HashMap::new());
     assert!(deployments.is_empty());
 }
 
@@ -513,135 +544,8 @@ fn skip_updated_contract_instance() {
     )];
 
     let deployments =
-        extract_contract_deployments(&changes, "GDEPLOYER", &HashMap::new(), &HashMap::new());
+        extract_contract_deployments(&changes, "GDEPLOYER", &ANY_NETWORK, &HashMap::new());
     assert!(deployments.is_empty());
-}
-
-// -- extract_contract_metadata_writes (task 0297 side-table source) --
-
-/// Helper: a contract-instance change with a given executable type and a
-/// preset `token_metadata` (mirrors what `ledger_entry_changes` produces).
-fn make_instance_meta_change(
-    contract_id: &str,
-    change_type: &str,
-    executable_type: &str,
-    meta: crate::token_metadata::TokenMetadata,
-) -> ExtractedLedgerEntryChange {
-    let exec = if executable_type == "wasm" {
-        json!({ "type": "wasm", "hash": "aa".repeat(32) })
-    } else {
-        json!({ "type": "stellar_asset" })
-    };
-    let mut c = make_change(
-        "contract_data",
-        change_type,
-        json!({
-            "contract": contract_id,
-            "key": { "type": "ledger_key_contract_instance", "value": null },
-            "durability": "persistent",
-        }),
-        Some(json!({ "val": { "type": "contract_instance", "value": { "executable": exec } } })),
-    );
-    // Mirror `entry_token_metadata`: a SAC instance yields no metadata.
-    c.token_metadata = if executable_type == "stellar_asset" {
-        None
-    } else {
-        Some(meta)
-    };
-    c
-}
-
-#[test]
-fn extract_metadata_writes_from_wasm_instance() {
-    let c = make_instance_meta_change(
-        "CWASMTOKEN",
-        "created",
-        "wasm",
-        crate::token_metadata::TokenMetadata {
-            name: Some("liquidFi bridge token".into()),
-            symbol: Some("lUSDC".into()),
-            decimals: Some(7),
-        },
-    );
-    let writes = extract_contract_metadata_writes(&[c]);
-    assert_eq!(writes.len(), 1);
-    assert_eq!(writes[0].contract_id, "CWASMTOKEN");
-    assert_eq!(
-        writes[0].metadata.name.as_deref(),
-        Some("liquidFi bridge token")
-    );
-    assert_eq!(writes[0].metadata.symbol.as_deref(), Some("lUSDC"));
-    assert_eq!(writes[0].metadata.decimals, Some(7));
-    assert_eq!(writes[0].ledger, 100);
-}
-
-#[test]
-fn extract_metadata_writes_skips_sac() {
-    // SAC METADATA (name = CODE:ISSUER) is redundant with SAC identity → skip.
-    let c = make_instance_meta_change(
-        "CSAC",
-        "created",
-        "stellar_asset",
-        crate::token_metadata::TokenMetadata {
-            name: Some("USDC:GISSUER".into()),
-            symbol: Some("USDC".into()),
-            decimals: Some(7),
-        },
-    );
-    assert!(extract_contract_metadata_writes(&[c]).is_empty());
-}
-
-#[test]
-fn extract_metadata_writes_includes_restored() {
-    // A contract instance restored from archival re-materializes the
-    // current value — its METADATA must be (re)written (closes the
-    // cold-start-after-eviction hole; task 0297 review).
-    let c = make_instance_meta_change(
-        "CRESTORED",
-        "restored",
-        "wasm",
-        crate::token_metadata::TokenMetadata {
-            name: Some("Restored Token".into()),
-            symbol: Some("RST".into()),
-            decimals: Some(7),
-        },
-    );
-    let w = extract_contract_metadata_writes(&[c]);
-    assert_eq!(w.len(), 1);
-    assert_eq!(w[0].metadata.name.as_deref(), Some("Restored Token"));
-}
-
-#[test]
-fn extract_metadata_writes_skips_state_preimage() {
-    let c = make_instance_meta_change(
-        "CWASM2",
-        "state",
-        "wasm",
-        crate::token_metadata::TokenMetadata {
-            name: Some("old".into()),
-            symbol: None,
-            decimals: None,
-        },
-    );
-    assert!(extract_contract_metadata_writes(&[c]).is_empty());
-}
-
-#[test]
-fn extract_metadata_writes_includes_updated_late_init() {
-    let c = make_instance_meta_change(
-        "CLATE",
-        "updated",
-        "wasm",
-        crate::token_metadata::TokenMetadata {
-            name: Some("Late Init Token".into()),
-            symbol: Some("LI".into()),
-            decimals: Some(6),
-        },
-    );
-    let w = extract_contract_metadata_writes(&[c]);
-    assert_eq!(w.len(), 1);
-    assert_eq!(w[0].metadata.name.as_deref(), Some("Late Init Token"));
-    assert_eq!(w[0].metadata.decimals, Some(6));
 }
 
 // -- Account State Tests --

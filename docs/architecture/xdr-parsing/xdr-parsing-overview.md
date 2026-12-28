@@ -289,26 +289,28 @@ entities:
   whole-row RMT replace never clobbers deploy identity (the naive filter-flip
   rejected in 0283). The classification cache is evicted for upgraded
   `contract_id`s so the new verdict takes effect.
-- contract token metadata → `soroban_contract_metadata` side table (ClickHouse,
-  task 0297). `name` / `symbol` / `decimals` are read from the contract instance
-  entry's metadata struct (`{decimal?, name, symbol}`) via
-  `token_metadata::extract_token_metadata`, collected by
-  `state::extract_contract_metadata_writes` on `created` + `updated` instance
-  changes (SACs skipped — derivable from the SAC identity). Two on-chain key
-  shapes are matched (`token_metadata::is_metadata_key`): fungible SEP-41 / OZ
-  tokens use `Symbol("METADATA")`; OpenZeppelin **NFTs** use the
-  `NFTStorageKey::Metadata` enum variant, which serializes as
-  `Vec([Symbol("Metadata")])` — so an NFT collection name is captured straight
-  from the ledger (lore-0340). The earlier `Symbol("METADATA")`-only match missed
-  the NFT key: the false "0%" that had wrongly implied a `name()` RPC was needed.
-  This also corrects the legacy assumption that token names are a standalone
-  `Symbol("name")` entry — they are not (that path matched 0 contracts); the name
-  lives nested in the metadata struct in instance storage, which
-  `scval_to_typed_json` used to drop.
+- contract token and NFT metadata → `soroban_contract_metadata` side table
+  (ClickHouse, task 0297) — **not parsed from the ledger**. The indexer runs the
+  contract's own `decimals` / `name` / `symbol` functions locally
+  (`crates/contract-executor`, the official `soroban-env-host` validators run, over
+  `wasm_programs.code` + `contract_instances`; every run states the host's own
+  protocol, because the host refuses any other so as never to replay a
+  contract with another protocol's execution costs, which a read-only call
+  is not charged for; one host answers before a protocol vote and after it;
+  [ADR 0061](../../../lore/2-adrs/0061_execute-contract-view-functions-locally.md))
+  for every contract whose instance changed and whose program declares
+  `decimals` or `name` and `symbol`; `backfill-runner contract-metadata-backfill`
+  does it once for all of them (task 0620). The parser no longer reads the
+  instance-storage `METADATA` struct: that key is a convention of one contract
+  library, not a standard, and the functions answer for 3,864 of the 3,872
+  tokens and 77 of the 78 NFTs it covered (measured 2026-10-08).
 - WASM program (uploaded, rewritten or restored) → `wasm_programs` row keyed
   by wasm_hash: the program bytes and the SEP-48-derived interface JSON,
   empty when the program has no `contractspecv0` section
   ([ADR 0061](../../../lore/2-adrs/0061_execute-contract-view-functions-locally.md))
+- contract instance (created, updated or restored) → `contract_instances` row:
+  the entry's `LedgerEntryData` re-encoded as XDR, not decoded, so the
+  contract can be run on exactly what the network stores
 - account state → `accounts` row + `account_balances_current` entries per
   trustline / native (balances are typed `NUMERIC(28,7)` per-asset rows, not a
   JSONB blob on `accounts`)
@@ -332,7 +334,11 @@ entities:
   would carry the balances but the entity row never existed (Karol's pre-audit
   Bug #1).
 - **SAC is a facet of the classic/native asset, not a separate row** (ADR 0051 /
-  task 0339). A SAC deploy (`detect_assets` SAC branch) and an un-deployed SAC
+  task 0339). A SAC deploy (`detect_assets` SAC branch — the asset it wraps is
+  read from the SAC's own instance entry, `METADATA.name`, accepted only when it
+  derives to the contract: `sac_identity_from_instance`, task 0571; a SAC
+  deployed by another contract leaves the asset out of the envelope) and an
+  un-deployed SAC
   seen via a CAP-67 event (`detect_undeployed_sac_overrides`, task 0323) both
   record the SAC handle (`sac_contract_id` = surrogate of the derived `C…`, +
   `sac_deployed`) keyed on the `classic_credit` / `native` identity in the
@@ -778,8 +784,21 @@ Two identity fields were added for this table:
   keep the id that reduction dropped, so the persistence layer can store an
   exchange sub-account losslessly (`*_muxed_id` columns) while the surrogate
   stays the `G…`'s. CAP-67 puts the id in the event **merged with the memo**
-  (`to_muxed_id` is 98.5% memo text on mainnet), which is why it is taken from
-  the envelope instead.
+  (`to_muxed_id` is 98.5% memo text on mainnet), which is why a classic
+  operation's id is taken from the envelope instead.
+- `ExtractedAssetTransfer.from_muxed_id` / `to_muxed_id` — each end's
+  sub-account id, resolved in the parser (`asset_transfers::muxed`), so
+  `from` / `to` always leave it as a plain `G…` / `C…` (or `L…` / `B…`).
+  `extract_asset_transfers` takes the transaction's operations and envelope
+  source for this. A topic that is itself an `M…` / `W…` is split into its
+  address and id. Otherwise the recipient's id in a Soroban call is the event's
+  `to_muxed_id` when it is a `u64`: the topic keeps the plain `G…` or `C…` and
+  the id rides in the event (CAP-67; CAP-0084 adds the `W…` muxed contract). In
+  a classic operation that `u64` may be an id memo, so the id comes from the
+  envelope: the operation's muxed destination, only for the transfer that
+  delivers the operation's asset to it. The sender's id is the operation's
+  muxed source, else the transaction's. An `M…` / `W…` topic that does not
+  decode stays as it came, with no id, and logs a `warn`.
 
 ## 6. Storage Contract
 

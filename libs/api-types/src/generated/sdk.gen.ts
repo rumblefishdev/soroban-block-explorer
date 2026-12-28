@@ -10,6 +10,9 @@ import type {
   GetAccountData,
   GetAccountErrors,
   GetAccountResponses,
+  GetAccountSponsorshipData,
+  GetAccountSponsorshipErrors,
+  GetAccountSponsorshipResponses,
   GetAssetData,
   GetAssetErrors,
   GetAssetResponses,
@@ -43,6 +46,9 @@ import type {
   GetTransactionData,
   GetTransactionErrors,
   GetTransactionResponses,
+  GetVerificationData,
+  GetVerificationErrors,
+  GetVerificationResponses,
   HealthData,
   HealthResponses,
   ListAccountsData,
@@ -156,10 +162,7 @@ export const listAccounts = <ThrowOnError extends boolean = false>(
     ListAccountsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/accounts',
     ...options,
   });
@@ -176,11 +179,21 @@ export const getAccount = <ThrowOnError extends boolean = false>(
     GetAccountErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/accounts/{account_id}',
+    ...options,
+  });
+
+export const getAccountSponsorship = <ThrowOnError extends boolean = false>(
+  options: Options<GetAccountSponsorshipData, ThrowOnError>
+) =>
+  (options.client ?? client).get<
+    GetAccountSponsorshipResponses,
+    GetAccountSponsorshipErrors,
+    ThrowOnError
+  >({
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
+    url: '/v1/accounts/{account_id}/sponsorship',
     ...options,
   });
 
@@ -197,10 +210,7 @@ export const listAccountTransactions = <ThrowOnError extends boolean = false>(
     ListAccountTransactionsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/accounts/{account_id}/transactions',
     ...options,
   });
@@ -213,10 +223,7 @@ export const listAssets = <ThrowOnError extends boolean = false>(
     ListAssetsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/assets',
     ...options,
   });
@@ -229,10 +236,7 @@ export const getAsset = <ThrowOnError extends boolean = false>(
     GetAssetErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/assets/{id}',
     ...options,
   });
@@ -245,10 +249,7 @@ export const listAssetTransactions = <ThrowOnError extends boolean = false>(
     ListAssetTransactionsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/assets/{id}/transactions',
     ...options,
   });
@@ -266,10 +267,7 @@ export const listContracts = <ThrowOnError extends boolean = false>(
     ListContractsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/contracts',
     ...options,
   });
@@ -282,10 +280,7 @@ export const getContract = <ThrowOnError extends boolean = false>(
     GetContractErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/contracts/{contract_id}',
     ...options,
   });
@@ -307,10 +302,7 @@ export const getDecompiled = <ThrowOnError extends boolean = false>(
     GetDecompiledErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/contracts/{contract_id}/decompiled',
     ...options,
   });
@@ -323,10 +315,7 @@ export const listEvents = <ThrowOnError extends boolean = false>(
     ListEventsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/contracts/{contract_id}/events',
     ...options,
   });
@@ -339,10 +328,7 @@ export const getInterface = <ThrowOnError extends boolean = false>(
     GetInterfaceErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/contracts/{contract_id}/interface',
     ...options,
   });
@@ -355,11 +341,28 @@ export const listInvocations = <ThrowOnError extends boolean = false>(
     ListInvocationsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/contracts/{contract_id}/invocations',
+    ...options,
+  });
+
+/**
+ * What independent verifiers say about the contract's current Wasm.
+ *
+ * Read from the verifier aggregator on request. `unavailable` on a network
+ * without a verifier service; 404 for an unknown contract and for one
+ * without Wasm.
+ */
+export const getVerification = <ThrowOnError extends boolean = false>(
+  options: Options<GetVerificationData, ThrowOnError>
+) =>
+  (options.client ?? client).get<
+    GetVerificationResponses,
+    GetVerificationErrors,
+    ThrowOnError
+  >({
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
+    url: '/v1/contracts/{contract_id}/verification',
     ...options,
   });
 
@@ -376,10 +379,7 @@ export const listLedgers = <ThrowOnError extends boolean = false>(
     ListLedgersErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/ledgers',
     ...options,
   });
@@ -411,10 +411,7 @@ export const getLedger = <ThrowOnError extends boolean = false>(
     GetLedgerErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/ledgers/{sequence}',
     ...options,
   });
@@ -427,10 +424,7 @@ export const listPools = <ThrowOnError extends boolean = false>(
     ListPoolsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/liquidity-pools',
     ...options,
   });
@@ -440,10 +434,7 @@ export const getPool = <ThrowOnError extends boolean = false>(
 ) =>
   (options.client ?? client).get<GetPoolResponses, GetPoolErrors, ThrowOnError>(
     {
-      security: [
-        { name: 'x-api-key', type: 'apiKey' },
-        { scheme: 'bearer', type: 'http' },
-      ],
+      security: [{ name: 'x-api-key', type: 'apiKey' }],
       url: '/v1/liquidity-pools/{pool_id}',
       ...options,
     }
@@ -469,10 +460,7 @@ export const listPoolActivity = <ThrowOnError extends boolean = false>(
     ListPoolActivityErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/liquidity-pools/{pool_id}/activity',
     ...options,
   });
@@ -485,10 +473,7 @@ export const getPoolChart = <ThrowOnError extends boolean = false>(
     GetPoolChartErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/liquidity-pools/{pool_id}/chart',
     ...options,
   });
@@ -501,10 +486,7 @@ export const listParticipants = <ThrowOnError extends boolean = false>(
     ListParticipantsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/liquidity-pools/{pool_id}/participants',
     ...options,
   });
@@ -513,9 +495,10 @@ export const listParticipants = <ThrowOnError extends boolean = false>(
  * Get top-level chain overview stats.
  *
  * Reads the single-statement network-stats query (latest ledger row +
- * `ledgers` 60s aggregate for TPS + deduped counts of accounts /
- * contracts) and caches the assembled response **keyed on the chain head**
- * (`latest_ledger_sequence`) in process memory — see `network/cache.rs`.
+ * operations per second over the last 60 s of ledgers for TPS + deduped
+ * counts of accounts / contracts) and caches the assembled response
+ * **keyed on the chain head** (`latest_ledger_sequence`) in process
+ * memory — see `network/cache.rs`.
  * See the task 0045 spec and `network::queries::fetch_stats` for the full
  * data-source mapping.
  *
@@ -539,10 +522,7 @@ export const getNetworkStats = <ThrowOnError extends boolean = false>(
     GetNetworkStatsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/network/stats',
     ...options,
   });
@@ -555,10 +535,7 @@ export const listNfts = <ThrowOnError extends boolean = false>(
     ListNftsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/nfts',
     ...options,
   });
@@ -567,10 +544,7 @@ export const getNft = <ThrowOnError extends boolean = false>(
   options: Options<GetNftData, ThrowOnError>
 ) =>
   (options.client ?? client).get<GetNftResponses, GetNftErrors, ThrowOnError>({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/nfts/{contract_id}/{token_id}',
     ...options,
   });
@@ -583,10 +557,7 @@ export const listNftTransfers = <ThrowOnError extends boolean = false>(
     ListNftTransfersErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/nfts/{contract_id}/{token_id}/transfers',
     ...options,
   });
@@ -622,10 +593,7 @@ export const getSearch = <ThrowOnError extends boolean = false>(
     GetSearchErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/search',
     ...options,
   });
@@ -641,10 +609,7 @@ export const listTransactions = <ThrowOnError extends boolean = false>(
     ListTransactionsErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/transactions',
     ...options,
   });
@@ -670,10 +635,7 @@ export const getTransaction = <ThrowOnError extends boolean = false>(
     GetTransactionErrors,
     ThrowOnError
   >({
-    security: [
-      { name: 'x-api-key', type: 'apiKey' },
-      { scheme: 'bearer', type: 'http' },
-    ],
+    security: [{ name: 'x-api-key', type: 'apiKey' }],
     url: '/v1/transactions/{hash}',
     ...options,
   });

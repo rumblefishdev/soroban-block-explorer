@@ -13,8 +13,11 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { RustFunction } from 'cargo-lambda-cdk';
 import type { Construct } from 'constructs';
 
-import type { EnvironmentConfig } from '../types.js';
+import { spaOrigins, type EnvironmentConfig } from '../types.js';
+import { enrichmentQueueName } from '../enrichment-queue.js';
 import { mtlsSecretArn, secretsManagerLayerArn } from '../mtls.js';
+import { stellarXdrMajor } from '../stellar-xdr-pin.js';
+import { x402ApiKeySecretName } from '../x402.js';
 import { PublicLakeKeepalive } from './public-lake-keepalive.js';
 
 const DLQ_RETENTION_DAYS = 14;
@@ -120,7 +123,7 @@ export class ComputeStack extends cdk.Stack {
       // this passphrase is missing. Same value used by Galexie partition
       // mapping in ingestion-stack — single source of truth.
       STELLAR_NETWORK_PASSPHRASE: config.stellarNetworkPassphrase,
-      // mTLS endpoint on the Hetzner box (provisioned by HetznerDnsStack).
+      // mTLS endpoint on the Hetzner box (Caddy, `ch.sorobanscan.com`).
       CH_DOMAIN: config.chDomainName,
       // Standard config for the Secrets Manager Lambda Extension —
       // turn on in-memory caching so repeat reads in the same execution
@@ -186,7 +189,7 @@ export class ComputeStack extends cdk.Stack {
       config.enrichmentWorkerLambdaTimeout * 6
     );
     const enrichmentQueue = new sqs.Queue(this, 'EnrichmentQueue', {
-      queueName: `${config.envName}-enrichment`,
+      queueName: enrichmentQueueName(config),
       retentionPeriod: cdk.Duration.days(DLQ_RETENTION_DAYS),
       visibilityTimeout: cdk.Duration.seconds(
         enrichmentVisibilityTimeoutSeconds
@@ -303,18 +306,39 @@ export class ComputeStack extends cdk.Stack {
         // edge-locked legacy domain (task 0277). Falls back to the legacy domain
         // for envs without the Cloudflare domain.
         API_BASE_URL: `https://${
-          config.cloudflareApiDomainName ?? config.apiDomainName
+          config.sorobanscanApiDomainName ??
+          config.cloudflareApiDomainName ??
+          config.apiDomainName
         }`,
         // CORS allow-origin for the cross-origin SPA. API Gateway answers only
         // the OPTIONS preflight; the actual responses come from the Lambda and
-        // need Access-Control-Allow-Origin (task 0277). `domainName` is the SPA host.
-        CORS_ALLOW_ORIGIN: `https://${config.domainName}`,
+        // need Access-Control-Allow-Origin (task 0277). Every SPA host, comma
+        // separated, while the old one still serves (task 0663).
+        CORS_ALLOW_ORIGIN: spaOrigins(config).join(','),
         MTLS_SECRET_NAME: apiSecretName,
-        // Soroban RPC pool for the on-demand decompiled-code endpoint
-        // (task 0465): WasmCodeFetcher round-robins these on failure. Same
-        // keyless pool the enrichment worker uses (see its block below);
-        // without this env the fetcher falls back to the single SDF default.
+        // Soroban RPC pool of this network for the NFT detail page and the
+        // on-demand decompiled-code endpoint (task 0465), tried in turn on
+        // failure. Same list the enrichment worker gets (see its block
+        // below). Required: the Lambda refuses to start without it.
         SOROBAN_RPC_URLS: config.sorobanRpcUrls.join(','),
+        // The paid routes under `/x402/v1/` (task 0682). Without
+        // `X402_PAY_TO` the Lambda mounts none of them. An address, a network
+        // name and a price are no secrets, and the service holds no key for the
+        // account. The facilitator's API key is one, so only its secret's name
+        // is here: the Lambda reads the key at cold start.
+        ...(config.x402
+          ? {
+              X402_PAY_TO: config.x402.payTo,
+              X402_NETWORK: config.x402.network,
+              X402_PRICE_USD: config.x402.priceUsd,
+              X402_API_KEY_SECRET_NAME: x402ApiKeySecretName(config.envName),
+            }
+          : {}),
+        // Verified-source lookups for the contract page (task 0639), only on
+        // networks that configure a verifier service.
+        ...(config.sourceVerificationApiUrl
+          ? { SOURCE_VERIFICATION_API_URL: config.sourceVerificationApiUrl }
+          : {}),
         // Origin lock (task 0277), phase 2: arm the middleware by injecting the
         // shared secret as EDGE_SECRET. The Lambda's edge_lock middleware then
         // rejects any request (except /health) lacking a matching X-Edge-Secret —
@@ -348,6 +372,14 @@ export class ComputeStack extends cdk.Stack {
     });
     this.apiFunction = apiFunction;
     grantMtlsSecretRead(this, apiFunction, apiSecretName);
+    // The same grant, for a secret that is not an mTLS bundle.
+    if (config.x402) {
+      grantMtlsSecretRead(
+        this,
+        apiFunction,
+        x402ApiKeySecretName(config.envName)
+      );
+    }
 
     // ---------------------
     // Ledger Processor Lambda
@@ -362,6 +394,15 @@ export class ComputeStack extends cdk.Stack {
       memorySize: config.indexerLambdaMemory,
       timeout: cdk.Duration.seconds(config.indexerLambdaTimeout),
       reservedConcurrentExecutions: config.indexerLambdaConcurrency,
+      // Reading the public data lake, the indexer wakes itself through its own
+      // queue, one message per ledger (lake_pacing.rs). AWS counts that as a
+      // loop and drops the 17th hop of each chain, so the chain died every
+      // ~80 s: ~300 deliveries an hour were blocked and ~30 messages an hour
+      // reached the DLQ after 10 tries each (measured 2026-10-07,
+      // `RecursiveInvocationsDropped`). The loop is intended, and reserved
+      // concurrency 1 bounds it; the runaway alarm in ingestion-alarms.ts
+      // replaces the guard. Mainnet's doorbells come from S3 and keep it.
+      ...(!ledgerBucket && { recursiveLoop: lambda.RecursiveLoop.ALLOW }),
       environment: {
         ...sharedEnv,
         ...archivePrefixEnv,
@@ -369,6 +410,8 @@ export class ComputeStack extends cdk.Stack {
         RUST_LOG: 'info',
         ENRICHMENT_QUEUE_URL: enrichmentQueue.queueUrl,
         MTLS_SECRET_NAME: processorSecretName,
+        // Not read by the indexer: the protocol watch reads it (task 0646).
+        STELLAR_XDR_MAJOR: String(stellarXdrMajor(cargoWorkspacePath)),
       },
     });
     this.processorFunction = processorFunction;
@@ -461,6 +504,11 @@ export class ComputeStack extends cdk.Stack {
         new lambdaEventSources.SqsEventSource(ingestQueue, {
           batchSize: 1,
           reportBatchItemFailures: true,
+          // Off while `serve` on the box is the indexer (task 0694): two would
+          // race the cursor. The mapping stays, so the rollback is one call.
+          // Unset rather than `true` otherwise: an explicit value is a template
+          // change, and deploying it would turn on a mapping paused by hand.
+          enabled: config.indexerBox?.live ? false : undefined,
           // No `maxConcurrency`: AWS requires ESM MaximumConcurrency ≤ the
           // function's reserved concurrency AND its minimum is 2, so it is
           // unsettable while `indexerLambdaConcurrency = 1`. Execution is
@@ -492,13 +540,12 @@ export class ComputeStack extends cdk.Stack {
           ...sharedEnv,
           RUST_LOG: 'info',
           MTLS_SECRET_NAME: enrichmentSecretName,
-          // The Soroban RPC pool (task 0311) is NOT set here anymore: the
-          // 4-endpoint list moved into code as DEFAULT_SOROBAN_RPC_URLS
-          // (lore-0455) so the worker, the API and the backfill CLI share it
-          // by construction — this env used to configure only the worker,
-          // leaving the other two consumers on the single SDF endpoint.
-          // SOROBAN_RPC_URLS remains an ad-hoc override, same as
-          // IPFS_GATEWAY_BASES.
+          // Soroban RPC pool of this network for the NFT `token_uri()` /
+          // `name()` simulations — the same list the API gets. Required: the
+          // code holds no default, because an RPC answers for one network
+          // only and a mainnet default sent the testnet worker to mainnet
+          // (lore-0553).
+          SOROBAN_RPC_URLS: config.sorobanRpcUrls.join(','),
         },
       }
     );
@@ -519,17 +566,8 @@ export class ComputeStack extends cdk.Stack {
     // IAM Grants (non-mTLS)
     // ---------------------
     ledgerBucket?.grantRead(processorFunction);
-    processorFunction.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['cloudwatch:PutMetricData'],
-        resources: ['*'],
-        conditions: {
-          StringEquals: {
-            'cloudwatch:namespace': 'SorobanBlockExplorer/Indexer',
-          },
-        },
-      })
-    );
+    // No cloudwatch:PutMetricData: the indexer's one metric is an EMF log
+    // line since task 0673, written through the log group.
 
     enrichmentQueue.grantSendMessages(processorFunction);
     enrichmentQueue.grantConsumeMessages(enrichmentWorkerFunction);

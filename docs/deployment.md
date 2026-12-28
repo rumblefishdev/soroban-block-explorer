@@ -22,20 +22,20 @@ for _which_ command ships _what_.
 
 ## TL;DR — what do I run?
 
-| I changed…                                                                  | Run                                                                    | Plane      |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ---------- |
-| API handler (`crates/api`)                                                  | `make -C infra deploy-production-compute`                              | AWS CDK    |
-| Indexer / Ledger Processor (`crates/indexer`, `xdr-parser`)                 | `make -C infra deploy-production-compute`                              | AWS CDK    |
-| Enrichment worker (`crates/…enrichment…`)                                   | `make -C infra deploy-production-compute`                              | AWS CDK    |
-| Frontend SPA (`web/`) — **content**                                         | `make -C infra deploy-production-web`                                  | AWS CDK    |
-| Galexie version bump                                                        | edit `galexieImageTag` + mirror to ECR + `deploy-production-ingestion` | AWS CDK    |
-| API Gateway (cache / throttle / mTLS lock)                                  | `make -C infra deploy-production-apigateway`                           | AWS CDK    |
-| CloudWatch alarms / dashboards                                              | `make -C infra deploy-production-cloudwatch`                           | AWS CDK    |
-| CloudFront / SPA delivery **infra** (not content)                           | `make -C infra deploy-production-delivery`                             | AWS CDK    |
-| Route 53 record for the CH box (IP change)                                  | `make -C infra deploy-production-hetzner-dns`                          | AWS CDK    |
-| Anything else in `infra/src` (multiple stacks)                              | `make -C infra deploy-production` (all) — but see gotchas              | AWS CDK    |
-| ClickHouse box config / `docker-compose.prod.yml` / Caddy / users / backups | Ansible — see [§ The machine](#the-machine-hetzner-clickhouse)         | Hetzner    |
-| Cloudflare edge (DNS / WAF / mTLS)                                          | Terraform — see [§ Cloudflare edge](#cloudflare-edge)                  | Cloudflare |
+| I changed…                                                                  | Run                                                                                                                 | Plane             |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| API handler (`crates/api`)                                                  | `make -C infra deploy-production-compute`                                                                           | AWS CDK           |
+| Indexer / Ledger Processor (`crates/indexer`, `xdr-parser`)                 | `make -C infra deploy-production-compute`                                                                           | AWS CDK           |
+| Enrichment worker (`crates/…enrichment…`)                                   | a release's image pinned in `docker-compose.ingestion.yml` + `--tags ingestion` (on `ch-prod-01` since 2026-12-21)  | Ansible           |
+| stellar-prices-api's ledger processor on `ch-prod-01`                       | its release's image pinned in `docker-compose.prices.yml` + `--tags ingestion`                                      | Ansible           |
+| Frontend SPA (`web/`) — **content**                                         | `make -C infra deploy-production-web`                                                                               | AWS CDK           |
+| Galexie version bump                                                        | mirror to ECR + `galexieImageTag` + `docker-compose.galexie.yml` + `deploy-production-ingestion` + `--tags galexie` | AWS CDK + Ansible |
+| API Gateway (cache / throttle / mTLS lock)                                  | `make -C infra deploy-production-apigateway`                                                                        | AWS CDK           |
+| CloudWatch alarms / dashboards                                              | `make -C infra deploy-production-cloudwatch`                                                                        | AWS CDK           |
+| CloudFront / SPA delivery **infra** (not content)                           | `make -C infra deploy-production-delivery`                                                                          | AWS CDK           |
+| Anything else in `infra/src` (multiple stacks)                              | `make -C infra deploy-production` (all) — but see gotchas                                                           | AWS CDK           |
+| ClickHouse box config / `docker-compose.prod.yml` / Caddy / users / backups | Ansible — see [§ The machine](#the-machine-hetzner-clickhouse)                                                      | Hetzner           |
+| Cloudflare edge (DNS / WAF / mTLS)                                          | Terraform — see [§ Cloudflare edge](#cloudflare-edge)                                                               | Cloudflare        |
 
 Always preview first: `make -C infra diff-production`.
 
@@ -60,8 +60,10 @@ laptop-only; plane 1 additionally has a tag-driven CI path (§ Releases).
 2. **Hetzner ClickHouse box (Ansible)** — the production data plane (CH +
    Caddy mTLS + backups). Driven by `ansible-playbook`. Deep-dive:
    [`infra-hetzner/README.md`](../infra-hetzner/README.md).
-3. **Cloudflare edge (Terraform)** — DNS record + WAF + API origin mTLS
-   lock for the API host. Deep-dive: [`infra/cloudflare/README.md`](../infra/cloudflare/README.md).
+3. **Cloudflare edge (Terraform)** — the `sorobanscan.com` records, the API
+   hosts' edge rules and the SPA's Turnstile widget, in
+   [soroban-infrastructure](https://github.com/rumblefishdev/soroban-infrastructure)'s
+   `cloudflare/`; not in this repo.
 
 They are decoupled: a backend fix touches only plane 1; a CH schema/config
 change touches only plane 2; they are shipped separately.
@@ -75,8 +77,9 @@ environment (`eu-central-1`). Its leftovers were removed by task 0390:
 `.github/workflows/deploy-staging.yml` (it pointed at `bin/staging.js` and
 `envs/staging.json`, both long gone) and `scripts/staging-deploy.sh` with the
 `staging-*` git-tag trigger behind it (ADR 0009, now superseded).
-`pnpm run infra:{deploy,diff,synth}:staging` and any `make deploy-staging*`
-target **do not exist** and error immediately.
+`package.json` still defines `pnpm run infra:{deploy,diff,synth}:staging`, but
+the `*-staging` targets they call are gone from `infra/Makefile`, so each one
+**errors immediately**. Deleting the three scripts is task 0644.
 
 If you find a `staging` command in an old README or your shell history, it is
 stale. The pre-mainnet tier is the **testnet** environment below (ADR 0052) —
@@ -99,15 +102,21 @@ and region. What differs from production:
   `publicArchivePrefix`). The lake publishes no events, so the indexer paces
   itself: after each ledger it queues one message delayed to when the next
   file should have landed. A once-a-minute EventBridge Scheduler keepalive
-  (`public-lake-keepalive.ts`) restarts that chain if it stops.
+  (`public-lake-keepalive.ts`) restarts that chain if it stops. Lambda's
+  recursive-loop guard is off for this function only (`recursiveLoop`
+  set to allow): it would drop every 17th hop of the chain.
 - **Its own ClickHouse database**, `testnet` on the production box, reached as
   `testnet_reader` / `testnet_writer` through certs under
   `soroban/testnet/mtls/*` (`docs/architecture/security/clickhouse-rbac.md`).
-- **One ingestion alarm**, `testnet-ingestion-stall`: the newest indexed
-  ledger older than 60 s for 3 minutes. It is also how a testnet reset shows
-  up — then follow [`docs/runbooks/testnet-reset.md`](runbooks/testnet-reset.md).
-- **No ClickHouse DNS record and no cost monitor** — both belong to
-  production (`provisionChDns`, `provisionCostAnomalyMonitor`).
+- **No Galexie alarms**: `testnet-ingestion-stall`, as in production (task 0674), the
+  newest indexed ledger older than 60 s for 3 minutes — also how a testnet
+  reset shows up, then follow
+  [`docs/runbooks/testnet-reset.md`](runbooks/testnet-reset.md); and
+  `testnet-indexer-runaway-wakeups`, over 400 wake-up messages sent to the
+  indexer queue in 15 minutes twice in a row, standing in for the loop guard.
+- **No cost monitor** — it belongs to production
+  (`provisionCostAnomalyMonitor`). Neither network owns a ClickHouse DNS
+  record: `ch.sorobanscan.com` is in soroban-infrastructure.
 
 Targets in `infra/Makefile`: `synth-testnet`, `diff-testnet`,
 `deploy-testnet` (all stacks, same diff-then-`yes` guard as production),
@@ -122,37 +131,39 @@ The API goes public behind Cloudflare like production's, in two deploys —
 the edge secret exists only after the first, and Cloudflare must send it
 before the API demands it:
 
-1. An ACM certificate for `cloudflareApiDomainName` in `eu-central-1`, DNS
-   validation (the validation CNAME goes into the `rumblefishdev.com` zone
-   and **stays there**: ACM renews the certificate yearly through the same
-   record, as it does production's).
-   Its ARN into `cloudflareApiCertificateArn`, `enableCloudflareApiDomain:
-true`.
+1. An ACM certificate for `sorobanscanApiDomainName` in `eu-central-1`, DNS
+   validation in the `sorobanscan.com` zone (soroban-infrastructure's
+   `cloudflare/acm-validation.tf`), where it **stays**: ACM renews the
+   certificate through the same record. Its ARN into
+   `sorobanscanApiCertificateArn` (task 0661).
 2. **Deploy 1** creates the API custom domain and the testnet secrets
    (`soroban/testnet/cloudflare/edge-secret`, `soroban/testnet/auth/*`).
-3. The proxied API record: this repo's Terraform, workspace `testnet`
-   ([`infra/cloudflare/README.md`](../infra/cloudflare/README.md#testnet)),
-   origin target from the `CloudflareApiRegionalTarget` output of
-   `Explorer-testnet-ApiGateway`.
-4. In `dns-cloudformation` (`cloudflare/`, Terraform, applied by the zone's
-   owner): `enable_testnet_edge_secret = true` with the **testnet** edge secret
-   in `testnet_edge_secret` (each environment has its own), which adds the
-   testnet rule stamping `X-Edge-Secret` on the testnet API host; the testnet
-   SPA hostname in `turnstile_domains`.
-5. The widget's Turnstile secret key into
+3. In soroban-infrastructure's `cloudflare/explorer.tf`: the `X-Edge-Secret`
+   rule, then the proxied API record, its target the
+   `SorobanscanApiRegionalTarget` output of `Explorer-testnet-ApiGateway`
+   (that README's arming order). The SPA's hostname joins the Turnstile
+   widget in its `turnstile.tf`.
+4. The widget's Turnstile secret key into
    `soroban/testnet/auth/turnstile-secret` (same widget as production, so the
    same value).
-6. `enableEdgeSecretLock` and `enableAuthLayer` to `true`, **deploy 2**, then
+5. `enableEdgeSecretLock` and `enableAuthLayer` to `true`, **deploy 2**, then
    `deploy-testnet-web`. Run deploy 2 the same day as deploy 1: until then the
-   testnet API answers on its `execute-api` address without the edge lock or
-   Turnstile.
+   testnet API answers on its custom domain without the edge lock or
+   Turnstile. Its `execute-api` address answers `403` from deploy 1 on
+   (`disableExecuteApiEndpoint`, task 0285).
 
 An empty `testnet` database needs the indexer **paused**
 (`indexerLambdaConcurrency: 0` in `infra/envs/testnet.json`, which also
 disables the keepalive): an indexer with nothing to continue from would only
 keep the stall alarm firing. Build it with
 [`docs/runbooks/testnet-reset.md`](runbooks/testnet-reset.md), steps 2 and
-4–7: pause, backfill from genesis, resume.
+4–8: pause, backfill from genesis, `repair-tier1`, resume, then the
+enrichment backfill (`enrich sep1-assets`, `enrich nft-metadata` with
+`CLICKHOUSE_DATABASE=testnet`, `SOROBAN_RPC_URLS` = testnet's RPC and the
+operator write cert, `--clickhouse-url` / `--ch-cert` / `--ch-key` /
+`--ch-ca` as for `backfill-runner`). The backfill writes straight to
+ClickHouse and queues nothing for the enrichment worker, so without that last
+step the backfilled assets and NFTs stay without icons, names and metadata.
 
 ---
 
@@ -163,8 +174,9 @@ keep the stall alarm firing. Build it with
 [`.github/workflows/deploy-production.yml`](../.github/workflows/deploy-production.yml):
 
 ```
-build → cdk diff (ALL stacks) → cdk deploy <selected> → make -C infra deploy-production-web
-      → smoke (API /health + frontend 200)
+plan ─┬─ build → cdk diff (ALL stacks) → cdk deploy <selected> → make -C infra deploy-production-web
+      │        → smoke (API /health + frontend 200)
+      └─ box images → GHCR (x86_64, beside the deploy; Compute tags only)
 ```
 
 ```bash
@@ -182,16 +194,17 @@ second release on the same day.
 
 **The optional selector puts the deploy's scope inside that same decision:**
 
-| Tag                                  | CDK deploy                                  | SPA content |
-| ------------------------------------ | ------------------------------------------- | ----------- |
-| `production-2026.08.18-1`            | `Explorer-production-Compute --exclusively` | yes         |
-| `production-2026.08.18-1-all`        | `--all` — every stack that differs          | yes         |
-| `production-2026.08.18-1-CloudWatch` | that stack, `--exclusively`                 | no          |
-| `production-2026.08.18-1-web`        | none                                        | yes         |
+| Tag                                  | CDK deploy                                  | SPA content | Box images |
+| ------------------------------------ | ------------------------------------------- | ----------- | ---------- |
+| `production-2026.08.18-1`            | `Explorer-production-Compute --exclusively` | yes         | yes        |
+| `production-2026.08.18-1-all`        | `--all` — every stack that differs          | yes         | yes        |
+| `production-2026.08.18-1-Compute`    | that stack, `--exclusively`                 | no          | yes        |
+| `production-2026.08.18-1-CloudWatch` | that stack, `--exclusively`                 | no          | no         |
+| `production-2026.08.18-1-web`        | none                                        | yes         | no         |
 
 A selector other than `all` / `web` is appended to `Explorer-production-`
 **verbatim**, so it carries the stack's own case (`CloudWatch`, `ApiGateway`,
-`LedgerBucket`, `CloudflareBootstrap`, `HetznerDns`, …). The mapping lives in
+`LedgerBucket`, …). The mapping lives in
 [`infra/scripts/deploy-scope.sh`](../infra/scripts/deploy-scope.sh) — run it to
 see what a tag will do, and note that it now **rejects** a malformed tag
 outright, where the old `production-*` trigger would deploy the release set for
@@ -205,12 +218,49 @@ any name at all.
   sat undeployed for weeks). Prefer naming the one stack you mean; typing
   `-all` is what keeps a full deploy a choice rather than a side effect, the
   same job the typed `yes` does in `infra/Makefile`.
+- **A stack that reads an SSM parameter is never skipped as unchanged.**
+  CloudWatch (the Slack IDs) and, with `apiHub` set, Delivery (the API hub's
+  backend host, task 0680) take values from SSM at deploy time, so the CDK CLI
+  makes a change set for them on every deploy that names them, `-all`
+  included. An unchanged value gives an empty change set and nothing changes.
+  A new value is not in `cdk diff`, which compares templates: it ships with
+  the next deploy of that stack, whatever the tag was for. After the hub's
+  host changes, deploy Delivery on purpose (`-Delivery`).
+  `GalexieBox`, `IndexerBox` and `EnrichmentBox` read the box's IP the same way
+  ([after an IP change](#galexie-live-ingestion--ingestion-stack)).
 - **The SPA step is not a Delivery deploy.** It reads that stack's
   `SpaBucketName` / `DistributionId` outputs and syncs S3. Changes to
   `delivery-stack.ts` itself need `-Delivery` or `-all`.
 - **Surgical deploys can also stay on `workflow_dispatch`** — name the stack(s)
   in the `stacks` input (`--exclusively` on by default, `deploy_web` opt-in).
   Use it when the deploy should not mint a tag.
+- **The box's images**, of the indexer (task 0693) and the enrichment worker
+  (0695), are built on the tags that deploy Compute, so the image of a tag is
+  the code its Lambda runs, once that run's deploy job has succeeded: the
+  image job does not wait for it. The job `box-images` builds
+  [`crates/Dockerfile`](../crates/Dockerfile) once per crate (its `serve`
+  binary) on x86_64 runners, beside the deploy, and pushes
+  `ghcr.io/rumblefishdev/soroban-block-explorer/indexer` and
+  `…/enrichment-worker` tagged with the release tag and the commit SHA.
+  **The digests are in the run's summary** (“Box image: …”). The box pins a
+  digest, never a tag, in the Ansible role `ingestion` (0694), so a new image
+  reaches the box only through a change there.
+  - Images without a release: `workflow_dispatch` from `develop` or
+    `master` (the job refuses any other branch) with `stacks: none`,
+    `box_images: true` and no SPA. It deploys nothing; the
+    deploy job is skipped, and from `develop` it could not run anyway (the
+    `production` environment admits only `master` and `production-*`). Such
+    an image is tagged with the SHA only.
+  - The packages are public, as the repository is, so the box pulls without
+    a login. Nothing secret may go into an image: the settings, the
+    certificate and the key reach the container on the box.
+  - No build cache: every release changes the sources, so cargo would build
+    from cold under a layer cache too. The job runs beside the deploy and
+    stops after 30 min.
+  - A run for the images alone has its own concurrency group, so it neither
+    waits for a release nor cancels one that is waiting.
+  - Locally, from the repository root (`CRATE=indexer` for the other one):
+    `docker build --platform linux/amd64 --build-arg CRATE=enrichment-worker -f crates/Dockerfile .`
 - **`cdk diff` covers ALL stacks, deliberately wider than the deploy** — it is
   printed into the job log, and it is how a delta parked in a stack this tag
   does not ship becomes visible at release time instead of being forgotten on
@@ -219,6 +269,15 @@ any name at all.
 - **Tag runs execute the workflow file _at the tagged commit_.** The workflow
   has to be on `master` before the first tag, and fixing the workflow means
   cutting a new tag, not re-running the old one.
+- **At most two tag runs at once: one running, one waiting.** Release runs
+  share the concurrency group `deploy-production`, and GitHub keeps one waiting
+  run per group: a third tag cancels the waiting one before any of its jobs
+  start (2026-12-21: with `-1-Compute` running, `-3-EnrichmentBox` cancelled
+  `-2-CloudWatch` 4 s after it was pushed). The cancelled run deployed nothing,
+  yet its tag looks like a release that went out. Push the next tag once the
+  waiting one has started, or then re-run the cancelled run
+  (`gh run rerun <id>`): it deploys the same tag, so the rule above does not
+  apply, as nothing needs fixing.
 - **Issues close at deploy, not at merge** — run `/issues` after a release.
 - **Budget ~15 min per tag run; expect much less when the cache holds.**
   `cdk diff` builds all three Lambdas during synth (`cargo-lambda-cdk`'s
@@ -278,11 +337,11 @@ optional. The role itself is defined in
   ```
 
 **Hetzner plane:** `ansible-core`, `openssl`, `hcloud` (pip), plus the
-password-manager entries and your mTLS cert — full list in
+operator env and CA key in AWS Secrets Manager and your mTLS cert — full list in
 [`infra-hetzner/README.md` § Prerequisites](../infra-hetzner/README.md#prerequisites).
 
-**Cloudflare plane:** Terraform + a zone-scoped `CLOUDFLARE_API_TOKEN` —
-see [`infra/cloudflare/README.md`](../infra/cloudflare/README.md).
+**Cloudflare plane:** Terraform and soroban-infrastructure's
+`cloudflare/` README (its token is read from Secrets Manager).
 
 ---
 
@@ -292,18 +351,19 @@ The production app (`node dist/bin/production.js`, config
 `infra/envs/production.json`) deploys these stacks. All commands run from
 the repo root as `make -C infra <target>` (or `cd infra && make <target>`).
 
-| Stack (`Explorer-production-…`) | Contains                                                             | Make target                              |
-| ------------------------------- | -------------------------------------------------------------------- | ---------------------------------------- |
-| `Network`                       | Minimal VPC, public subnet (post-0239, no NAT/RDS)                   | `deploy-production-network`              |
-| `LedgerBucket`                  | S3 `stellar-ledger-data` (Galexie → indexer)                         | `deploy-production-ledger-bucket`        |
-| `Compute`                       | **API + Indexer + Enrichment Lambdas** + SQS queues/DLQ              | `deploy-production-compute`              |
-| `Ingestion`                     | Galexie ECS Fargate task + ECR repo                                  | `deploy-production-ingestion`            |
-| `Delivery`                      | CloudFront distribution + SPA S3 bucket                              | `deploy-production-delivery`             |
-| `ApiGateway`                    | REST API Gateway, caching, throttle, mTLS/edge lock                  | `deploy-production-apigateway`           |
-| `Observability`                 | X-Ray / logging config                                               | `deploy-production-observability`        |
-| `CloudWatch`                    | Alarms + dashboards                                                  | `deploy-production-cloudwatch`           |
-| `HetznerDns`                    | Route 53 A record → CH box IP (from SSM `/soroban/production/ch-ip`) | `deploy-production-hetzner-dns`          |
-| `CloudflareBootstrap`           | TF-state bucket for `infra/cloudflare/`                              | `deploy-production-cloudflare-bootstrap` |
+| Stack (`Explorer-production-…`) | Contains                                                | Make target                       |
+| ------------------------------- | ------------------------------------------------------- | --------------------------------- |
+| `Network`                       | Minimal VPC, public subnet (post-0239, no NAT/RDS)      | `deploy-production-network`       |
+| `LedgerBucket`                  | S3 `stellar-ledger-data` (Galexie → indexer)            | `deploy-production-ledger-bucket` |
+| `Compute`                       | **API + Indexer + Enrichment Lambdas** + SQS queues/DLQ | `deploy-production-compute`       |
+| `Ingestion`                     | Galexie ECS Fargate task + ECR repo                     | `deploy-production-ingestion`     |
+| `Delivery`                      | CloudFront distribution + SPA S3 bucket                 | `deploy-production-delivery`      |
+| `ApiGateway`                    | REST API Gateway, caching, throttle, mTLS/edge lock     | `deploy-production-apigateway`    |
+| `Observability`                 | X-Ray / logging config                                  | `deploy-production-observability` |
+| `CloudWatch`                    | Alarms + dashboards                                     | `deploy-production-cloudwatch`    |
+| `GalexieBox`                    | Roles Anywhere role of Galexie on `ch-prod-01`          | none: `cdk deploy`, below         |
+| `IndexerBox`                    | Roles Anywhere role of the indexer on `ch-prod-01`      | none: `cdk deploy`, below         |
+| `EnrichmentBox`                 | Roles Anywhere role of the enrichment worker on the box | none: `cdk deploy`, below         |
 
 Frontend **content** is separate: `deploy-production-web`
 (build → S3 sync → CloudFront invalidation).
@@ -365,7 +425,8 @@ Old hashed assets pile up at about 1.3 MB per build. Nothing prunes them.
     Pass `--region` — the function lives in `eu-central-1`, and a shell
     defaulting elsewhere answers `ResourceNotFoundException`. Confirm with a
     fresh `DESCRIBE` in `system.query_log` and `max(sequence)` on `ledgers`
-    advancing. A `make deploy-production-compute` recycles too.
+    advancing. A `make deploy-production-compute` recycles too. An indexer on
+    the box (`indexerBox.live`) caches it the same way: restart its container.
 
 - **Soroban-AMM (task 0374): DDL BEFORE the indexer, or ingest stops.** The
   clickhouse-rs 0.15 client refuses an insert when the target table still has
@@ -635,10 +696,9 @@ Old hashed assets pile up at about 1.3 MB per build. Nothing prunes them.
   account**, not here.
 - **`make deploy-production` deploys `--all`.** It will push every pending
   change across _every_ stack. For a single change, prefer the per-stack
-  target. Since task 0455 the target first prints the full `cdk diff
---strict` and requires a literal `yes` before deploying, so parked deltas
-  (the 0312 stowaway class) are seen, not shipped blind; `FORCE=1` skips the
-  prompt for non-interactive use. `--strict` matters on its own: without it
+  target. The target first prints the full `cdk diff --strict` (task 0455),
+  so parked deltas (the 0312 stowaway class) show in the output; it does not
+  stop to ask before deploying. `--strict` matters on its own: without it
   `cdk diff` silently hides entries containing non-ASCII characters.
 - **Per-stack `make` targets also deploy that stack's dependencies**
   (CDK default). If a dependency stack has an unrelated pending change, it
@@ -711,10 +771,12 @@ is safe and fully reversible. Pick by how long the pause needs to last:
 
   (enrichment worker: `production-soroban-explorer-enrichment-worker`.)
 
-  > ⚠️ **Not durable.** `production.json` still says `concurrency: 1`, so
-  > the **next `make deploy-production-compute` re-enables the ESM** (CDK
-  > reconciles it back to `enabled`). Use this for a short, watched pause —
-  > not to park a worker across deploys.
+  > ⚠️ **Not durable.** The pause is not in code. A Compute deploy that
+  > leaves the mapping's own template alone does not touch it: CloudFormation
+  > called no `UpdateEventSourceMapping` in 90 days and 40 production Compute
+  > deploys (CloudTrail, 2026-12-18; none of them met a paused mapping). One
+  > that changes or replaces the mapping may **re-enable the ESM**. Use this
+  > for a short, watched pause — not to park a worker across deploys.
 
 - **Durable — set concurrency to `0` + redeploy Compute.** Puts the paused
   state in code so it survives future deploys. The ESM is created **only
@@ -726,7 +788,24 @@ is safe and fully reversible. Pick by how long the pause needs to last:
   Set back to `1` + redeploy to resume. **A redeploy alone does not toggle
   this** — the `production.json` value is the switch.
 
+**The indexer on `ch-prod-01` (task 0694).** With `indexerBox.live: true` in
+`production.json` the indexer is a container on the box and the Lambda's ESM is
+deployed disabled. Nothing above then ships, pauses or recycles the indexer,
+and enabling the ESM would start a second one. Deploying it, moving it there
+and back: [Indexer on the
+box](../infra-hetzner/README.md#indexer-on-the-box-task-0694).
+
 ### Galexie (live ingestion) — Ingestion stack
+
+**The live Galexie runs on ch-prod-01** (`docker-compose.galexie.yml`, Ansible
+role `galexie`, task 0687); the ECS service is at `desiredCount 0` and keeps
+only the task definition the protocol watch reads
+([`galexie-protocol-watch.md`](runbooks/galexie-protocol-watch.md)). A bump
+pins the same digest in both, and `galexie-box.test.ts` fails while they differ.
+It writes to the box store since 2026-12-23 (`galexie_box_store=true` in
+`inventory.ini`, which must match what runs); S3 is the rollback. The move
+between them:
+[`infra-hetzner/README.md`](../infra-hetzner/README.md#galexie-to-the-box-store-task-0691).
 
 The Galexie version is **pinned by ECR image digest** in
 `infra/envs/production.json → galexieImageTag`. CDK resolves it through
@@ -767,15 +846,34 @@ Bump procedure — **pull → tag → push → sha**:
    > ECS cannot pull. A single-architecture image pulled by digest keeps its
    > digest (28.0.1: `sha256:1d511631…` on both), so the two may also match —
    > which is why the rule is "read it back", not "expect a difference".
+   > The box pins the same digest, so mirror the single-architecture
+   > (`linux/amd64`) manifest by digest: then Hub and ECR agree.
 
-3. **Roll the ECS task:**
+3. **Pin the same digest in `docker-compose.galexie.yml`** (`image:
+stellar/stellar-galexie@sha256:…`).
+
+4. **Roll both:** the task definition (the service stays at 0) and the box,
+   from `infra-hetzner/ansible` with the inventory's Galexie block
+   (`inventory.ini.example`):
 
    ```bash
    make -C infra deploy-production-ingestion
+   ansible-playbook -i inventory.ini site.yml --tags galexie
    ```
 
-4. **Verify:** ECS service healthy + the Galexie ingestion-lag alarm quiet
-   (a stalled Galexie = an ingestion outage; the lag alarm is your signal).
+5. **Verify:** `docker logs galexie-galexie-1` on the box shows `Uploaded …`
+   again (under a minute to ~20 min after the recreate) and the ingestion-lag
+   alarm stays quiet (a stalled Galexie = an ingestion outage; the lag alarm is
+   your signal).
+
+If the box's IP changes (SSM `/soroban/production/ch-ip`), redeploy
+`Explorer-production-GalexieBox`, `Explorer-production-IndexerBox` and
+`Explorer-production-EnrichmentBox` (`pnpm exec cdk --app "node
+dist/bin/production.js" deploy Explorer-production-GalexieBox
+Explorer-production-IndexerBox Explorer-production-EnrichmentBox` in `infra/`
+after `make -C infra build`): each
+role allows AWS calls only from the IP read at deploy, so until then every call
+from the box gets 403.
 
 > **`GALEXIE_IMAGE_DIGEST` (GitHub `staging` Environment) is not part of this.** > **Nothing reads it any more** — its only consumer, `deploy-staging.yml`, was
 > removed by task 0390 (see [§ No staging](#no-staging)), and the release
@@ -790,7 +888,7 @@ Bump procedure — **pull → tag → push → sha**:
 
 `Delivery` provisions the CloudFront distribution and the SPA bucket. The
 **content** is a separate step that builds the SPA (baking `VITE_API_BASE_URL`
-from `cloudflareApiDomainName` and `VITE_TURNSTILE_SITE_KEY` from
+from `sorobanscanApiDomainName` and `VITE_TURNSTILE_SITE_KEY` from
 `turnstileSiteKey`, both read out of `production.json` — no shell env needed —
 and `VITE_STELLAR_NETWORK=mainnet`; the testnet recipe sets `testnet`, which
 turns the network pill beside the logo yellow and marks the browser tab),
@@ -817,9 +915,9 @@ make -C infra deploy-production-web
 - API Gateway cache / throttle / edge-lock toggles live in
   `production.json` (`apiGatewayCache*`, `apiGatewayThrottle*`,
   `enableApiMtls`, `enable*Lock`): `make -C infra deploy-production-apigateway`.
-- CH box IP changed (box replacement): update the SSM parameter, then
-  `make -C infra deploy-production-hetzner-dns` (see
-  [`infra/README.md` § HetznerDnsStack](../infra/README.md#hetznerdnsstack--route-53-record-for-the-production-clickhouse-box)).
+- CH box IP changed (box replacement): update `ch.sorobanscan.com` in
+  soroban-infrastructure `cloudflare/clickhouse.tf` and apply it (see
+  [`infra/README.md` § ClickHouse endpoint DNS](../infra/README.md#clickhouse-endpoint-dns)).
 
 ---
 
@@ -830,7 +928,8 @@ The production data plane runs on the Hetzner dedicated server
 `docker-compose.prod.yml`. **Deploy is Ansible from a laptop — not CI.**
 
 ```bash
-source ~/.config/soroban-prod.env                   # secrets from password manager
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"   # fresh, never a saved copy
 cd infra-hetzner/ansible
 ansible-playbook -i inventory.ini site.yml          # full run (idempotent)
 ansible-playbook -i inventory.ini site.yml --tags app   # after a docker-compose.prod.yml / .env change
@@ -847,30 +946,35 @@ here**:
 
 ➡️ **[`infra-hetzner/README.md`](../infra-hetzner/README.md)**
 
-Machine access = your personal SSH key + mTLS client cert, both distributed
-via the team password manager (see that README).
+Machine access = your SSH key in `OPERATOR_SSH_PUBKEYS` (or the shared deploy
+key, `soroban/production/ops/deploy-ssh-key` in Secrets Manager) + your mTLS
+client cert, signed from your own CSR
+([`runbooks/internal-ca-and-certificates.md`](runbooks/internal-ca-and-certificates.md)).
 
 ---
 
 ## Cloudflare edge
 
-DNS record + WAF + API-origin mTLS lock for `api-sorobanscan.rumblefishdev.com`.
-Terraform, run from a laptop, gated behind `terraform plan` flags:
-
-➡️ **[`infra/cloudflare/README.md`](../infra/cloudflare/README.md)**
+Not in this repo. The old API hosts (`api-sorobanscan.rumblefishdev.com`,
+`api-testnet-sorobanscan.rumblefishdev.com`) only answer `308` to the new ones,
+from dns-cloudformation's `cloudflare/redirect.tf` (task 0664). The
+`sorobanscan.com` zone: its records (`sorobanscan.com`,
+`testnet.sorobanscan.com`, `api.sorobanscan.com`, `api-testnet.sorobanscan.com`),
+the API hosts' edge rules and the SPA's Turnstile widget are in
+[soroban-infrastructure](https://github.com/rumblefishdev/soroban-infrastructure)'s
+`cloudflare/` (tasks 0661–0663).
 
 ---
 
 ## Verify after deploy
 
-| Surface      | Check                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------- |
-| Frontend     | https://sorobanscan.rumblefish.dev loads (HTTP 200, `text/html`)                                                |
-| API (legacy) | `curl -f https://api.sorobanscan.rumblefish.dev/health`                                                         |
-| API (via CF) | `curl -f https://api-sorobanscan.rumblefishdev.com/health`                                                      |
-| API docs     | https://api.sorobanscan.rumblefish.dev/api-docs (Swagger UI)                                                    |
-| CH box       | see [`infra-hetzner/README.md` § Post-deploy verification](../infra-hetzner/README.md#post-deploy-verification) |
-| Alarms       | CloudWatch → `Explorer-production-CloudWatch` dashboards; no alarms in ALARM                                    |
+| Surface      | Check                                                                                                                                          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend     | https://sorobanscan.com loads (HTTP 200, `text/html`); https://sorobanscan.rumblefish.dev/x?y=1 answers `301` to https://sorobanscan.com/x?y=1 |
+| API (via CF) | `curl -f https://api.sorobanscan.com/health` (and `api-sorobanscan.rumblefishdev.com` until 0664)                                              |
+| API docs     | https://api.sorobanscan.com/api-docs/ (Swagger UI)                                                                                             |
+| CH box       | see [`infra-hetzner/README.md` § Post-deploy verification](../infra-hetzner/README.md#post-deploy-verification)                                |
+| Alarms       | CloudWatch → `Explorer-production-CloudWatch` dashboards; no alarms in ALARM                                                                   |
 
 ---
 
@@ -907,9 +1011,9 @@ Terraform, run from a laptop, gated behind `terraform plan` flags:
 - **Non-secret config** — `infra/envs/production.json` (domains, sizes,
   thresholds, Galexie digest, concurrency knobs). Committed; changing it +
   redeploying is how you tune prod.
-- **Secrets** — AWS Secrets Manager (per-service mTLS bundles) + the team
-  password manager (box env). **Never** in the repo, CDK context, or
-  workflow YAML.
+- **Secrets** — AWS Secrets Manager: per-service mTLS bundles, the box's
+  operator env (`soroban/production/operator/env`), the CA key and the deploy
+  SSH key. **Never** in the repo, CDK context, or workflow YAML.
 - **CI deploy secrets** — the GitHub `production` environment carries only
   `AWS_DEPLOY_ROLE_ARN` (+ `AWS_ACCOUNT_ID`) for OIDC role assumption. No
   application secret and no `VITE_*` value belongs there: the SPA build reads

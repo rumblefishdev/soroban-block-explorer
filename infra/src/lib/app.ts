@@ -9,8 +9,9 @@ import { ApiGatewayStack } from './stacks/api-gateway-stack.js';
 import { IngestionStack } from './stacks/ingestion-stack.js';
 import { ObservabilityStack } from './stacks/observability-stack.js';
 import { CloudWatchStack } from './stacks/cloudwatch-stack.js';
-import { HetznerDnsStack } from './stacks/hetzner-dns-stack.js';
-import { CloudflareBootstrapStack } from './stacks/cloudflare-bootstrap-stack.js';
+import { GalexieBoxStack } from './stacks/galexie-box-stack.js';
+import { EnrichmentBoxStack } from './stacks/enrichment-box-stack.js';
+import { IndexerBoxStack } from './stacks/indexer-box-stack.js';
 
 export interface CreateAppOptions {
   readonly config: EnvironmentConfig;
@@ -71,6 +72,19 @@ export function createApp({
   // CDK auto-detects dependencies from cross-stack references
   // (vpc, ecsSecurityGroup, bucket ARN/name).
 
+  // Galexie on ch-prod-01 (task 0687): its bucket and Roles Anywhere role.
+  if (config.galexieBox) {
+    new GalexieBoxStack(app, `${prefix}-GalexieBox`, { env, config });
+  }
+  // The indexer's serve on ch-prod-01 (task 0692): its own Roles Anywhere role.
+  if (config.indexerBox) {
+    new IndexerBoxStack(app, `${prefix}-IndexerBox`, { env, config });
+  }
+  // The enrichment worker's serve on ch-prod-01 (task 0695): its own role.
+  if (config.enrichmentBox) {
+    new EnrichmentBoxStack(app, `${prefix}-EnrichmentBox`, { env, config });
+  }
+
   // Edge protection is Cloudflare on the API hostname only (ADR 0048, task
   // 0302). There is no AWS WAF: the CLOUDFRONT-scoped WebACL stack that used to
   // live in us-east-1 and the REGIONAL one in ApiGatewayStack were both removed,
@@ -105,25 +119,9 @@ export function createApp({
   });
   cloudWatch.addDependency(apiGateway);
 
-  // AWS-side bootstrap for THIS repo's Cloudflare module (task 0277 / ADR 0048):
-  // the Terraform remote-state bucket for infra/cloudflare/. Standalone — no
-  // dependency on the other stacks.
-  if (config.provisionCloudflareBootstrap) {
-    new CloudflareBootstrapStack(app, `${prefix}-CloudflareBootstrap`, {
-      env,
-      config,
-    });
-  }
-
-  // HetznerDnsStack only when the env has a real `chDomainName` and owns
-  // its record.
-  if (
-    config.provisionChDns !== false &&
-    !config.chDomainName.includes('PLACEHOLDER') &&
-    !config.chDomainName.includes('CHANGE')
-  ) {
-    new HetznerDnsStack(app, `${prefix}-HetznerDns`, { env, config });
-  }
+  // The Terraform state bucket of infra/cloudflare/ is no longer here: its
+  // stack, Explorer-production-CloudflareBootstrap, is soroban-infrastructure's
+  // cloudflare/state-bucket.yaml since task 0658.
 
   app.synth();
 }

@@ -98,10 +98,30 @@ fn init_sql_parses_into_statements() {
     // pool amounts. 39 → 40.
     // task 0620: added `wasm_code`, then folded it into `wasm_programs.code`
     // before it reached production. 40 → 41 → 40.
+    // task 0620: added `contract_instances` — each contract's instance entry,
+    // whole, for running its functions. 40 → 41.
     assert_eq!(
         stmts.len(),
-        40,
-        "expected 37 tables + 3 materialized views, got {}",
+        41,
+        "expected 38 tables + 3 materialized views, got {}",
         stmts.len()
     );
+}
+
+#[test]
+fn operator_database_takes_the_named_database() {
+    assert_eq!(
+        operator_database(Some("testnet".into())),
+        Ok("testnet".into())
+    );
+    assert_eq!(
+        operator_database(Some("default".into())),
+        Ok("default".into())
+    );
+}
+
+#[test]
+fn operator_database_refuses_unset_or_empty() {
+    assert!(operator_database(None).is_err());
+    assert!(operator_database(Some(String::new())).is_err());
 }

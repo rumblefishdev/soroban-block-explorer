@@ -1,7 +1,7 @@
 # Runbook: live-tail cutover (PG → CH)
 
 **Task:** [0241 — Indexer Lambda hard swap PG→CH + live-tail cutover runbook + empirical validation](../../lore/1-tasks/active/0241_FEATURE_indexer-hard-swap-pg-to-ch-and-cutover-runbook.md)
-**Target:** Production `indexer` Lambda in eu-central-1, writing to Hetzner ClickHouse via Caddy mTLS reverse proxy (`ch.sorobanscan.rumblefish.dev`)
+**Target:** Production `indexer` Lambda in eu-central-1, writing to Hetzner ClickHouse via Caddy mTLS reverse proxy (`ch.sorobanscan.com`)
 **Idempotent:** yes — `ReplacingMergeTree` collapses replays in the 17 RMT tables; `ledgers` is plain MergeTree by design (see Part B-2 `count(DISTINCT sequence)` note); per-ledger commit isolation means already-committed earlier ledgers in the batch stay committed. The in-band `[50, 200, 800] ms` envelope retries the failing ledger on **transient** errors only; on a hard failure the Lambda returns Err, S3 redelivers the whole batch, and `ReplacingMergeTree` dedupes the replayed rows
 **Frequency:** one-shot (cutover) — Part D (first-time region setup) is true one-time; Parts B+C repeat only on a rollback + re-cut
 
@@ -28,8 +28,8 @@ The operator running this cutover must be comfortable with:
   in D-4 uses `/dev/shm` tmpfs and is Linux-only).
 - **AWS CLI v2** with credentials for the production account (IAM
   role assumed via SSO or static creds).
-- **`ssh`** to the Hetzner box (`deploy@<hetzner-ip>`) with the keypair
-  recorded in the team password manager.
+- **`ssh`** to the Hetzner box (`deploy@<hetzner-ip>`) with your key in
+  `OPERATOR_SSH_PUBKEYS` or the shared deploy key (below).
 - **`docker exec`** + **`clickhouse-client`** to query the CH instance
   through the running container on the box.
 - **`ansible`** for the Caddy snippet reload in D-5
@@ -47,14 +47,15 @@ Before the cutover begins, confirm the operator has:
 - **AWS production account** — IAM identity with permissions covering
   the 11 stacks in `infra/src/lib/stacks/` (Lambda, S3, Secrets
   Manager, SSM, ECR, CloudFormation, CloudWatch, Route 53, SNS).
-- **Hetzner box** — SSH key on `deploy@<hetzner-ip>` (key location is
-  documented in the team password manager under
-  `soroban-prod / hetzner-deploy-ssh`).
-- **Internal CA key** — stored in the team password manager under
-  `soroban-prod / ca-key`. Required for D-4 cert issuance; never
-  written to persistent storage (only `/dev/shm` tmpfs).
-- **Team password manager** — the team uses 1Password under the
-  `soroban-prod` vault. Cert / SSH / CA material lives there.
+- **Hetzner box** — SSH key on `deploy@<hetzner-ip>` (the shared deploy
+  key is the Secrets Manager secret `soroban/production/ops/deploy-ssh-key`).
+- **Internal CA key** — the Secrets Manager secret
+  `soroban/production/ca/key` (eu-central-1). Required for D-4 cert
+  issuance; never written to persistent storage (only `/dev/shm` tmpfs).
+- **Operator env** — the Secrets Manager secret
+  `soroban/production/operator/env`. The team has no shared password store:
+  every secret above lives in AWS Secrets Manager
+  ([`internal-ca-and-certificates.md`](internal-ca-and-certificates.md#where-things-live)).
 - **Stellar passphrase** — `Public Global Stellar Network ; September
 2015` for mainnet (already in `infra/envs/production.json` under
   `stellarNetworkPassphrase`; the indexer Lambda reads this via the
@@ -105,7 +106,7 @@ Task 0241 Part A merged the following before this runbook fires:
   PG persist tree is feature-gated behind `pg-persist` (consumed only
   by `backfill-runner` / `backfill-bench`); the production Lambda
   binary builds with default features and contains no PG code.
-- `crates/indexer/src/handler/mod.rs::process_s3_object` — per-ledger
+- `crates/indexer/src/handler/reconcile.rs::process_s3_object` — per-ledger
   loop calling `db_clickhouse::persist::persist_ledger_clickhouse`
   (the same one-shot wrapper backfill's `Sink::persist_ledger`
   fallback uses). Per-ledger commit isolation: ledger N fail does
@@ -206,7 +207,9 @@ aws ecr describe-images \
 ### D-3 — SSM parameter for the Hetzner box IPv4
 
 `HetznerDnsStack` reads this at deploy time and creates the Route 53
-A record for `ch.sorobanscan.rumblefish.dev`.
+A record for `ch.sorobanscan.rumblefish.dev`, production's first name. Since
+task 0665 the name is `ch.sorobanscan.com`, a Cloudflare record in
+soroban-infrastructure, and `HetznerDnsStack` is gone. This step is history.
 
 ```bash
 aws ssm put-parameter \
@@ -231,9 +234,11 @@ tmpfs; this section adds the AWS Secrets Manager upload.
 > either.
 
 ```bash
-# 1. Fetch CA key from password manager into tmpfs.
+# 1. Fetch the CA key from AWS Secrets Manager into tmpfs.
 mkdir -p /dev/shm/soroban-ca && chmod 0700 /dev/shm/soroban-ca
-# (paste `soroban-prod / ca-key` contents into /dev/shm/soroban-ca/ca.key)
+(umask 077; aws secretsmanager get-secret-value --region eu-central-1 \
+  --secret-id soroban/production/ca/key --query SecretString --output text \
+  > /dev/shm/soroban-ca/ca.key)
 chmod 0600 /dev/shm/soroban-ca/ca.key
 
 # 2. Issue all 6 certs.
@@ -283,8 +288,10 @@ fields are needed since Caddy injects the CN-mapped CH user.
 
 ### D-5 — Register CNs on Hetzner box
 
-Update `~/.config/soroban-prod.env` — append the three service entries to
-`CLICKHOUSE_CN_USER_MAP` per the [task 0240 RBAC user matrix](../architecture/security/clickhouse-rbac.md):
+Append the three service entries to `CLICKHOUSE_CN_USER_MAP` in the
+Secrets Manager secret `soroban/production/operator/env`
+([`internal-ca-and-certificates.md`, "Change the CN map"](internal-ca-and-certificates.md#change-the-cn-map)) per the
+[task 0240 RBAC user matrix](../architecture/security/clickhouse-rbac.md):
 
 ```text
 lambda-api-production:api_reader,
@@ -308,7 +315,8 @@ CN map snippet and reloads Caddy without touching the rest of the
 container stack:
 
 ```bash
-source ~/.config/soroban-prod.env
+eval "$(aws secretsmanager get-secret-value --profile soroban-admin --region eu-central-1 \
+  --secret-id soroban/production/operator/env --query SecretString --output text)"
 cd infra-hetzner/ansible
 ansible-playbook -i inventory.ini site.yml --tags caddy_reload
 ```
@@ -331,8 +339,8 @@ make deploy-production
 ```
 
 CDK applies stacks in dependency order: Network → LedgerBucket → Compute
-→ Ingestion → Delivery → Observability → ApiGateway → CloudWatch →
-HetznerDns.
+→ Ingestion → Delivery → Observability → ApiGateway → CloudWatch
+(`HetznerDns` came last until task 0665 removed it).
 
 **No stack connects to ClickHouse at deploy time.** The schema is applied
 box-side by the `db-clickhouse-init` sidecar (idempotent `init.sql`) and CH
@@ -387,11 +395,11 @@ cd infra-hetzner/ca
 curl --cert out/test-rogue-cert/test-rogue-cert.crt \
      --key  out/test-rogue-cert/test-rogue-cert.key \
      --cacert ca.crt \
-     https://ch.sorobanscan.rumblefish.dev/ping
+     https://ch.sorobanscan.com/ping
 # Expected: HTTP 403, NOT 200.
 
 # Clean up.
-mv out/test-rogue-cert .trash/ 2>/dev/null || true
+shred -u out/test-rogue-cert/test-rogue-cert.key && trash out/test-rogue-cert
 ```
 
 ### D-9 — Close task 0239
@@ -458,7 +466,7 @@ ssh deploy@$HETZNER_IP 'docker exec clickhouse clickhouse-client \
 curl --cert out/lambda-api-production/lambda-api-production.crt \
      --key  out/lambda-api-production/lambda-api-production.key \
      --cacert infra-hetzner/ca/ca.crt \
-     https://ch.sorobanscan.rumblefish.dev/ping
+     https://ch.sorobanscan.com/ping
 # Expected: HTTP 200, body "Ok.\n"
 
 # 3. Indexer Lambda is deployed at the 0241 code version.
@@ -493,15 +501,16 @@ aws s3 ls s3://production-stellar-ledger-data/ledgers/ \
   --recursive | tail -5
 # Expected: 5 files with mtime within the last few minutes.
 
-# 6. CW alarm for Galexie ingestion lag is in OK state. The alarm's CW
-#    name is set by CDK from the env-templated string in
-#    `cloudwatch-stack.ts::GalexieLagAlarm` — for production that
-#    resolves to "production-galexie-ingestion-lag", NOT the construct
-#    ID. Use the CW name, otherwise `describe-alarms --alarm-names`
+# 6. CW ingestion stall alarm is in OK state. The alarm's CW name is
+#    set by CDK from the env-templated string in
+#    `ingestion-alarms.ts::LakeStallAlarm` — for production that
+#    resolves to "production-ingestion-stall", NOT the construct ID
+#    (task 0674 replaced "production-galexie-ingestion-lag" with it).
+#    Use the CW name, otherwise `describe-alarms --alarm-names`
 #    returns an empty list and `[0].StateValue` is null.
 aws cloudwatch describe-alarms \
   --region eu-central-1 \
-  --alarm-names production-galexie-ingestion-lag \
+  --alarm-names production-ingestion-stall \
   --query 'MetricAlarms[0].StateValue'
 # Expected: "OK".
 
@@ -580,14 +589,17 @@ Also watch the CW custom metric:
 aws cloudwatch get-metric-statistics \
   --region eu-central-1 \
   --namespace SorobanBlockExplorer/Indexer \
-  --metric-name LastProcessedLedgerSequence \
+  --metric-name IngestionLagSeconds \
   --dimensions Name=Environment,Value=production \
   --start-time $(date -u -d '5 min ago' +%FT%TZ) \
   --end-time   $(date -u +%FT%TZ) \
   --period 60 --statistics Maximum
 ```
 
-Expected: a monotonically increasing series, each datapoint ≥ previous.
+Expected: a datapoint every minute. The lag may be high while the indexer
+drains the backlog from the cutover point, and falls to single-digit seconds
+once it has caught up; no datapoints at all is the failure. The ledger
+sequence itself is B-2's `max(sequence)`.
 
 ### B-2 — Verification (T+30 min)
 
@@ -855,11 +867,14 @@ inflate part counts faster than the merger consolidates.
 
 Operator on-call until T+24h. Watch:
 
-- `<env>-galexie-ingestion-lag` — must stay OK (alarm `alarmName` set
-  by `cloudwatch-stack.ts::GalexieLagAlarm`, NOT the construct ID).
-  For production: `production-galexie-ingestion-lag`.
-- `<env>-indexer-ch-write-failures` alarm (CDK
-  `IndexerChWriteFailureAlarm` in `cloudwatch-stack.ts`) — a log
+- `<env>-ingestion-stall` — must stay OK (alarm `alarmName` set by
+  `ingestion-alarms.ts::LakeStallAlarm`, NOT the construct ID): the
+  newest indexed ledger over 60 s old for 3 minutes, from Galexie,
+  the indexer or a missing S3 object alike. A deliberate indexer pause
+  WILL trip it — one knowing page per pause is the accepted design (ADR
+  0054 rule 4), and it doubles as the forgot-to-re-enable bound.
+- `<env>-indexer-failures` alarm (CDK
+  `IndexerFailureAlarm` in `cloudwatch-stack.ts`) — a log
   MetricFilter on the indexer log group matching the exact JSON
   `$.fields.message` values `"failed to process S3 record"` (the
   terminal per-batch failure) and `"failed to build mTLS CH client"`
@@ -868,19 +883,8 @@ Operator on-call until T+24h. Watch:
   — a 5xx burst that the in-band retry envelope recovers from emits no
   such line, so a recovered ledger does NOT increment this metric.
   Pages via the same SNS topic / Slack channel as the other alarms.
-- `<env>-ledger-processor-error-rate` alarm — Lambda `Errors` /
-  `Invocations` ratio; complements the log-pattern alarm above (the
-  in-band retry envelope can succeed without spiking this rate even
-  when individual ledgers retry several times).
 - `<env>-ledger-processor-dlq-depth` alarm — any DLQ message = ledger
   permanently failed after all S3-redelivery attempts.
-- `<env>-ingestion-backlog-age` alarm — ledgers are queued but not being
-  consumed (oldest doorbell older than the configured age). This is the
-  consumer-side counterpart to `<env>-galexie-ingestion-lag`, which only sees
-  whether ledgers are landing in S3. A deliberate indexer pause WILL trip it
-  once the backlog crosses the threshold — one knowing page per pause is the
-  accepted design (ADR 0054 rule 4), and it doubles as the
-  forgot-to-re-enable bound.
 - CH disk usage growth — `df -h /var/lib/clickhouse` on the box.
   Expected: ~linear at steady-state pubnet ledger size (≈ 50–200 MiB /
   hour).
@@ -962,9 +966,9 @@ S3 bucket continues to accumulate Galexie's exports.
    - **B**: provision a new box per `infra-hetzner/README.md`, restore
      CH state from the BX21 Borg backup (per task 0228 follow-up;
      ledger range up to last Borg snapshot ≈ 1 h RPO).
-3. Once box is back, update SSM `/soroban/production/ch-ip` (D-3) if
-   IPv4 changed; re-deploy Route 53 record via `make deploy-production`
-   (HetznerDnsStack picks up the new IP).
+3. Once box is back, if the IPv4 changed, update `ch.sorobanscan.com` in
+   soroban-infrastructure `cloudflare/clickhouse.tf` and apply it (task 0665;
+   the Route 53 record and `HetznerDnsStack` of D-3 are gone).
 4. Re-enable Lambda concurrency. S3 backlog drains per B-3.3.
 
 **Open items**: no automated failover. Hot standby on a second box
@@ -979,7 +983,7 @@ rotation gone wrong, malformed JSON on update.
 `MtlsError::Fetch` or `MtlsError::BundleDecode`. Existing warm Lambda
 containers keep working with the cached bundle until they reach end
 of life (~15 min idle); new containers fail immediately. The
-`<env>-indexer-ch-write-failures` alarm fires within 5 min of the
+`<env>-indexer-failures` alarm fires within 5 min of the
 first cold start.
 
 **Recovery**:

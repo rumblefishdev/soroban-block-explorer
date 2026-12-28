@@ -94,9 +94,22 @@ pub const INTERFACE_METADATA_CORRUPT: &str = "interface_metadata_corrupt";
 /// perspective — retrying later is reasonable.
 pub const WASM_FETCH_FAILED: &str = "wasm_fetch_failed";
 
+/// The account's sponsors could not be read from Soroban RPC. Transient —
+/// retrying later is reasonable.
+pub const SPONSORSHIP_FETCH_FAILED: &str = "sponsorship_fetch_failed";
+
 /// Decompilation produced no usable representation (both the Rust and the
 /// WAT paths failed) or exceeded the in-handler time budget.
 pub const DECOMPILE_FAILED: &str = "decompile_failed";
+
+/// The source verification service could not be read (transport failure,
+/// HTTP error, or a document outside its published schema). Transient from
+/// the client's perspective — retrying later is reasonable.
+pub const SOURCE_VERIFICATION_FAILED: &str = "source_verification_failed";
+
+/// The published source archive cannot be offered: a host other than the
+/// verifier's, or no published sha256.
+pub const SOURCE_ARCHIVE_INVALID: &str = "source_archive_invalid";
 
 /// `q` query parameter on `/v1/search` failed shape validation: missing,
 /// empty after trim, or longer than the per-endpoint byte cap
@@ -118,6 +131,20 @@ pub const INVALID_SEARCH_TYPE: &str = "invalid_search_type";
 // ---------------------------------------------------------------------------
 // Builders
 // ---------------------------------------------------------------------------
+
+/// A paid route has no data to sell for the request (task 0682).
+pub const NO_DATA: &str = "no_data";
+/// A paid route could not read the transaction's archive part (task 0682).
+pub const HEAVY_UNAVAILABLE: &str = "heavy_unavailable";
+
+/// Build a refusal with a caller-chosen status and code, never cached. For the
+/// paid routes (task 0682), whose error answers are what keep a payment from
+/// being settled.
+pub fn refusal(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+    let mut response = envelope(status, code, message, None);
+    crate::common::cache_control::attach(&mut response, crate::common::cache_control::NO_STORE);
+    response
+}
 
 /// Build a 400 Bad Request response with an [`ErrorEnvelope`] body.
 ///

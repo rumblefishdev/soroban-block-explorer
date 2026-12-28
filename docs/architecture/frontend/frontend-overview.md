@@ -82,8 +82,9 @@ The frontend is not responsible for:
 
 ## 3. Context and Responsibilities
 
-The frontend sits at the edge of the system and communicates exclusively with the custom
-REST API (axum). It never reads from the blockchain directly.
+The frontend sits at the edge of the system and reads explorer data only from the custom
+REST API (axum). It never reads from the blockchain directly. The browser also calls third
+parties itself for NFT images, Stellar federation addresses and verified source archives.
 
 Responsibility boundaries:
 
@@ -122,10 +123,20 @@ shared secrets; API protection belongs at the ingress boundary — API Gateway t
 plus the Cloudflare edge in front of the API hostname — not in the bundle. Note that the
 Cloudflare Turnstile widget the SPA loads gates **API access**: the widget produces a
 challenge token, the SPA posts it to `/auth/session`, and the backend verifies it against
-Cloudflare's siteverify endpoint before minting a free-tier session JWT
-(`crates/api/src/auth/`). The token and the JWT are different things — the widget never
-issues the session. This is also not Cloudflare fronting the frontend's own domain, which
-sits on Route 53 with no edge filter.
+Cloudflare's siteverify endpoint before setting a free-tier session JWT in the HttpOnly
+cookie `__Host-session` (`crates/api/src/auth/`, task 0677). The token and the session are
+different things — the widget never issues the session. The SPA sends every read with
+`credentials: 'include'` and never sees the cookie, so one check serves every tab and
+reload until it expires (15 min). A read goes out at once; its 401 makes the tab run the
+check, mint, and repeat that read once, so no page shows the 401. A read sent before the
+last mint finished is only repeated. If the repeated read still gets a 401, the tab
+writes a test cookie: a browser that refuses it blocks cookies, so one "This site needs
+cookies" panel shows and no further check runs; a browser that keeps it lost the session
+on our side, so the "Try again" panel shows and the click brings a fresh check. When Cloudflare asks for a click, its widget stays alone at the centre until the
+visitor solves it; when the check fails, a "Try again" panel says the check failed (the reason goes to the console), and nothing
+is solved again until it is clicked (`web/src/api/session.ts`, task 0289). This is also
+not Cloudflare fronting the frontend's own domain, which sits on Route 53 with no edge
+filter.
 
 ```
 ┌────────┐     ┌──────────────────────────────────────────────────┐
@@ -234,11 +245,10 @@ Authoring rule: changes to API DTOs, request params, or routes must be made in t
 Rust crate; the frontend regenerates and consumes the result. Hand-edited types in
 `libs/api-types/src/generated/` will be overwritten on the next regeneration.
 
-The session exchange `POST /auth/session` is in the spec too (task 0510), so the
-frontend takes its `SessionResponse` type from the package. `web/src/api/session.ts`
-calls it with plain `fetch`, not the generated SDK: the SDK client's request
-interceptor waits for the session, so routing the session call through that client
-would wait on itself. Session state lives in the object `createSession` returns;
+The session exchange `POST /auth/session` is in the spec too (task 0510); it answers
+204 with the session cookie. `web/src/api/session.ts` calls it with plain `fetch`
+(with `credentials: 'include'`), not the generated SDK: the SDK client's 401 handling
+would call the session again from inside it. Session state lives in the object `createSession` returns;
 `web/src/api/client.ts` holds the one the app uses.
 
 ### 4.6 State Strategy
@@ -277,35 +287,40 @@ Navigation rules:
 - exact search hits should resolve directly to the detail page when confidence is high
 - broad or ambiguous matches should remain on a grouped search results page
 - list routes should preserve filters and cursor state in the URL when practical
-- `/prices-api` and `/prices-api/*` are not explorer routes: CloudFront serves the
-  Stellar Prices API portal there, a separate SPA. The navbar and the footer link it
-  with a plain anchor (`PRICES_API_URL`), never through the router, and no explorer
-  route may live under `/prices-api`
-- `/api`, `/api/*`, `/pricing-api` and `/pricing-api/*` are not explorer routes
-  either: the portal's old homes, which CloudFront answers with a `301` to the same
-  path under `/prices-api` (task 0608)
+- `/api` is the explorer's portal hub (task 0660), the one explorer route under
+  `/api`. Everything below `/api/` belongs to a portal: CloudFront serves the
+  Stellar Prices API portal, a separate SPA, at `/api/prices-api/*`. The navbar, the
+  footer and the hub link it with a plain anchor (`PRICES_API_URL`), never through
+  the router. The x402 facilitator's API key portal, another separate SPA, is at
+  `/api/x402-facilitator/*` (task 0670); the hub does not list it yet
+- `/prices-api`, `/prices-api/*`, `/pricing-api` and `/pricing-api/*` are not
+  explorer routes either: the Prices portal's old homes, which CloudFront answers
+  with a `301` to the same path under `/api/prices-api` (tasks 0608, 0660). So do
+  the portal's routes from when it lived at `/api/` (`/api/dashboard` and the
+  like); every other `/api/*` path answers `302` to the hub at `/api/` (task 0670)
 
 ## 6. Routes and Pages
 
 ### 6.1 Route Inventory
 
-| Route                    | Page            | Primary API Endpoint(s)                                                     |
-| ------------------------ | --------------- | --------------------------------------------------------------------------- |
-| `/`                      | Home            | `GET /network/stats`, `GET /transactions?limit=10`, `GET /ledgers?limit=10` |
-| `/transactions`          | Transactions    | `GET /transactions`                                                         |
-| `/transactions/:hash`    | Transaction     | `GET /transactions/:hash`                                                   |
-| `/ledgers`               | Ledgers         | `GET /ledgers`                                                              |
-| `/ledgers/:sequence`     | Ledger          | `GET /ledgers/:sequence`                                                    |
-| `/accounts/:accountId`   | Account         | `GET /accounts/:account_id`, `GET /accounts/:account_id/transactions`       |
-| `/assets`                | Assets          | `GET /assets`                                                               |
-| `/assets/:id`            | Asset           | `GET /assets/:id`, `GET /assets/:id/transactions`                           |
-| `/contracts/:contractId` | Contract        | `GET /contracts/:contract_id` (+ `/interface`, `/invocations`, `/events`)   |
-| `/nfts`                  | NFTs            | `GET /nfts`                                                                 |
-| `/nfts/:id`              | NFT             | `GET /nfts/:id`                                                             |
-| `/liquidity-pools`       | Liquidity Pools | `GET /liquidity-pools`                                                      |
-| `/liquidity-pools/:id`   | Liquidity Pool  | `GET /liquidity-pools/:id`                                                  |
-| `/search?q=`             | Search Results  | `GET /search`                                                               |
-| `/privacy-policy`        | Privacy Policy  | none (static text)                                                          |
+| Route                    | Page            | Primary API Endpoint(s)                                                                                   |
+| ------------------------ | --------------- | --------------------------------------------------------------------------------------------------------- |
+| `/`                      | Home            | `GET /network/stats`, `GET /transactions?limit=10`, `GET /ledgers?limit=10`                               |
+| `/transactions`          | Transactions    | `GET /transactions`                                                                                       |
+| `/transactions/:hash`    | Transaction     | `GET /transactions/:hash`                                                                                 |
+| `/ledgers`               | Ledgers         | `GET /ledgers`                                                                                            |
+| `/ledgers/:sequence`     | Ledger          | `GET /ledgers/:sequence`                                                                                  |
+| `/accounts/:accountId`   | Account         | `GET /accounts/:account_id`, `GET /accounts/:account_id/transactions`                                     |
+| `/assets`                | Assets          | `GET /assets`                                                                                             |
+| `/assets/:id`            | Asset           | `GET /assets/:id`, `GET /assets/:id/transactions`                                                         |
+| `/contracts/:contractId` | Contract        | `GET /contracts/:contract_id` (+ `/interface`, `/decompiled`, `/verification`, `/invocations`, `/events`) |
+| `/nfts`                  | NFTs            | `GET /nfts`                                                                                               |
+| `/nfts/:id`              | NFT             | `GET /nfts/:id`                                                                                           |
+| `/liquidity-pools`       | Liquidity Pools | `GET /liquidity-pools`                                                                                    |
+| `/liquidity-pools/:id`   | Liquidity Pool  | `GET /liquidity-pools/:id`                                                                                |
+| `/search?q=`             | Search Results  | `GET /search`                                                                                             |
+| `/privacy-policy`        | Privacy Policy  | none (static text)                                                                                        |
+| `/api`                   | APIs (hub)      | none (static links to the product portals)                                                                |
 
 Each route should be implemented as a dedicated page module with:
 
@@ -516,7 +531,15 @@ Expanded behavior:
 Account detail view for a Stellar account.
 
 - Account summary - account ID (full, copyable), sequence number, first seen ledger, last seen ledger
-- **Assets** - native XLM plus every trustline, INCLUDING the ones standing at zero
+- **Assets** - native XLM plus every trustline, INCLUDING the ones standing at zero.
+  When the account holds both tokens and NFTs a `Tokens N` / `NFTs N` pill switch
+  sits on the right of the header, beside the asset counter (`?holdings=nfts`); an
+  address with NFTs and no tokens opens straight on its NFTs, counted as `N NFTs`.
+  The NFTs view lists the NFTs held now in the Tokens row layout, each linked to its
+  NFT page, fed by `GET /nfts?filter[owner]=` and paged by cursor under `?cursor_n=`;
+  the pager shows only past one page (20).
+  The count comes with the account (`nft_count`), so the card is laid out once and
+  an account without NFTs sends no NFT request (task 0675).
 - **Signers** - the signer set and the three thresholds
 - Recent transactions - paginated table of transactions involving this account,
   carrying the **`Balance change`** column
@@ -609,8 +632,8 @@ the API saying what the chain says. `master_weight = 0` renders as `master key �
 — a permanently disabled key, not a low-weight signer, and the second most common shape
 on pubnet. An account no key can sign for gets its own marker. The footer states total
 weight beside all three thresholds rather than one "N of M", which would pick one
-threshold and hide two. `preauth_tx` and `hash_x` signers render unlinked; they are not
-accounts.
+threshold and hide two. Signers render unlinked: a key is not an account — an `ed25519`
+key often has no account on the ledger, and `preauth_tx` / `hash_x` keys never do.
 
 A missing signing configuration is stated as a fact about the ledger, not as thin
 coverage: after the checkpoint seed every live account has one, and accounts without a
@@ -628,6 +651,26 @@ predate any account. Reading all holdings fired the alarm on 10,713 accounts who
 correct (100% Soroban rows, 350/350 probed ABSENT on chain while 60/60 of their token
 balances probed PRESENT with matching amounts). Restricted to classic it measures zero and
 still cannot miss a live account, since every live account carries a native XLM row.
+
+**Sponsored reserves** (issue #454, task 0629) are two cells in the Summary card:
+`Sponsoring` (reserves this account pays for others) and `Sponsored by others`
+(reserves of this account paid by others), with their XLM at the 0.5 XLM base reserve.
+Both come from the API's `sponsorship` — the CAP-33 counters the ledger keeps on the
+`AccountEntry`, read from the same `account_entry_state` row as the signers. The API
+returns `null` for an address with no account entry — never an account (no row, as
+above) or closed (`deleted`: the row from before the merge is kept, and its counters
+describe reserves that no longer exist) — and the page then hides the row.
+
+**Sponsored reserves card** (task 0629, stage 2): for an account with sponsored reserves,
+a card after Signers lists which of its entries another account pays for — the account's
+base reserve, each sponsored trustline and signer — in one folding group per sponsor (header: the sponsor and its total; every group starts folded), with the number of sponsors in the card header; when the chain's
+`num_sponsored` is larger than what the list shows (offers, data entries, pool-share
+trustlines — none of which are listed), a line
+under the list says how many reserves are not named. It comes from `GET /v1/accounts/{id}/sponsorship`, which the API answers live
+from Soroban RPC (`getLedgerEntries`, each entry's `sponsoring_id`) with the account's
+open classic trustlines from `balances` as keys (calls of 200 keys, at most six: the protocol caps an account at 1,000 sub-entries;
+20 s wall-clock cap). The card loads after the page with the shared skeleton and error state; a group longer
+than `PAGE_SIZE` pages inside itself.
 
 ### 6.8 Assets (`/assets`)
 
@@ -742,6 +785,28 @@ Contract details and interface.
 - Contract interface - list of public functions with parameter names and types, allowing
   users to understand the contract's API without reading source code. SAC and pre-upload
   contracts carry no WASM interface metadata and show an empty state
+- Decompilation tab (formerly "Code", task 0465) - the WASM reconstructed on demand by
+  soroban-ret, marked experimental with an amber dot; present for every contract with a WASM
+- Verified Code tab and header chip (task 0639) - source code an independent verifier
+  rebuilt to the exact on-chain WASM, read through the BlockSmith Query API
+  (`/verification`, asked with the page). When the tab opens, the browser itself
+  downloads the archive from the verifier's host (`sourceArchive.ts`, task 0688): no
+  redirects, no referrer, sha256 compared with the published one, then a tar, gzipped or not (`modern-tar`), or
+  a zip (`fflate`), told apart by its first bytes, unpacked. A progress bar shows the bytes received. The build recipe shows at once. A failed
+  download is the error state with "Try again"; a wrong sha256 or an archive that cannot be
+  unpacked says so, without it. Never a partial list. There is no size cap and no
+  time limit, and leaving the tab stops the download. Present only for `verified` (file tree beside the code viewer, the built
+  package's library file open first, found by the package name in `Cargo.toml` and the recipe's manifest path, with a
+  warning when several folders or none match, the open file in `?file=`, a collapsed build recipe,
+  a download link) and `verified_private` ("the source code is not published"); every
+  other answer — `mismatched`, `disputed`, `unverified`, `none`, `unavailable` (a
+  network without a verifier service), a 404 — shows no tab and no chip. A failed lookup keeps the tab, also while it
+  is repeated, without its emerald dot and with the error and "Try again" inside: a missing tab would read as "not verified".
+  An answer about another WASM hash than the contract's current one (an upgrade since) counts as no answer (task 0697). Everything the verifier and the archive publish is shown as published: recipe values verbatim in frames, lists one element per frame, full file paths, and invisible or direction-changing characters written out as `⟨U+…⟩` with a warning above the code (Copy keeps the original). Built from the Decompilation tab's parts;
+  the attribution names the verifiers from the API. On both networks (task 0688)
+- Link "Verify source code" in the header, after the contract id (task 0697) - opens the
+  verifier's submission form in a new tab; only for a contract that runs a WASM, its own
+  or another contract's, and has status `none`
 - Invocations tab - recent invocations table (transaction hash, caller — an account or a
   contract in one `caller` field, each linked (tasks 0487, 0600) — status,
   ledger, timestamp). The appearance index carries no per-call function name — call
@@ -801,7 +866,8 @@ Paginated table of all liquidity pools.
 - Filters - asset (`filter[asset_code]`, case-insensitive **substring** of any
   leg, so `USD` matches the `USDC` pools; `A/B` is a pair query requiring both
   codes on two DIFFERENT legs, in either order; native legs match on `XLM`
-  despite storing an empty code; task 0440). The same box also accepts a pool
+  despite storing an empty code; a Soroban token on its symbol or name; tasks
+  0440/0636). The same box also accepts a pool
   **identifier** and then selects that one pool — pasting an id used to be
   matched as an asset-code substring, so the page answered "no pools" about a
   pool that exists (task 0470). A chip row filters by **pool kind**

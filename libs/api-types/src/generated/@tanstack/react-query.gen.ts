@@ -11,6 +11,7 @@ import {
 import { client } from '../client.gen.js';
 import {
   getAccount,
+  getAccountSponsorship,
   getAsset,
   getContract,
   getDecompiled,
@@ -22,6 +23,7 @@ import {
   getPoolChart,
   getSearch,
   getTransaction,
+  getVerification,
   health,
   listAccounts,
   listAccountTransactions,
@@ -44,6 +46,9 @@ import type {
   GetAccountData,
   GetAccountError,
   GetAccountResponse,
+  GetAccountSponsorshipData,
+  GetAccountSponsorshipError,
+  GetAccountSponsorshipResponse,
   GetAssetData,
   GetAssetError,
   GetAssetResponse,
@@ -77,6 +82,9 @@ import type {
   GetTransactionData,
   GetTransactionError,
   GetTransactionResponse,
+  GetVerificationData,
+  GetVerificationError,
+  GetVerificationResponse,
   HealthData,
   ListAccountsData,
   ListAccountsError,
@@ -360,6 +368,31 @@ export const getAccountOptions = (options: Options<GetAccountData>) =>
       return data;
     },
     queryKey: getAccountQueryKey(options),
+  });
+
+export const getAccountSponsorshipQueryKey = (
+  options: Options<GetAccountSponsorshipData>
+) => createQueryKey('getAccountSponsorship', options);
+
+export const getAccountSponsorshipOptions = (
+  options: Options<GetAccountSponsorshipData>
+) =>
+  queryOptions<
+    GetAccountSponsorshipResponse,
+    GetAccountSponsorshipError,
+    GetAccountSponsorshipResponse,
+    ReturnType<typeof getAccountSponsorshipQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await getAccountSponsorship({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: getAccountSponsorshipQueryKey(options),
   });
 
 export const listAccountTransactionsQueryKey = (
@@ -896,6 +929,36 @@ export const listInvocationsInfiniteOptions = (
     }
   );
 
+export const getVerificationQueryKey = (
+  options: Options<GetVerificationData>
+) => createQueryKey('getVerification', options);
+
+/**
+ * What independent verifiers say about the contract's current Wasm.
+ *
+ * Read from the verifier aggregator on request. `unavailable` on a network
+ * without a verifier service; 404 for an unknown contract and for one
+ * without Wasm.
+ */
+export const getVerificationOptions = (options: Options<GetVerificationData>) =>
+  queryOptions<
+    GetVerificationResponse,
+    GetVerificationError,
+    GetVerificationResponse,
+    ReturnType<typeof getVerificationQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await getVerification({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: getVerificationQueryKey(options),
+  });
+
 export const listLedgersQueryKey = (options?: Options<ListLedgersData>) =>
   createQueryKey('listLedgers', options);
 
@@ -1367,9 +1430,10 @@ export const getNetworkStatsQueryKey = (
  * Get top-level chain overview stats.
  *
  * Reads the single-statement network-stats query (latest ledger row +
- * `ledgers` 60s aggregate for TPS + deduped counts of accounts /
- * contracts) and caches the assembled response **keyed on the chain head**
- * (`latest_ledger_sequence`) in process memory — see `network/cache.rs`.
+ * operations per second over the last 60 s of ledgers for TPS + deduped
+ * counts of accounts / contracts) and caches the assembled response
+ * **keyed on the chain head** (`latest_ledger_sequence`) in process
+ * memory — see `network/cache.rs`.
  * See the task 0045 spec and `network::queries::fetch_stats` for the full
  * data-source mapping.
  *

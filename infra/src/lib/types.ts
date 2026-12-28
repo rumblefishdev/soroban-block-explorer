@@ -1,3 +1,6 @@
+import { boxRoleErrors, type BoxRoleConfig } from './box-roles.js';
+import { x402Errors, type X402Config } from './x402.js';
+
 /**
  * Environment-specific configuration for the CDK infrastructure.
  *
@@ -44,7 +47,13 @@ export interface EnvironmentConfig {
   readonly galexieCpu: number;
   /** Fargate memory in MiB for Galexie tasks. Must be compatible with CPU — see https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-cpu-memory-error.html */
   readonly galexieMemory: number;
-  /** Ephemeral storage in GiB (21–200). Captive Core needs local disk for ledger catchup. */
+  /**
+   * Ephemeral storage in GiB (21–200). Captive Core needs local disk for ledger
+   * catchup. Production has 100: 30 filled during a catchup in 2026-07 (task
+   * 0286). No alarm warns before it fills (task 0673): a full disk stops the
+   * export and `ingestion-stall` pages, but ECS does not replace the task as it
+   * does after an OOM, so the fix is raising this and deploying (health.md).
+   */
   readonly galexieEphemeralStorage: number;
   /** Desired count for the Galexie live service (typically 1 — single writer). */
   readonly galexieDesiredCount: number;
@@ -52,7 +61,8 @@ export interface EnvironmentConfig {
   readonly stellarNetworkPassphrase: string;
   /**
    * Soroban RPC endpoints of this network, tried in order on failure. The API
-   * receives them as `SOROBAN_RPC_URLS`.
+   * and the enrichment worker receive them as `SOROBAN_RPC_URLS`; the code
+   * holds no default, so this list is the only source.
    */
   readonly sorobanRpcUrls: readonly string[];
   /**
@@ -72,6 +82,14 @@ export interface EnvironmentConfig {
    */
   readonly publicArchivePrefix?: string;
   /**
+   * Base URL of the source-verification Query API (task 0639), e.g.
+   * `https://sv.blocksmith.co/api/query/v1`. The API Lambda receives
+   * it as `SOURCE_VERIFICATION_API_URL`. Unset: the network has no verifier
+   * service: `/verification` answers `unavailable` and the page shows no
+   * Verified Code tab.
+   */
+  readonly sourceVerificationApiUrl?: string;
+  /**
    * ClickHouse database of this environment, passed to all three Lambdas as
    * `CLICKHOUSE_DATABASE`. Unset: they use `default`.
    */
@@ -90,6 +108,12 @@ export interface EnvironmentConfig {
   readonly galexieImageTag: string;
   /** Whether to create the backfill task definition. Not every environment needs backfill. */
   readonly galexieBackfillEnabled: boolean;
+  /** Galexie on ch-prod-01 (task 0687): its role. Unset = no stack. */
+  readonly galexieBox?: BoxRoleConfig;
+  /** The indexer's `serve` on ch-prod-01 (task 0692). Unset = no stack. */
+  readonly indexerBox?: BoxRoleConfig;
+  /** The enrichment worker's `serve` on ch-prod-01 (task 0695). Unset = no stack. */
+  readonly enrichmentBox?: BoxRoleConfig;
 
   // API Gateway (consumed by ApiGatewayStack)
 
@@ -97,21 +121,11 @@ export interface EnvironmentConfig {
   readonly apiGatewayThrottleRate: number;
   /** Maximum concurrent requests allowed in a short burst above the rate limit. */
   readonly apiGatewayThrottleBurst: number;
-  /** Whether to provision a dedicated cache cluster (Memcached) on the stage. false = no cluster, no cost. */
-  readonly apiGatewayCacheEnabled: boolean;
-  /** Cache cluster size in GB. String because AWS API accepts '0.5', '1.6', '6.1', etc. */
-  readonly apiGatewayCacheSize: string;
-  /** Cache TTL (seconds) for immutable endpoints (e.g. /transactions/{hash}). */
-  readonly apiGatewayCacheTtlImmutable: number;
-  /** Cache TTL (seconds) for mutable endpoints (e.g. /transactions?limit=20). Used as the stage-level default. */
-  readonly apiGatewayCacheTtlMutable: number;
-  /** Daily request quota for partner API key usage plans. */
-  readonly apiGatewayPartnerDailyQuota: number;
 
   /**
    * Load-test window switch (task 0338). When `true`, the API Gateway stack
    * lifts the volumetric DDoS protections so a load test measures backend
-   * capacity instead of edge throttling: the per-stage + usage-plan throttle
+   * capacity instead of edge throttling: the per-stage throttle
    * is raised to the account ceiling. It used to drop the REGIONAL WAF's per-IP
    * rate-based rule as well; that WebACL no longer exists (ADR 0048, task 0302),
    * so the throttle is now the only thing this switch touches. Everything else
@@ -126,8 +140,24 @@ export interface EnvironmentConfig {
 
   // Delivery (consumed by DeliveryStack + ApiGatewayStack)
 
-  /** Frontend SPA domain, e.g. "sorobanscan.rumblefish.dev". */
+  /** Frontend SPA domain, e.g. "sorobanscan.com". */
   readonly domainName: string;
+  /**
+   * The SPA's previous host, kept as a second alias on the distribution (task
+   * 0663) whose every request answers `301` to the same path on `domainName`
+   * (task 0664). It keeps its Route 53 records; a `domainName` outside the
+   * hosted zone gets its DNS from soroban-infrastructure.
+   */
+  readonly legacyDomainName?: string;
+  /**
+   * The Prices portal (`/api/prices-api/*` and its old paths) stays on
+   * `legacyDomainName`: the new host answers `302` back to it, and the old host
+   * serves it (task 0664). Needed until the Prices API is on a
+   * `sorobanscan.com` host: its session cookie is `SameSite=Lax` (same-site
+   * only with `*.rumblefish.dev`) and its CORS allows one origin,
+   * `portalWebOrigin`.
+   */
+  readonly pricesPortalOnLegacyHost?: boolean;
   /** API custom domain, e.g. "api.sorobanscan.rumblefish.dev". */
   readonly apiDomainName: string;
   /** Existing Route 53 hosted zone ID for sorobanscan.rumblefish.dev (global). */
@@ -156,12 +186,13 @@ export interface EnvironmentConfig {
   readonly enableBasicAuth: boolean;
 
   /**
-   * Enable CloudFront Function basic auth on the `/prices-api/*` behavior
-   * only (task 0519; `/api/*` until task 0608) — the separate Prices portal
+   * Enable CloudFront Function basic auth on the `/api/prices-api/*` behavior
+   * only (task 0519; `/api/*` until task 0608, `/prices-api/*` until task
+   * 0660) — the separate Prices portal
    * SPA served from its own S3 bucket (`apiSpaBucket`) on the same
    * distribution. Independent of `enableBasicAuth`: flipping this on does NOT
    * gate the main site's behaviors, and flipping `enableBasicAuth` on does
-   * NOT gate `/prices-api/*`.
+   * NOT gate `/api/prices-api/*`.
    *
    * Shares the same CloudFront Function code and KeyValueStore as
    * `enableBasicAuth` when both are true (one construct, one set of
@@ -170,28 +201,24 @@ export interface EnvironmentConfig {
    */
   readonly enableApiSpaBasicAuth: boolean;
 
+  /**
+   * Enable CloudFront Function basic auth on `/api/x402-facilitator` +
+   * `/api/x402-facilitator/*` only (task 0670): the API key portal of
+   * stellar-x402, a third SPA, served from `apiSpaBucket` under the
+   * `api/x402-facilitator/` prefix. On while the portal is built and tested;
+   * off when it opens.
+   *
+   * Independent of `enableBasicAuth` and `enableApiSpaBasicAuth`: same
+   * KeyValueStore, but a key of its own, `auth-token-x402`, so this password
+   * is not the main site's or the Prices portal's. Closed by default: until
+   * the key is written (see `delivery-stack.ts`), the page answers `503`.
+   */
+  readonly enableX402PortalBasicAuth: boolean;
+
   // Cloudflare edge migration (task 0277 / ADR 0048) — origin lockdown.
   // All default false until the Cloudflare zone + certs/secrets exist;
   // enabling them does NOT move DNS, it provisions the AWS-side locks
   // that must be live BEFORE the Cloudflare cutover (task 0277 Step 2).
-
-  /**
-   * Provision the AWS-side bootstrap for THIS repo's Cloudflare module via CDK
-   * (so nothing is created by hand): the Terraform remote-state S3 bucket
-   * (versioned, encrypted, private) that backs `infra/cloudflare/`. Deploy this
-   * FIRST — the backend bucket must exist before the first `terraform apply`.
-   *
-   * DEPLOY-ONCE / LEAVE TRUE: the bucket is `RETAIN` and becomes the live
-   * Terraform backend. Flipping back to false removes the stack from the app and
-   * orphans the bucket from CDK (data survives via RETAIN, but it is then
-   * unmanaged) — so set it true once and keep it.
-   *
-   * Scope note (task 0277 D9/D11): this is the bucket for the **sorobanscan**
-   * slice only (api DNS record + AOP origin lock). The Cloudflare zone, company
-   * DNS, zone-level rulesets and a SEPARATE state bucket live in the private
-   * `dns-cloudformation` repo. Default false.
-   */
-  readonly provisionCloudflareBootstrap: boolean;
 
   /**
    * Phase 1 of the API mTLS rollout: provision the **versioned** S3
@@ -207,24 +234,16 @@ export interface EnvironmentConfig {
 
   /**
    * Phase 2 — lock the API Gateway custom domain to Cloudflare via mTLS
-   * (Path B in [ADR 0048]). When true the `ApiGatewayStack`:
-   *  - attaches the S3 **truststore** (the CA bundle that signed
-   *    Cloudflare's uploaded Authenticated-Origin-Pulls client cert) to
-   *    the REGIONAL custom domain, and
-   *  - sets `disableExecuteApiEndpoint=true` so the raw
-   *    `execute-api` URL — which bypasses custom-domain mTLS — stops
-   *    answering.
+   * (Path B in [ADR 0048]). When true the `ApiGatewayStack` attaches the S3
+   * **truststore** (the CA bundle that signed Cloudflare's uploaded
+   * Authenticated-Origin-Pulls client cert) to the REGIONAL custom domain.
+   * The raw `execute-api` URL is closed regardless of this flag
+   * (`disableExecuteApiEndpoint`, task 0285).
    *
    * REQUIRES `provisionApiMtlsTruststore=true` AND the PEM already uploaded
    * (enforced in `validateConfig`). The CA bundle is a **non-secret** PEM
    * uploaded out-of-band; no value is committed. No `crates/api` change
    * (handshake-level reject).
-   *
-   * ORDERING GOTCHA (task 0277 Step 2): the custom-domain base-path mapping
-   * MUST already be live before `disableExecuteApiEndpoint` flips, otherwise
-   * the edge 403s itself. The custom domain already exists today, so flipping
-   * this on the existing domain is safe — but never enable it before the
-   * custom domain serves.
    */
   readonly enableApiMtls: boolean;
 
@@ -256,6 +275,51 @@ export interface EnvironmentConfig {
    * (REGIONAL custom domain). DNS-validated via the rumblefishdev.com zone.
    */
   readonly cloudflareApiCertificateArn: string;
+
+  /**
+   * The API's host on the sorobanscan.com zone (task 0662), e.g.
+   * "api.sorobanscan.com": a further REGIONAL custom domain beside
+   * `cloudflareApiDomainName`, which keeps serving until its redirect (task
+   * 0664). No Route 53 record — Cloudflare (soroban-infrastructure's
+   * `cloudflare/`) is authoritative and points a proxied CNAME at the
+   * `SorobanscanApiRegionalTarget` output. Unset (with its certificate) = no
+   * domain. Same mTLS as the Cloudflare domain.
+   */
+  readonly sorobanscanApiDomainName?: string;
+
+  /** The paid routes under `/x402/v1/` (task 0682): see `./x402.ts`. */
+  readonly x402?: X402Config;
+
+  /**
+   * Hands `/api/` to the separate API hub app (task 0680), in two stages.
+   * Unset = today's distribution, unchanged.
+   */
+  readonly apiHub?: {
+    /**
+     * The name of the SSM String parameter that holds the backend's Lambda
+     * function URL host, e.g. `/sorobanscan-hub/production/backend-host`,
+     * which the hub's own stack writes. Not the host itself: this repo is
+     * public, and a call straight to the function URL skips CloudFront and
+     * uses up the backend's reserved concurrency. Read on every deploy.
+     */
+    readonly backendHostParameter: string;
+    /** In Secrets Manager: JSON whose `current` CloudFront sends as `X-Hub-Origin-Secret`. */
+    readonly originSecretName: string;
+    /**
+     * Raised after the secret's value changed. CloudFormation reads the
+     * reference again whenever it updates the distribution, for any reason;
+     * a new revision is what makes it do so.
+     */
+    readonly originSecretRevision: string;
+    /** The start: the hub's bundle serves `/api/` and the pages under it (task 0680, stage 2). */
+    readonly pages: boolean;
+  };
+
+  /**
+   * ACM cert ARN covering `sorobanscanApiDomainName`, in `awsRegion` (the
+   * eu-central-1 `*.sorobanscan.com` wildcard of task 0661).
+   */
+  readonly sorobanscanApiCertificateArn?: string;
 
   /**
    * Phase 1 of the secret-header origin lock (task 0277 / ADR 0048): provision
@@ -347,37 +411,6 @@ export interface EnvironmentConfig {
   // Observability — CloudWatch alarms (consumed by CloudWatchStack)
 
   /**
-   * Length of the rolling window (in minutes) over which the Galexie lag alarm
-   * sums Ledger Processor invocations. Alarm fires when the sum is 0 — i.e.,
-   * no invocation started in the last N minutes. Must exceed the worst-case
-   * single-invocation runtime so a long-running batch does not trigger a
-   * false positive (current cap = `indexerLambdaTimeout` ≈ 10 min).
-   */
-  readonly galexieLagMinutes: number;
-  /** Error rate threshold (>0.0–1.0) for the Ledger Processor error-rate alarm. */
-  readonly processorErrorRateThreshold: number;
-  /**
-   * Age (seconds) of the oldest queued ledger doorbell above which the
-   * ingest-backlog alarm pages. A bare threshold on purpose: a planned
-   * indexer pause pages once, knowingly — see the `IngestBacklogAgeAlarm`
-   * comment and ADR 0054 for why the pause/failure discriminator was
-   * withdrawn.
-   *
-   * Derived from the measured distribution (732 h to 2026-08-04): hourly max
-   * age is bimodal — median 0 s, p90 1 s, and every hour above 60 s is the
-   * same set as above 600 s (known incidents + declared pauses). Any value in
-   * that band costs the same false-page count; 120 s buys the earliest
-   * detection (the 2026-07-29 outage pages 11 minutes earlier than at 600 s).
-   */
-  readonly ingestionBacklogAgeSeconds: number;
-  /**
-   * Ephemeral-storage utilization % threshold for the Galexie captive-core
-   * disk alarm. Baseline is ~30% (captive-core's BucketList = current ledger
-   * state); 60 gives long lead time to plan a disk bump before a merge/catchup
-   * spike hits the "No space left on device" ceiling (incident 2026-07-01/02).
-   */
-  readonly galexieEphemeralUtilizationThreshold: number;
-  /**
    * Minimum total impact (USD) a cost anomaly must reach before Cost Anomaly
    * Detection notifies the alarm topic (task 0449/0455). The account's
    * baseline is a few USD/day, so single-digit USD of unexplained daily
@@ -395,23 +428,17 @@ export interface EnvironmentConfig {
   // deployment-specific identifiers kept out of the (public) repo and sourced
   // at deploy time from SSM Parameter Store (see CloudWatchStack).
 
-  // Hetzner ClickHouse — mTLS (consumed by ComputeStack, IngestionStack, HetznerDnsStack)
+  // Hetzner ClickHouse — mTLS (consumed by ComputeStack, IngestionStack)
 
   /**
-   * FQDN that Route 53 maps to the Hetzner ClickHouse box. Used as both
+   * FQDN of the Hetzner ClickHouse box. Used as both
    * the mTLS endpoint hostname by AWS-side workloads (Lambda, Galexie)
    * and the LE HTTP-01 challenge target by Caddy on the box.
    *
-   * The IPv4 target is read from SSM Parameter Store at
-   * `/soroban/${envName}/ch-ip` by `HetznerDnsStack`.
+   * Its record is a DNS-only Cloudflare A record in soroban-infrastructure
+   * (`cloudflare/clickhouse.tf`, task 0665), not part of this app.
    */
   readonly chDomainName: string;
-  /**
-   * Create the Route 53 record for `chDomainName` (HetznerDnsStack). False
-   * for an environment that shares another one's ClickHouse host and so
-   * must not own its record. Unset: true.
-   */
-  readonly provisionChDns?: boolean;
   /**
    * Secret-name prefix in AWS Secrets Manager for mTLS client cert
    * bundles. Each AWS service (Lambda, Galexie) gets its own secret at
@@ -443,6 +470,17 @@ export interface EnvironmentConfig {
  * label. For an apex record (`fqdn === zoneName`) it returns the zone
  * name itself, which CDK accepts as the apex.
  */
+export function inZone(fqdn: string, zoneName: string): boolean {
+  return fqdn === zoneName || fqdn.endsWith(`.${zoneName}`);
+}
+
+/** Every origin the SPA is served from, for the API's CORS (task 0663). */
+export function spaOrigins(config: EnvironmentConfig): string[] {
+  return [config.domainName, config.legacyDomainName]
+    .filter((host): host is string => !!host)
+    .map((host) => `https://${host}`);
+}
+
 export function relativeRecordName(fqdn: string, zoneName: string): string {
   if (fqdn === zoneName) {
     return zoneName;
@@ -514,6 +552,16 @@ export function validateConfig(config: EnvironmentConfig): void {
   if (!config.domainName || config.domainName.includes('CHANGE')) {
     errors.push(`domainName missing or placeholder: "${config.domainName}"`);
   }
+  // Route 53 records go to exactly one SPA name: the one inside the zone.
+  const routed = [config.domainName, config.legacyDomainName].filter(
+    (host) => host && inZone(host, config.hostedZoneName)
+  );
+  if (routed.length !== 1) {
+    errors.push(
+      `exactly one of domainName / legacyDomainName must be within ` +
+        `hostedZoneName "${config.hostedZoneName}", got: ${routed.length}`
+    );
+  }
   if (!config.apiDomainName || config.apiDomainName.includes('CHANGE')) {
     errors.push(
       `apiDomainName missing or placeholder: "${config.apiDomainName}"`
@@ -534,23 +582,6 @@ export function validateConfig(config: EnvironmentConfig): void {
   }
 
   if (
-    !Number.isInteger(config.galexieLagMinutes) ||
-    config.galexieLagMinutes < 1 ||
-    config.galexieLagMinutes > 100
-  ) {
-    errors.push(
-      `galexieLagMinutes must be an integer between 1 and 100, got: ${config.galexieLagMinutes}`
-    );
-  }
-  if (
-    config.processorErrorRateThreshold <= 0 ||
-    config.processorErrorRateThreshold > 1
-  ) {
-    errors.push(
-      `processorErrorRateThreshold must be > 0 and <= 1, got: ${config.processorErrorRateThreshold}`
-    );
-  }
-  if (
     !(config.costAnomalyAlertThresholdUsd > 0) ||
     config.costAnomalyAlertThresholdUsd > 1000
   ) {
@@ -558,27 +589,7 @@ export function validateConfig(config: EnvironmentConfig): void {
       `costAnomalyAlertThresholdUsd must be > 0 and <= 1000 USD, got: ${config.costAnomalyAlertThresholdUsd}`
     );
   }
-  // Upper bound guards against a threshold so high the alarm can never fire:
-  // the worst stall on record peaked at 1421 s.
-  if (
-    !Number.isInteger(config.ingestionBacklogAgeSeconds) ||
-    config.ingestionBacklogAgeSeconds < 60 ||
-    config.ingestionBacklogAgeSeconds > 1200
-  ) {
-    errors.push(
-      `ingestionBacklogAgeSeconds must be an integer between 60 and 1200, got: ${config.ingestionBacklogAgeSeconds}`
-    );
-  }
-  if (
-    config.galexieEphemeralUtilizationThreshold <= 0 ||
-    config.galexieEphemeralUtilizationThreshold > 100
-  ) {
-    errors.push(
-      `galexieEphemeralUtilizationThreshold must be between 0 and 100, got: ${config.galexieEphemeralUtilizationThreshold}`
-    );
-  }
-
-  // Hetzner DNS — per-env (consumed by HetznerDnsStack).
+  // Hetzner ClickHouse endpoint — per-env.
   if (!config.chDomainName) {
     errors.push(`chDomainName missing`);
   } else if (
@@ -609,6 +620,64 @@ export function validateConfig(config: EnvironmentConfig): void {
         `Pick one (origin-secret lock is the Cloudflare-cutover lock per ADR 0048; ` +
         `basic auth is the temporary pre-launch gate from task 0273), or land a ` +
         `combined guard function first.`
+    );
+  }
+  if (config.pricesPortalOnLegacyHost && !config.legacyDomainName) {
+    errors.push(`pricesPortalOnLegacyHost needs legacyDomainName.`);
+  }
+  errors.push(...boxRoleErrors(config));
+  if (config.apiHub) {
+    const hub = config.apiHub;
+    // An SSM parameter's full name. A host or a URL here is the value the
+    // setting keeps out of git, so the message does not repeat it.
+    if (!/^\/[A-Za-z0-9_.\-/]+$/.test(hub.backendHostParameter)) {
+      errors.push(
+        `apiHub.backendHostParameter must be the name of the SSM parameter ` +
+          `that holds the backend's host, starting with "/" (e.g. ` +
+          `/sorobanscan-hub/production/backend-host), not the host or a URL.`
+      );
+    }
+    if (!hub.originSecretName.trim()) {
+      errors.push(`apiHub.originSecretName is empty.`);
+    }
+    if (!hub.originSecretRevision.trim()) {
+      errors.push(`apiHub.originSecretRevision is empty.`);
+    }
+    // With Cloudflare in front of the distribution, `event.viewer.ip` is
+    // Cloudflare's address: the hub would count everybody behind one of its
+    // edges as one client. The hub's function would have to read
+    // `CF-Connecting-IP` first.
+    if (config.enableOriginSecretLock) {
+      errors.push(
+        `apiHub cannot be combined with enableOriginSecretLock: behind ` +
+          `Cloudflare, X-Hub-Viewer-Ip would be Cloudflare's address and the ` +
+          `hub's request limit would count its users as one client.`
+      );
+    }
+    if (hub.pages && config.enableBasicAuth) {
+      errors.push(
+        `apiHub.pages cannot be combined with enableBasicAuth: the hub's ` +
+          `pages have no gate, and /api/assets/* would ask for the main ` +
+          `site's password.`
+      );
+    }
+    if (hub.pages && config.pricesPortalOnLegacyHost) {
+      errors.push(
+        `apiHub.pages cannot be combined with pricesPortalOnLegacyHost: the ` +
+          `hub's bundle serves /api/prices-api on domainName only.`
+      );
+    }
+  }
+  // The old host's redirect (task 0664) is the main behaviors' viewer-request
+  // function too.
+  if (
+    config.legacyDomainName &&
+    (config.enableBasicAuth || config.enableOriginSecretLock)
+  ) {
+    errors.push(
+      `legacyDomainName cannot be combined with enableBasicAuth or ` +
+        `enableOriginSecretLock: its 301 needs the main behaviors' only ` +
+        `viewer-request function.`
     );
   }
 
@@ -660,6 +729,19 @@ export function validateConfig(config: EnvironmentConfig): void {
     errors.push(
       `enableCloudflareApiDomain=true requires cloudflareApiDomainName and a real ` +
         `cloudflareApiCertificateArn (got a placeholder).`
+    );
+  }
+
+  errors.push(...x402Errors(config.x402, config.stellarNetworkPassphrase));
+
+  // The sorobanscan.com API domain is all or nothing: a name without a
+  // certificate (or the reverse) is a half-edited env file.
+  if (
+    !config.sorobanscanApiDomainName !== !config.sorobanscanApiCertificateArn
+  ) {
+    errors.push(
+      `sorobanscanApiDomainName and sorobanscanApiCertificateArn are set ` +
+        `together or not at all.`
     );
   }
 

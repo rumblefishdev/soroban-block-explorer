@@ -6,7 +6,7 @@ network starts again from ledger 1, under the same passphrase. Nothing in the
 `testnet` database survives it: every table is keyed on the ledger sequence,
 so the new chain's ledger N would overwrite the old one's.
 
-The same steps build the database the first time (steps 2 and 4–7): pause
+The same steps build the database the first time (steps 2 and 4–8): pause
 first (`indexerLambdaConcurrency: 0`), so the deploy starts nothing until the
 database is ready.
 
@@ -54,7 +54,7 @@ must grow.
 
 Not a reset — the RPC tip is close to the last indexed ledger:
 
-- the indexer fails (`testnet-ledger-processor-error-rate`, its logs): testnet
+- the indexer fails (`testnet-indexer-failures` with `cause=parse`, its logs): testnet
   took a protocol upgrade the parser cannot decode yet — bump `stellar-xdr`
   (testnet upgrades weeks before mainnet, so mainnet needs the same bump);
 - the indexer runs clean but finds no next file: the lake is late — wait, the
@@ -88,9 +88,8 @@ merge, `make -C infra deploy-testnet` (still paused).
 **6. Backfill from genesis** — for the first build, or when the catch-up at
 the top is too long — with the operator write cert
 ([`docs/backfills.md`](../backfills.md)). The environment names the database,
-the network and the folder; forgetting `CLICKHOUSE_DATABASE` writes into
-mainnet's `default`, where the rows sit below its first ledger (50,457,424)
-and are removable by that bound.
+the network and the folder; `backfill-runner` refuses to start without
+`CLICKHOUSE_DATABASE`, so it cannot fall back to mainnet's `default`.
 
 ```bash
 CLICKHOUSE_DATABASE=testnet \
@@ -101,12 +100,46 @@ backfill-runner --clickhouse-url https://<ch-host> \
   run --start 2 --end <RPC tip>
 ```
 
-Ranges run in parallel as separate processes; after a parallel run,
-`repair-tier1` is mandatory, with the indexer still paused.
+Ranges run in parallel as separate processes.
+
+**6a. Finish the backfill, indexer still paused** — the steps of
+[`docs/backfills.md` § After any backfill](../backfills.md#after-any-backfill),
+1 to 5, against `testnet`: `repair-tier1`, the contract-upgrade repair,
+`contract-type-rebuild`, `nft-reclassify`, `contract-metadata-backfill`. Each
+`backfill-runner` command takes the same `CLICKHOUSE_DATABASE=testnet` and
+certificate flags as step 6. Skipping them is silent: the 2026-10-05 build
+skipped the last four and served pre-upgrade code, an incomplete token list
+and NFTs in quarantine for ten days.
 
 **7. Resume:** `indexerLambdaConcurrency: 1`, `make -C infra deploy-testnet`.
 This also enables the keepalive; its first wake continues from
 `max(sequence) + 1`, or from ledger 2 when step 6 was skipped.
+
+**8. Enrich the backfilled rows** — only after step 6. The live indexer
+queues every new asset and NFT for the enrichment worker; `backfill-runner`
+writes straight to ClickHouse and queues nothing, so the backfilled range has
+no icons, asset names or NFT metadata until the enrichment backfill
+(`crates/backfill-enrichment-runner`, binary `enrich`) drains it. It runs
+from a laptop with the testnet enrichment Lambda's certificate (secret
+`soroban/testnet/mtls/lambda-enrichment-testnet`, user `testnet_writer`,
+which can write nothing outside `testnet.*`), after step 6a; the
+indexer may already be running. `SOROBAN_RPC_URLS` must
+name the testnet pool (`sorobanRpcUrls` in `infra/envs/testnet.json`) — the
+NFT calls go to whatever pool it holds.
+
+```bash
+CLICKHOUSE_DATABASE=testnet \
+SOROBAN_RPC_URLS=https://soroban-testnet.stellar.org,https://soroban-rpc.testnet.stellar.gateway.fm,https://rpc.ankr.com/stellar_testnet_soroban \
+enrich --clickhouse-url https://<ch-host> \
+  --ch-cert <cert.pem> --ch-key <key.pem> --ch-ca infra-hetzner/ca/ca.crt \
+  sep1-assets
+```
+
+Then the same with `nft-metadata`, and `status` to read the coverage. Rows
+an earlier run filled with empty sentinels (an RPC of the wrong network, an
+upstream outage) are retried with `nft-metadata --retry-sentinels`. A
+transient failure leaves the key for the next run; rerun until `status` stops
+moving.
 
 ## Done when
 
@@ -114,4 +147,8 @@ This also enables the keepalive; its first wake continues from
 - `SELECT max(sequence) FROM testnet.ledgers` follows the RPC tip within
   seconds;
 - one recent transaction resolves on the testnet site under the hash testnet
-  RPC reports for it.
+  RPC reports for it;
+- after step 6a, the contract-upgrade select of task 0640 returns 0 rows on
+  `testnet`;
+- after step 8, `enrich status` (with `CLICKHOUSE_DATABASE=testnet`) shows
+  the backfilled assets and NFTs enriched.

@@ -29,13 +29,14 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "Session JWT minted",
-            "content": {
-              "application/json": {
+          "204": {
+            "description": "Session minted",
+            "headers": {
+              "Set-Cookie": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionResponse"
-                }
+                  "type": "string"
+                },
+                "description": "`__Host-session`, HttpOnly, 15 min"
               }
             }
           },
@@ -179,7 +180,7 @@
           {
             "name": "account_id",
             "in": "path",
-            "description": "Stellar account StrKey (G…, 56 chars)",
+            "description": "Stellar account StrKey (G…, 56 chars), or the same account with a sub-account id (M…, 69 chars)",
             "required": true,
             "schema": {
               "type": "string"
@@ -230,6 +231,65 @@
         }
       }
     },
+    "/v1/accounts/{account_id}/sponsorship": {
+      "get": {
+        "tags": ["accounts"],
+        "operationId": "get_account_sponsorship",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "description": "Stellar account StrKey (G…, 56 chars), or the same account with a sub-account id (M…, 69 chars)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account's sponsored entries and who pays them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSponsorshipResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid account_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Account not found, or no entry on the ledger",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Database or RPC failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{account_id}/transactions": {
       "get": {
         "tags": ["accounts"],
@@ -239,7 +299,7 @@
           {
             "name": "account_id",
             "in": "path",
-            "description": "Stellar account StrKey (G…, 56 chars)",
+            "description": "Stellar account StrKey (G…, 56 chars), or the same account with a sub-account id (M…, 69 chars)",
             "required": true,
             "schema": {
               "type": "string"
@@ -635,7 +695,7 @@
           {
             "name": "contract_id",
             "in": "path",
-            "description": "Contract StrKey (C…, 56 chars)",
+            "description": "Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)",
             "required": true,
             "schema": {
               "type": "string"
@@ -696,7 +756,7 @@
           {
             "name": "contract_id",
             "in": "path",
-            "description": "Contract StrKey (C…, 56 chars)",
+            "description": "Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)",
             "required": true,
             "schema": {
               "type": "string"
@@ -764,7 +824,7 @@
           {
             "name": "contract_id",
             "in": "path",
-            "description": "Contract StrKey (C…, 56 chars)",
+            "description": "Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)",
             "required": true,
             "schema": {
               "type": "string"
@@ -844,7 +904,7 @@
           {
             "name": "contract_id",
             "in": "path",
-            "description": "Contract StrKey (C…, 56 chars)",
+            "description": "Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)",
             "required": true,
             "schema": {
               "type": "string"
@@ -903,7 +963,7 @@
           {
             "name": "contract_id",
             "in": "path",
-            "description": "Contract StrKey (C…, 56 chars)",
+            "description": "Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)",
             "required": true,
             "schema": {
               "type": "string"
@@ -964,6 +1024,67 @@
           },
           "500": {
             "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/contracts/{contract_id}/verification": {
+      "get": {
+        "tags": ["contracts"],
+        "summary": "What independent verifiers say about the contract's current Wasm.",
+        "description": "Read from the verifier aggregator on request. `unavailable` on a network\nwithout a verifier service; 404 for an unknown contract and for one\nwithout Wasm.",
+        "operationId": "get_verification",
+        "parameters": [
+          {
+            "name": "contract_id",
+            "in": "path",
+            "description": "Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verification status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceVerificationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid contract_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Contract not found, or no WASM",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Verification service unreadable or archive unusable",
             "content": {
               "application/json": {
                 "schema": {
@@ -1540,7 +1661,7 @@
       "get": {
         "tags": ["network"],
         "summary": "Get top-level chain overview stats.",
-        "description": "Reads the single-statement network-stats query (latest ledger row +\n`ledgers` 60s aggregate for TPS + deduped counts of accounts /\ncontracts) and caches the assembled response **keyed on the chain head**\n(`latest_ledger_sequence`) in process memory — see `network/cache.rs`.\nSee the task 0045 spec and `network::queries::fetch_stats` for the full\ndata-source mapping.\n\nPer request we first read the head cheaply (`crate::common::head` —\n`SELECT max(sequence)`, a primary-key probe) and look up the cache\nunder it: an unchanged head is a HIT (the new ledger has not landed),\nan advanced head is a MISS that recomputes once. So a new ledger is\nvisible on the **first** request after it is written — there is no\nup-to-TTL window serving the previous head (task 0291).\n\nConcurrent cold-cache requests deduplicate via\n`moka::future::Cache::try_get_with` — the first task runs the\nasync DB query and the rest wait on its result instead of fanning\nout N round-trips.",
+        "description": "Reads the single-statement network-stats query (latest ledger row +\noperations per second over the last 60 s of ledgers for TPS + deduped\ncounts of accounts / contracts) and caches the assembled response\n**keyed on the chain head** (`latest_ledger_sequence`) in process\nmemory — see `network/cache.rs`.\nSee the task 0045 spec and `network::queries::fetch_stats` for the full\ndata-source mapping.\n\nPer request we first read the head cheaply (`crate::common::head` —\n`SELECT max(sequence)`, a primary-key probe) and look up the cache\nunder it: an unchanged head is a HIT (the new ledger has not landed),\nan advanced head is a MISS that recomputes once. So a new ledger is\nvisible on the **first** request after it is written — there is no\nup-to-TTL window serving the previous head (task 0291).\n\nConcurrent cold-cache requests deduplicate via\n`moka::future::Cache::try_get_with` — the first task runs the\nasync DB query and the rest wait on its result instead of fanning\nout N round-trips.",
         "operationId": "get_network_stats",
         "responses": {
           "200": {
@@ -1617,6 +1738,15 @@
             "name": "filter[name]",
             "in": "query",
             "description": "Substring match against `nfts.name` via the `idx_nfts_name_trgm`\nGIN index. SQL wraps the value in `%...%`; caller MUST NOT pass\n`%` / `_` literals.",
+            "required": false,
+            "schema": {
+              "type": ["string", "null"]
+            }
+          },
+          {
+            "name": "filter[owner]",
+            "in": "query",
+            "description": "Account G-StrKey; only the NFTs that account holds now.",
             "required": false,
             "schema": {
               "type": ["string", "null"]
@@ -1916,7 +2046,7 @@
           {
             "name": "filter[source_account]",
             "in": "query",
-            "description": "Filter by source account StrKey (G…).",
+            "description": "Filter by source account StrKey (G…, or M… for the same account with a\nsub-account id).",
             "required": false,
             "schema": {
               "type": ["string", "null"]
@@ -1925,7 +2055,7 @@
           {
             "name": "filter[contract_id]",
             "in": "query",
-            "description": "Filter by contract StrKey (C…) — matches root op, nested call, or event emission.",
+            "description": "Filter by contract StrKey (C…, or W… for the same contract with a\nsub-account id) — matches root op, nested call, or event emission.",
             "required": false,
             "schema": {
               "type": ["string", "null"]
@@ -2077,7 +2207,7 @@
           },
           "name": {
             "type": ["string", "null"],
-            "description": "Asset display `name`, from two disjoint sources by asset type: classic /\nnative → off-chain SEP-1 enrichment (`asset_enrichment`, only ~3% of classic\nassets carry one); Soroban (type-3) → on-chain `METADATA` (e.g. \"USDC-EURC\nSoroswap LP Token\", 100% coverage). Distinct from the `symbol` ticker.\n`null` when neither source has a name."
+            "description": "Asset display `name`, from two disjoint sources by asset type: classic /\nnative → off-chain SEP-1 enrichment (`asset_enrichment`, only ~3% of classic\nassets carry one); Soroban (type-3) → the token's own `name()` (e.g. \"USDC-EURC\nSoroswap LP Token\", 100% coverage). Distinct from the `symbol` ticker.\n`null` when neither source has a name."
           },
           "sac_deployed": {
             "type": "boolean",
@@ -2085,7 +2215,7 @@
           },
           "symbol": {
             "type": ["string", "null"],
-            "description": "On-chain token `symbol` (type-3, from `METADATA`, e.g. \"SMOL\") — the short\nticker. `null` for native / classic (they carry `asset_code`)."
+            "description": "On-chain token `symbol` (type-3, its own `symbol()`, e.g. \"SMOL\") — the short\nticker. `null` for native / classic (they carry `asset_code`)."
           },
           "type": {
             "type": "integer",
@@ -2136,7 +2266,8 @@
           "balances",
           "first_seen_ledger",
           "last_seen_ledger",
-          "deleted"
+          "deleted",
+          "nft_count"
         ],
         "properties": {
           "account_id": {
@@ -2163,9 +2294,15 @@
             "type": "integer",
             "format": "int64"
           },
-          "sequence_number": {
+          "nft_count": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "How many NFTs the account holds now. Counts only what the indexer\nclassified as an NFT; `0` also for an account whose NFTs are not\nindexed.",
+            "minimum": 0
+          },
+          "sequence_number": {
+            "type": "string",
+            "description": "Decimal text, not a JSON number: most sequence numbers exceed 2^53,\nwhere a browser's JSON parser drops the last digits."
           },
           "signing": {
             "oneOf": [
@@ -2175,6 +2312,17 @@
               {
                 "$ref": "#/components/schemas/AccountSigning",
                 "description": "Signing configuration, or `null` when we have never observed this\naccount's entry state.\n\n**`null` is NOT \"no extra signers\".** 25% of indexed accounts carry no\nrow, so a client that renders `null` as \"single signature\" is making a\nsecurity claim the data does not support. Render the unknown as\nunknown."
+              }
+            ]
+          },
+          "sponsorship": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AccountSponsorship",
+                "description": "Sponsored reserves (CAP-33), or `null` when the account has no entry\non the ledger — closed (`deleted`), or never an account (no\n`account_entry_state` row) — so it holds no reserves to count. Render\nnothing for `null`."
               }
             ]
           }
@@ -2268,6 +2416,73 @@
           "threshold_med": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "AccountSponsoredEntry": {
+        "type": "object",
+        "description": "One sponsored entry of the account.",
+        "required": ["kind", "reserves", "sponsor"],
+        "properties": {
+          "asset": {
+            "type": ["string", "null"],
+            "description": "`CODE-ISSUER` for a trustline."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`account` | `trustline` | `signer`."
+          },
+          "reserves": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Reserves the entry costs: 2 for the account, 1 otherwise.",
+            "minimum": 0
+          },
+          "signer": {
+            "type": ["string", "null"],
+            "description": "The signer's key for a signer."
+          },
+          "sponsor": {
+            "type": "string",
+            "description": "The account paying them."
+          }
+        }
+      },
+      "AccountSponsorship": {
+        "type": "object",
+        "description": "The CAP-33 counters the network keeps on the account itself, copied as\nstored. A reserve is the base reserve the network locks per ledger entry\n(2 for the account, 1 per sub-entry, 1 per claimant of a claimable\nbalance); a sponsor can pay it for someone else.",
+        "required": ["num_sponsoring", "num_sponsored"],
+        "properties": {
+          "num_sponsored": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Reserves of this account paid by others.",
+            "minimum": 0
+          },
+          "num_sponsoring": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Reserves this account pays for other accounts and claimable balances.",
+            "minimum": 0
+          }
+        }
+      },
+      "AccountSponsorshipResponse": {
+        "type": "object",
+        "description": "`GET /v1/accounts/{id}/sponsorship` — the account's sponsored entries and\nwho pays each, read live from RPC (CAP-33, task 0629).",
+        "required": ["num_sponsored", "entries"],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountSponsoredEntry"
+            }
+          },
+          "num_sponsored": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Reserves of this account paid by others, as the chain holds it now.\nLarger than the sum of `entries[].reserves` when some sponsored\nentries are not listed (offers, data entries, pool-share trustlines).",
             "minimum": 0
           }
         }
@@ -2400,7 +2615,7 @@
               },
               "symbol": {
                 "type": ["string", "null"],
-                "description": "On-chain SEP-41 token symbol (Soroban `METADATA`). `null` for classic\n(use `asset_code`) and native."
+                "description": "On-chain SEP-41 token symbol (the token's own `symbol()`). `null` for classic\n(use `asset_code`) and native."
               },
               "total_supply": {
                 "type": ["string", "null"],
@@ -2486,7 +2701,7 @@
           },
           "symbol": {
             "type": ["string", "null"],
-            "description": "On-chain SEP-41 token symbol (Soroban `METADATA`). `null` for classic\n(use `asset_code`) and native."
+            "description": "On-chain SEP-41 token symbol (the token's own `symbol()`). `null` for classic\n(use `asset_code`) and native."
           },
           "total_supply": {
             "type": ["string", "null"],
@@ -2544,6 +2759,46 @@
           },
           "successful": {
             "type": "boolean"
+          }
+        }
+      },
+      "BuildRecipe": {
+        "type": "object",
+        "required": ["options", "arguments"],
+        "properties": {
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Build arguments, in order (`bldarg`; empty means `contract build`)."
+          },
+          "image": {
+            "type": ["string", "null"],
+            "description": "Build image, pinned by digest (`bldimg`)."
+          },
+          "manifest_path": {
+            "type": ["string", "null"],
+            "description": "Cargo manifest inside the archive (`--manifest-path`)."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Build options as the verifier recorded them (`bldopt`)."
+          },
+          "package": {
+            "type": ["string", "null"],
+            "description": "Cargo package the verifier built (`--package`)."
+          },
+          "report_url": {
+            "type": ["string", "null"],
+            "description": "The verifier's full report, when it publishes one."
+          },
+          "verified_at": {
+            "type": ["string", "null"],
+            "description": "When the verifier processed the build (RFC 3339)."
           }
         }
       },
@@ -3336,7 +3591,7 @@
         "type": "object",
         "description": "Top-level chain overview returned by `GET /v1/network/stats`.\n\n`total_accounts` and `total_contracts` are deduped read-time counts —\nsee the per-field docs for the exactness each one carries. (They were\n`system.tables.total_rows` planner estimates until 0420, which counted\nunmerged ReplacingMergeTree duplicates and over-reported; that source is\ngone.) `latest_ledger_closed_at` is `None` only on a cold-bootstrap\ncluster where no ledger has been indexed yet.\n\n`generated_at` is the wall-clock time the underlying SELECT ran on\nthe DB. Cache hits keep the original value, so frontend can derive\ntwo distinct signals without confusing them with cache age:\n\n* indexer-health lag = `generated_at - latest_ledger_closed_at`\n* data staleness (\"info from N seconds ago\") = `Date.now() - generated_at`",
         "required": [
-          "tps_60s",
+          "tps",
           "total_accounts",
           "total_contracts",
           "latest_ledger_sequence",
@@ -3368,10 +3623,10 @@
             "format": "int64",
             "description": "Indexed Soroban contract count: `count() FROM soroban_contracts FINAL`.\nExact — `FINAL` is affordable on a table this size."
           },
-          "tps_60s": {
+          "tps": {
             "type": "number",
             "format": "double",
-            "description": "Transactions per second over a 60s rolling window. Computed as\n`SUM(ledgers.transaction_count)` divided by the actual span\nbetween MIN/MAX `closed_at` in the window. Stable on partial /\nsingle-ledger windows (NULLIF guards zero-span)."
+            "description": "Operations per second over the ledgers closed in the 60 s before the\nhead ledger closed, including the operations of failed transactions.\nComputed as `SUM(transactions.operation_count)` over the window's\nledgers after its first, divided by the span between the window's\nMIN/MAX `closed_at`; `0` when the span is zero (a single-ledger\nwindow)."
           }
         }
       },
@@ -3821,7 +4076,7 @@
                 },
                 "symbol": {
                   "type": ["string", "null"],
-                  "description": "On-chain SEP-41 token symbol (Soroban `METADATA`). `null` for classic\n(use `asset_code`) and native."
+                  "description": "On-chain SEP-41 token symbol (the token's own `symbol()`). `null` for classic\n(use `asset_code`) and native."
                 },
                 "total_supply": {
                   "type": ["string", "null"],
@@ -4834,22 +5089,6 @@
           }
         }
       },
-      "SessionResponse": {
-        "type": "object",
-        "required": ["token", "expires_in"],
-        "properties": {
-          "expires_in": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Seconds until `token` expires.",
-            "minimum": 0
-          },
-          "token": {
-            "type": "string",
-            "description": "Free-tier session JWT, sent back as `Authorization: Bearer <token>`."
-          }
-        }
-      },
       "SignatureDto": {
         "type": "object",
         "description": "Single signature on a transaction envelope.",
@@ -4862,6 +5101,74 @@
           "signature": {
             "type": "string",
             "description": "Signature bytes (lowercase hex)."
+          }
+        }
+      },
+      "SourceVerificationResponse": {
+        "type": "object",
+        "description": "Response of `GET /v1/contracts/{contract_id}/verification` (task 0639).\n\nWhat independent verifiers say about the contract's current Wasm, read\nfrom a verifier aggregator (BlockSmith Query API) on request. `status` is\nthe one branch the page needs; `source` and `build` describe the record\nit shows.",
+        "required": ["contract_id", "status", "verifiers"],
+        "properties": {
+          "build": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BuildRecipe",
+                "description": "How the shown record was built (SEP-58 fields), when there is one."
+              }
+            ]
+          },
+          "checked_at": {
+            "type": ["string", "null"],
+            "description": "When the aggregator last refreshed this answer (RFC 3339); null when\n`unavailable`."
+          },
+          "contract_id": {
+            "type": "string"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VerifiedSourceArchive",
+                "description": "The published source archive of the shown record, when there is one."
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/VerificationStatus",
+            "description": "The one branch the page needs; see `VerificationStatus`."
+          },
+          "verifiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceVerifier"
+            },
+            "description": "Every verifier's own answer, in the aggregator's order."
+          },
+          "wasm_hash": {
+            "type": ["string", "null"],
+            "description": "Lowercase hex hash the verifiers were asked about; null when\n`unavailable` (nothing was asked)."
+          }
+        }
+      },
+      "SourceVerifier": {
+        "type": "object",
+        "required": ["url", "status"],
+        "properties": {
+          "name": {
+            "type": ["string", "null"],
+            "description": "Display name as the verifier publishes it."
+          },
+          "status": {
+            "type": "string",
+            "description": "The verifier's own result, e.g. `verified` or `mismatched`."
+          },
+          "url": {
+            "type": "string"
           }
         }
       },
@@ -5026,6 +5333,33 @@
           }
         }
       },
+      "VerificationStatus": {
+        "type": "string",
+        "description": "What the contract page shows; on the wire as its snake_case name, listed\nin the OpenAPI spec.",
+        "enum": [
+          "verified",
+          "verified_private",
+          "mismatched",
+          "disputed",
+          "unverified",
+          "none",
+          "unavailable"
+        ]
+      },
+      "VerifiedSourceArchive": {
+        "type": "object",
+        "required": ["url", "sha256"],
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "description": "Lowercase hex sha256 the archive must hash to."
+          },
+          "url": {
+            "type": "string",
+            "description": "Content-addressed archive on the verifier's storage."
+          }
+        }
+      },
       "XdrEventDto": {
         "type": "object",
         "description": "Common shape for contract events and diagnostic events.",
@@ -5097,20 +5431,12 @@
         "type": "apiKey",
         "in": "header",
         "name": "x-api-key"
-      },
-      "bearer_jwt": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT"
       }
     }
   },
   "security": [
     {
       "api_key": []
-    },
-    {
-      "bearer_jwt": []
     }
   ]
 }

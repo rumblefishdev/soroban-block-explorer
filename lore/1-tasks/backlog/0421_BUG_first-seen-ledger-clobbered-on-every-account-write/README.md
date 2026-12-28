@@ -145,7 +145,7 @@ The value is on the wire (`AccountListItem`, `AccountDetail`) and rendered as a
 "First seen" column on the accounts list and in the account summary, so users
 see a wrong account age today.
 
-## Stan teraz (2026-10-01)
+## Current state (2026-10-01)
 
 - `accounts.first_seen_ledger` is the **last entry `repair-tier1` rebuilds**
   (the NFT, LP and contract entries are retired — task 0497). About 3.5% of

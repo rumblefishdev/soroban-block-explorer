@@ -17,9 +17,10 @@ use crate::transactions::dto::TxListCursor;
 
 use super::dto::{
     AccountBalance, AccountBalanceChange, AccountDetailResponse, AccountListItem, AccountSigner,
-    AccountSigning, AccountTransactionItem, AccountTxListParams, AccountsListCursor,
-    AccountsListParams,
+    AccountSigning, AccountSponsorship, AccountTransactionItem, AccountTxListParams,
+    AccountsListCursor, AccountsListParams,
 };
+use super::nft_count;
 use super::queries::{
     self, AccountBalanceRow, AccountEntryStateRow, AccountHeaderRow, AccountListRow, AccountTxRow,
     ResolvedListParams,
@@ -122,7 +123,7 @@ fn map_item(r: AccountListRow) -> AccountListItem {
     path = "/accounts/{account_id}",
     tag = "accounts",
     params(
-        ("account_id" = String, Path, description = "Stellar account StrKey (G…, 56 chars)"),
+        ("account_id" = String, Path, description = "Stellar account StrKey (G…, 56 chars), or the same account with a sub-account id (M…, 69 chars)"),
     ),
     responses(
         (status = 200, description = "Account detail with current balances",
@@ -136,9 +137,10 @@ pub async fn get_account(
     State(state): State<AppState>,
     Path(account_id): Path<String>,
 ) -> Response {
-    if let Err(resp) = path::strkey(&account_id, 'G', "account_id") {
-        return resp;
-    }
+    let account_id = match path::account_id(&account_id) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
 
     let header = match fetch_account_for_source(&state, &account_id).await {
         Ok(Some(r)) => r,
@@ -152,10 +154,12 @@ pub async fn get_account(
     // Balances and deleted-status both key off `header.id` alone — neither
     // consumes the other, so they go out together (task 0446). Kept as two
     // `match` arms so each keeps its own error log line.
-    let (balances_res, deleted_res, signing_res) = tokio::join!(
+    let ch = state.ch();
+    let (balances_res, deleted_res, signing_res, nft_count_res) = tokio::join!(
         fetch_account_balances(&state, header.id),
         fetch_deleted_for_source(&state, header.id),
         fetch_entry_state_for_source(&state, header.id),
+        nft_count::fetch_nft_count(&ch, header.id),
     );
 
     let balances = match balances_res {
@@ -181,6 +185,14 @@ pub async fn get_account(
         }
     };
 
+    let nft_count = match nft_count_res {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::error!(account_id = %account_id, error = %e, "DB error counting account NFTs");
+            return errors::internal_error(errors::DB_ERROR, "database error");
+        }
+    };
+
     let deleted = match deleted_res {
         Ok(d) => d,
         Err(e) => {
@@ -189,31 +201,45 @@ pub async fn get_account(
         }
     };
 
-    let signing = match signing_res {
-        Ok(row) => row.map(|r| AccountSigning {
-            // Zip the three parallel arrays the table stores. They cannot be
-            // ragged — the writer pushes to all three adjacently, after every
-            // `continue` (`stage.rs`), and the whole table measures 0 ragged
-            // rows out of 10.9M — so `zip` truncating to the shortest is a
-            // safe default for a shape that does not occur, not a decision
-            // about one that does.
-            signers: r
-                .signer_keys
-                .into_iter()
-                .zip(r.signer_weights)
-                .zip(r.signer_types)
-                .map(|((key, weight), signer_type)| AccountSigner {
-                    key,
-                    weight,
-                    signer_type,
-                })
-                .collect(),
-            master_weight: u32::from(r.master_weight),
-            threshold_low: u32::from(r.threshold_low),
-            threshold_med: u32::from(r.threshold_med),
-            threshold_high: u32::from(r.threshold_high),
-            last_updated_ledger: r.last_updated_ledger,
-        }),
+    // One `account_entry_state` row carries both the signing configuration
+    // and the sponsorship counters.
+    let (signing, sponsorship) = match signing_res {
+        Ok(row) => {
+            // A closed account keeps its last row from before the merge, so its
+            // counters describe reserves that no longer exist: none are shown.
+            let sponsorship = match (&row, deleted) {
+                (Some(r), false) => Some(AccountSponsorship {
+                    num_sponsoring: r.num_sponsoring,
+                    num_sponsored: r.num_sponsored,
+                }),
+                _ => None,
+            };
+            let signing = row.map(|r| AccountSigning {
+                // Zip the three parallel arrays the table stores. They cannot be
+                // ragged — the writer pushes to all three adjacently, after every
+                // `continue` (`stage.rs`), and the whole table measures 0 ragged
+                // rows out of 10.9M — so `zip` truncating to the shortest is a
+                // safe default for a shape that does not occur, not a decision
+                // about one that does.
+                signers: r
+                    .signer_keys
+                    .into_iter()
+                    .zip(r.signer_weights)
+                    .zip(r.signer_types)
+                    .map(|((key, weight), signer_type)| AccountSigner {
+                        key,
+                        weight,
+                        signer_type,
+                    })
+                    .collect(),
+                master_weight: u32::from(r.master_weight),
+                threshold_low: u32::from(r.threshold_low),
+                threshold_med: u32::from(r.threshold_med),
+                threshold_high: u32::from(r.threshold_high),
+                last_updated_ledger: r.last_updated_ledger,
+            });
+            (signing, sponsorship)
+        }
         Err(e) => {
             tracing::error!(account_id = %account_id, error = %e, "DB error fetching account entry state");
             return errors::internal_error(errors::DB_ERROR, "database error");
@@ -222,13 +248,15 @@ pub async fn get_account(
 
     let body = AccountDetailResponse {
         account_id: header.account_id,
-        sequence_number: header.sequence_number,
+        sequence_number: header.sequence_number.to_string(),
         balances,
         home_domain: header.home_domain,
         first_seen_ledger: header.first_seen_ledger,
         last_seen_ledger: header.last_seen_ledger,
         deleted,
         signing,
+        sponsorship,
+        nft_count,
     };
 
     let mut resp = Json(body).into_response();
@@ -248,7 +276,7 @@ pub async fn get_account(
     path = "/accounts/{account_id}/transactions",
     tag = "accounts",
     params(
-        ("account_id" = String, Path, description = "Stellar account StrKey (G…, 56 chars)"),
+        ("account_id" = String, Path, description = "Stellar account StrKey (G…, 56 chars), or the same account with a sub-account id (M…, 69 chars)"),
         ("limit"  = Option<u32>,    Query, description = "Items per page (1–100, default 20).",
          minimum = 1, maximum = 100),
         ("cursor" = Option<String>, Query, description = "Opaque pagination cursor from a previous response."),
@@ -268,9 +296,10 @@ pub async fn list_account_transactions(
     Path(account_id): Path<String>,
     Query(params): Query<AccountTxListParams>,
 ) -> Response {
-    if let Err(resp) = path::strkey(&account_id, 'G', "account_id") {
-        return resp;
-    }
+    let account_id = match path::account_id(&account_id) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
 
     let sort = match parse_sort_order(params.order.as_deref()) {
         Ok(s) => s,

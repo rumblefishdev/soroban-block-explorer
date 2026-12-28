@@ -42,7 +42,7 @@ export type AccountBalance = {
   /**
    * Asset display `name`, from two disjoint sources by asset type: classic /
    * native → off-chain SEP-1 enrichment (`asset_enrichment`, only ~3% of classic
-   * assets carry one); Soroban (type-3) → on-chain `METADATA` (e.g. "USDC-EURC
+   * assets carry one); Soroban (type-3) → the token's own `name()` (e.g. "USDC-EURC
    * Soroswap LP Token", 100% coverage). Distinct from the `symbol` ticker.
    * `null` when neither source has a name.
    */
@@ -63,7 +63,7 @@ export type AccountBalance = {
    */
   sac_deployed: boolean;
   /**
-   * On-chain token `symbol` (type-3, from `METADATA`, e.g. "SMOL") — the short
+   * On-chain token `symbol` (type-3, its own `symbol()`, e.g. "SMOL") — the short
    * ticker. `null` for native / classic (they carry `asset_code`).
    */
   symbol?: string | null;
@@ -150,8 +150,19 @@ export type AccountDetailResponse = {
   first_seen_ledger: number;
   home_domain?: string | null;
   last_seen_ledger: number;
-  sequence_number: number;
+  /**
+   * How many NFTs the account holds now. Counts only what the indexer
+   * classified as an NFT; `0` also for an account whose NFTs are not
+   * indexed.
+   */
+  nft_count: number;
+  /**
+   * Decimal text, not a JSON number: most sequence numbers exceed 2^53,
+   * where a browser's JSON parser drops the last digits.
+   */
+  sequence_number: string;
   signing?: null | AccountSigning;
+  sponsorship?: null | AccountSponsorship;
 };
 
 /**
@@ -220,6 +231,63 @@ export type AccountSigning = {
   threshold_high: number;
   threshold_low: number;
   threshold_med: number;
+};
+
+/**
+ * One sponsored entry of the account.
+ */
+export type AccountSponsoredEntry = {
+  /**
+   * `CODE-ISSUER` for a trustline.
+   */
+  asset?: string | null;
+  /**
+   * `account` | `trustline` | `signer`.
+   */
+  kind: string;
+  /**
+   * Reserves the entry costs: 2 for the account, 1 otherwise.
+   */
+  reserves: number;
+  /**
+   * The signer's key for a signer.
+   */
+  signer?: string | null;
+  /**
+   * The account paying them.
+   */
+  sponsor: string;
+};
+
+/**
+ * The CAP-33 counters the network keeps on the account itself, copied as
+ * stored. A reserve is the base reserve the network locks per ledger entry
+ * (2 for the account, 1 per sub-entry, 1 per claimant of a claimable
+ * balance); a sponsor can pay it for someone else.
+ */
+export type AccountSponsorship = {
+  /**
+   * Reserves of this account paid by others.
+   */
+  num_sponsored: number;
+  /**
+   * Reserves this account pays for other accounts and claimable balances.
+   */
+  num_sponsoring: number;
+};
+
+/**
+ * `GET /v1/accounts/{id}/sponsorship` — the account's sponsored entries and
+ * who pays each, read live from RPC (CAP-33, task 0629).
+ */
+export type AccountSponsorshipResponse = {
+  entries: Array<AccountSponsoredEntry>;
+  /**
+   * Reserves of this account paid by others, as the chain holds it now.
+   * Larger than the sum of `entries[].reserves` when some sponsored
+   * entries are not listed (offers, data entries, pool-share trustlines).
+   */
+  num_sponsored: number;
 };
 
 /**
@@ -349,7 +417,7 @@ export type AssetDetailResponse = {
    */
   sac_deployed?: boolean | null;
   /**
-   * On-chain SEP-41 token symbol (Soroban `METADATA`). `null` for classic
+   * On-chain SEP-41 token symbol (the token's own `symbol()`). `null` for classic
    * (use `asset_code`) and native.
    */
   symbol?: string | null;
@@ -447,7 +515,7 @@ export type AssetItem = {
    */
   sac_deployed?: boolean | null;
   /**
-   * On-chain SEP-41 token symbol (Soroban `METADATA`). `null` for classic
+   * On-chain SEP-41 token symbol (the token's own `symbol()`). `null` for classic
    * (use `asset_code`) and native.
    */
   symbol?: string | null;
@@ -483,6 +551,37 @@ export type AssetTransactionItem = {
   operation_types: Array<string>;
   source_account: string;
   successful: boolean;
+};
+
+export type BuildRecipe = {
+  /**
+   * Build arguments, in order (`bldarg`; empty means `contract build`).
+   */
+  arguments: Array<string>;
+  /**
+   * Build image, pinned by digest (`bldimg`).
+   */
+  image?: string | null;
+  /**
+   * Cargo manifest inside the archive (`--manifest-path`).
+   */
+  manifest_path?: string | null;
+  /**
+   * Build options as the verifier recorded them (`bldopt`).
+   */
+  options: Array<string>;
+  /**
+   * Cargo package the verifier built (`--package`).
+   */
+  package?: string | null;
+  /**
+   * The verifier's full report, when it publishes one.
+   */
+  report_url?: string | null;
+  /**
+   * When the verifier processed the build (RFC 3339).
+   */
+  verified_at?: string | null;
 };
 
 /**
@@ -1096,12 +1195,14 @@ export type NetworkStats = {
    */
   total_contracts: number;
   /**
-   * Transactions per second over a 60s rolling window. Computed as
-   * `SUM(ledgers.transaction_count)` divided by the actual span
-   * between MIN/MAX `closed_at` in the window. Stable on partial /
-   * single-ledger windows (NULLIF guards zero-span).
+   * Operations per second over the ledgers closed in the 60 s before the
+   * head ledger closed, including the operations of failed transactions.
+   * Computed as `SUM(transactions.operation_count)` over the window's
+   * ledgers after its first, divided by the span between the window's
+   * MIN/MAX `closed_at`; `0` when the span is zero (a single-ledger
+   * window).
    */
-  tps_60s: number;
+  tps: number;
 };
 
 /**
@@ -1500,7 +1601,7 @@ export type PaginatedAssetItem = {
      */
     sac_deployed?: boolean | null;
     /**
-     * On-chain SEP-41 token symbol (Soroban `METADATA`). `null` for classic
+     * On-chain SEP-41 token symbol (the token's own `symbol()`). `null` for classic
      * (use `asset_code`) and native.
      */
     symbol?: string | null;
@@ -2448,17 +2549,6 @@ export type SessionRequest = {
   token: string;
 };
 
-export type SessionResponse = {
-  /**
-   * Seconds until `token` expires.
-   */
-  expires_in: number;
-  /**
-   * Free-tier session JWT, sent back as `Authorization: Bearer <token>`.
-   */
-  token: string;
-};
-
 /**
  * Single signature on a transaction envelope.
  */
@@ -2471,6 +2561,50 @@ export type SignatureDto = {
    * Signature bytes (lowercase hex).
    */
   signature: string;
+};
+
+/**
+ * Response of `GET /v1/contracts/{contract_id}/verification` (task 0639).
+ *
+ * What independent verifiers say about the contract's current Wasm, read
+ * from a verifier aggregator (BlockSmith Query API) on request. `status` is
+ * the one branch the page needs; `source` and `build` describe the record
+ * it shows.
+ */
+export type SourceVerificationResponse = {
+  build?: null | BuildRecipe;
+  /**
+   * When the aggregator last refreshed this answer (RFC 3339); null when
+   * `unavailable`.
+   */
+  checked_at?: string | null;
+  contract_id: string;
+  source?: null | VerifiedSourceArchive;
+  /**
+   * The one branch the page needs; see `VerificationStatus`.
+   */
+  status: VerificationStatus;
+  /**
+   * Every verifier's own answer, in the aggregator's order.
+   */
+  verifiers: Array<SourceVerifier>;
+  /**
+   * Lowercase hex hash the verifiers were asked about; null when
+   * `unavailable` (nothing was asked).
+   */
+  wasm_hash?: string | null;
+};
+
+export type SourceVerifier = {
+  /**
+   * Display name as the verifier publishes it.
+   */
+  name?: string | null;
+  /**
+   * The verifier's own result, e.g. `verified` or `mismatched`.
+   */
+  status: string;
+  url: string;
 };
 
 /**
@@ -2581,6 +2715,30 @@ export type TransactionListItem = {
 };
 
 /**
+ * What the contract page shows; on the wire as its snake_case name, listed
+ * in the OpenAPI spec.
+ */
+export type VerificationStatus =
+  | 'verified'
+  | 'verified_private'
+  | 'mismatched'
+  | 'disputed'
+  | 'unverified'
+  | 'none'
+  | 'unavailable';
+
+export type VerifiedSourceArchive = {
+  /**
+   * Lowercase hex sha256 the archive must hash to.
+   */
+  sha256: string;
+  /**
+   * Content-addressed archive on the verifier's storage.
+   */
+  url: string;
+};
+
+/**
  * Common shape for contract events and diagnostic events.
  */
 export type XdrEventDto = {
@@ -2682,9 +2840,9 @@ export type MintSessionError = MintSessionErrors[keyof MintSessionErrors];
 
 export type MintSessionResponses = {
   /**
-   * Session JWT minted
+   * Session minted
    */
-  200: SessionResponse;
+  204: void;
 };
 
 export type MintSessionResponse =
@@ -2753,7 +2911,7 @@ export type GetAccountData = {
   body?: never;
   path: {
     /**
-     * Stellar account StrKey (G…, 56 chars)
+     * Stellar account StrKey (G…, 56 chars), or the same account with a sub-account id (M…, 69 chars)
      */
     account_id: string;
   };
@@ -2787,11 +2945,51 @@ export type GetAccountResponses = {
 
 export type GetAccountResponse = GetAccountResponses[keyof GetAccountResponses];
 
+export type GetAccountSponsorshipData = {
+  body?: never;
+  path: {
+    /**
+     * Stellar account StrKey (G…, 56 chars), or the same account with a sub-account id (M…, 69 chars)
+     */
+    account_id: string;
+  };
+  query?: never;
+  url: '/v1/accounts/{account_id}/sponsorship';
+};
+
+export type GetAccountSponsorshipErrors = {
+  /**
+   * Invalid account_id
+   */
+  400: ErrorEnvelope;
+  /**
+   * Account not found, or no entry on the ledger
+   */
+  404: ErrorEnvelope;
+  /**
+   * Database or RPC failure
+   */
+  500: ErrorEnvelope;
+};
+
+export type GetAccountSponsorshipError =
+  GetAccountSponsorshipErrors[keyof GetAccountSponsorshipErrors];
+
+export type GetAccountSponsorshipResponses = {
+  /**
+   * The account's sponsored entries and who pays them
+   */
+  200: AccountSponsorshipResponse;
+};
+
+export type GetAccountSponsorshipResponse =
+  GetAccountSponsorshipResponses[keyof GetAccountSponsorshipResponses];
+
 export type ListAccountTransactionsData = {
   body?: never;
   path: {
     /**
-     * Stellar account StrKey (G…, 56 chars)
+     * Stellar account StrKey (G…, 56 chars), or the same account with a sub-account id (M…, 69 chars)
      */
     account_id: string;
   };
@@ -3035,7 +3233,7 @@ export type GetContractData = {
   body?: never;
   path: {
     /**
-     * Contract StrKey (C…, 56 chars)
+     * Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)
      */
     contract_id: string;
   };
@@ -3074,7 +3272,7 @@ export type GetDecompiledData = {
   body?: never;
   path: {
     /**
-     * Contract StrKey (C…, 56 chars)
+     * Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)
      */
     contract_id: string;
   };
@@ -3121,7 +3319,7 @@ export type ListEventsData = {
   body?: never;
   path: {
     /**
-     * Contract StrKey (C…, 56 chars)
+     * Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)
      */
     contract_id: string;
   };
@@ -3169,7 +3367,7 @@ export type GetInterfaceData = {
   body?: never;
   path: {
     /**
-     * Contract StrKey (C…, 56 chars)
+     * Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)
      */
     contract_id: string;
   };
@@ -3208,7 +3406,7 @@ export type ListInvocationsData = {
   body?: never;
   path: {
     /**
-     * Contract StrKey (C…, 56 chars)
+     * Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)
      */
     contract_id: string;
   };
@@ -3253,6 +3451,46 @@ export type ListInvocationsResponses = {
 
 export type ListInvocationsResponse =
   ListInvocationsResponses[keyof ListInvocationsResponses];
+
+export type GetVerificationData = {
+  body?: never;
+  path: {
+    /**
+     * Contract StrKey (C…, 56 chars), or the same contract with a sub-account id (W…, 69 chars, CAP-0084)
+     */
+    contract_id: string;
+  };
+  query?: never;
+  url: '/v1/contracts/{contract_id}/verification';
+};
+
+export type GetVerificationErrors = {
+  /**
+   * Invalid contract_id
+   */
+  400: ErrorEnvelope;
+  /**
+   * Contract not found, or no WASM
+   */
+  404: ErrorEnvelope;
+  /**
+   * Verification service unreadable or archive unusable
+   */
+  500: ErrorEnvelope;
+};
+
+export type GetVerificationError =
+  GetVerificationErrors[keyof GetVerificationErrors];
+
+export type GetVerificationResponses = {
+  /**
+   * Verification status
+   */
+  200: SourceVerificationResponse;
+};
+
+export type GetVerificationResponse =
+  GetVerificationResponses[keyof GetVerificationResponses];
 
 export type ListLedgersData = {
   body?: never;
@@ -3675,6 +3913,10 @@ export type ListNftsData = {
      * `%` / `_` literals.
      */
     'filter[name]'?: string | null;
+    /**
+     * Account G-StrKey; only the NFTs that account holds now.
+     */
+    'filter[owner]'?: string | null;
   };
   url: '/v1/nfts';
 };
@@ -3851,11 +4093,13 @@ export type ListTransactionsData = {
      */
     cursor?: string;
     /**
-     * Filter by source account StrKey (G…).
+     * Filter by source account StrKey (G…, or M… for the same account with a
+     * sub-account id).
      */
     'filter[source_account]'?: string | null;
     /**
-     * Filter by contract StrKey (C…) — matches root op, nested call, or event emission.
+     * Filter by contract StrKey (C…, or W… for the same contract with a
+     * sub-account id) — matches root op, nested call, or event emission.
      */
     'filter[contract_id]'?: string | null;
     /**

@@ -282,36 +282,6 @@ pub struct ExtractedLedgerEntryChange {
     pub ledger_sequence: u32,
     /// Timestamp from parent ledger close time (Unix seconds).
     pub created_at: i64,
-    /// Token metadata (`name` / `symbol` / `decimals`) recovered from the
-    /// instance-storage `Symbol("METADATA")` struct, for a **non-SAC**
-    /// contract-instance entry that carries one; `None` for every other entry
-    /// type/change AND for SACs (skipped at extraction — a SAC's name/symbol/
-    /// decimals derive from the asset identity, so no row is stored). Populated
-    /// on entry-bearing changes (created / updated / state / restored); the
-    /// producer consumes it on created / updated / restored.
-    ///
-    /// Chain-verified location (task 0297) — distinct from, and replaces, the
-    /// dead standalone `Symbol("name")` path. Derived in-memory only; NOT
-    /// serialized into `data` JSON, so it does not bloat persisted entry rows.
-    pub token_metadata: Option<crate::token_metadata::TokenMetadata>,
-}
-
-/// One token-metadata write for a contract, derived from a contract-instance
-/// `created` / `updated` / `restored` change carrying a `Symbol("METADATA")`
-/// struct.
-///
-/// Maps to a `soroban_contract_metadata` side-table row (task 0297): a separate
-/// per-contract table, written by the indexer, composed at read time — never
-/// mixed into `soroban_contracts` (RMT whole-row clobber + different update
-/// clocks). SACs never reach here — `entry_token_metadata` returns `None` for
-/// them at extraction (their name/symbol/decimals derive from the asset
-/// identity).
-#[derive(Debug, Clone)]
-pub struct ExtractedContractMetadata {
-    pub contract_id: String,
-    pub metadata: crate::token_metadata::TokenMetadata,
-    /// Ledger the metadata was observed — the side table's RMT version slot.
-    pub ledger: u32,
 }
 
 /// A per-holder Soroban token balance recovered from a `ContractData`
@@ -359,18 +329,15 @@ pub struct ExtractedContractDeployment {
     /// but always set when the parser produces a deployment).
     pub contract_type: ContractType,
     pub is_sac: bool,
-    /// Task 0160 — SAC underlying asset identity resolved from
-    /// `ContractIdPreimage::FromAsset` (top-level op OR auth-entry
-    /// `CreateContractHostFn`), correlated by the preimage-derived
-    /// contract_id.
+    /// SAC underlying asset identity, read from the SAC's own instance
+    /// entry (task 0571; task 0160 read it from the envelope).
     ///
     /// * `Some(Native)` — XLM-SAC, persisted with NULL code/issuer.
     /// * `Some(Credit { .. })` — classic credit SAC, persisted with real
     ///   code + issuer.
-    /// * `None` — non-SAC deployment, OR a SAC whose creating preimage
-    ///   is not present in the current batch (e.g. replay starting from
-    ///   mid-ledger without the original deploy tx). `detect_assets`
-    ///   skips such SACs with a `tracing::warn`.
+    /// * `None` — non-SAC deployment, OR a SAC instance whose storage
+    ///   names no asset (86 early testnet instances, 2026-10-16).
+    ///   `detect_assets` skips such SACs with a `tracing::warn`.
     pub sac_asset: Option<SacAssetIdentity>,
 }
 

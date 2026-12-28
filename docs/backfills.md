@@ -10,13 +10,13 @@ Deep-dive runbooks are linked, not duplicated.
 
 ## Which situation are you in?
 
-| Situation                                                                 | What to run                                                                                                                     |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| **Gap** — ledgers missing (after a restore, an outage, a stalled indexer) | `backfill-runner run --start <gap> --end <tip>` — `run` is a **gap-filler**, it skips ledgers already in `ledgers`              |
-| **New derived table** over history — the data exists only in XDR          | from-S3 re-parse: `run --reindex` (see [§ On the box](#path-a--directly-on-the-hetzner-box-current-default))                    |
-| **New derived table** computable from columns already in CH               | cheap in-DB `INSERT … SELECT` (no re-parse)                                                                                     |
-| **Bad data in place** (range already in `ledgers`)                        | `run --reindex` — a plain `run` would **no-op**; the range must end at or after the claimable balance writer deploy (see below) |
-| Tier-1 columns wrong after any of the above                               | `repair-tier1` (**mandatory** — see below)                                                                                      |
+| Situation                                                                 | What to run                                                                                                                              |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Gap** — ledgers missing (after a restore, an outage, a stalled indexer) | `backfill-runner run --start <gap> --end <tip>` — `run` is a **gap-filler**, it skips ledgers already in `ledgers`                       |
+| **New derived table** over history — the data exists only in XDR          | from-S3 re-parse: `run --reindex` (see [§ On the box](#path-a--directly-on-the-hetzner-box-current-default))                             |
+| **New derived table** computable from columns already in CH               | cheap in-DB `INSERT … SELECT` (no re-parse)                                                                                              |
+| **Bad data in place** (range already in `ledgers`)                        | `run --reindex` — a plain `run` would **no-op**; the range must end at or after the claimable balance writer deploy (see below)          |
+| After any of the above                                                    | the steps in [§ After any backfill](#after-any-backfill) — `repair-tier1`, contract upgrades, classification, NFTs, metadata, enrichment |
 
 ---
 
@@ -121,13 +121,15 @@ Two related wins, both bigger than the split itself:
   end usable days early; the worker whose range it duplicates re-does the slice
   later at no cost beyond time.
 
-### 3. The MIN-semantics trap — 10 Tier-1 columns corrupt silently
+### 3. The MIN-semantics trap — Tier-1 columns corrupt silently
 
 RMT keeps the **highest-version whole row**, so it **cannot express MIN
 semantics**. Worker N stamps `first_seen_ledger` with the first ledger of _its_
 range, with no visibility into earlier workers' ranges — so the surviving value
-reflects the latest-touching worker, not the true minimum. **Ten Tier-1
-columns corrupt this way, silently.**
+reflects the latest-touching worker, not the true minimum. **Every such column
+corrupts this way, silently.** One is left today, `accounts.first_seen_ledger`,
+rebuilt by `repair-tier1`; the others were dropped or moved off their RMT copy
+(the note below).
 
 Scale, measured: the 0228 repair moved `first_seen_ledger` for **10.13M
 accounts**.
@@ -280,9 +282,9 @@ The dividing line is **`EXCHANGE TABLES`**. A subcommand that builds a staging
 table and swaps it will **lose any live write** that lands between build and
 swap.
 
-| Must **STOP** the indexer (staging + `EXCHANGE TABLES`) | No stop needed (RMT, idempotent)                                                |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `contract-type-rebuild`, **`repair-tier1`**             | `run` (disjoint ranges), `balance-seed`, `nft-reclassify`, `wasm-code-backfill` |
+| Must **STOP** the indexer (staging + `EXCHANGE TABLES`) | No stop needed (RMT, idempotent)                                                                                          |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `contract-type-rebuild`, **`repair-tier1`**             | `run` (disjoint ranges), `balance-seed`, `wasm-code-backfill`, `contract-instance-backfill`, `contract-metadata-backfill` |
 
 **Grey zone:**
 
@@ -296,9 +298,11 @@ swap.
 **How to stop it:** see
 [`docs/deployment.md` § Backend Lambdas](deployment.md#backend-lambdas--compute-stack).
 Short version — quick/temporary: disable the SQS event-source-mapping
-(`aws lambda update-event-source-mapping --no-enabled`), **undone by the next
-Compute deploy**. Durable: `indexerLambdaConcurrency: 0` in
-`infra/envs/production.json` + redeploy Compute.
+(`aws lambda update-event-source-mapping --no-enabled`); it is not in code, so
+**do not deploy Compute meanwhile**. Durable: `indexerLambdaConcurrency: 0` in
+`infra/envs/production.json` + redeploy Compute. If `indexerBox.live` is `true`
+there, production's indexer is a container on the box and neither stops it:
+[Indexer on the box](../infra-hetzner/README.md#indexer-on-the-box-task-0694).
 
 Either way **nothing is lost** — the S3→SNS notification is always wired
 (not gated on concurrency), so a paused indexer still captures events durably in
@@ -417,14 +421,26 @@ Gotchas, all recorded:
 **Subcommands:** `run`, `status`, `bootstrap`, `repair-tier1`,
 `contract-type-rebuild`, `balance-seed`, `nft-reclassify`,
 `soroban-pool-amounts`, `wasm-code-backfill` (program bytes for `wasm_programs.code`,
-read from RPC and checked against their hash). Most one-shot ops
+read from RPC and checked against their hash), `contract-instance-backfill`
+(each contract's instance entry for `contract_instances`, read from RPC and
+versioned by the entry's own last-modified ledger; run it only **after** the
+indexer that writes the table is deployed, or an instance changed in between
+is written by neither), `contract-metadata-backfill` (`decimals`, `name`,
+`symbol` of every token and NFT contract, read by running its own functions
+locally over the two tables above, into `soroban_contract_metadata`; run it
+after both fills, and after any `run` over history: during `run` a program
+uploaded earlier in the same partition is not readable yet, so its contracts
+get no metadata until this command fills them). Most one-shot ops
 subcommands take `--dry-run`. No separate bins remain.
 
 Seven spent one-shots were removed in lore 0425 — `wasm-upgrade-backfill` (0320),
 `upgradeable-backfill` (0327), `nft-reparse` (0296), `soroban-token-flow-backfill`
 (0383), `pool-ids-backfill` (0266) with its `scripts/0266/` wrappers,
 `assets-id-backfill` (0331), and `metadata-backfill` (0304) — because the live
-indexer now does each of them itself, verified on prod per command. Before writing a new one-shot, read the
+indexer now does each of them itself, verified on prod per command. That holds for
+ledgers the indexer writes, not for history `run` writes: `run` still drops
+every contract upgrade, so `wasm-upgrade-backfill` left a gap (task 0640, step 2
+of [After any backfill](#after-any-backfill)). Before writing a new one-shot, read the
 authoring rule in
 [`crates/backfill-runner/README.md`](../crates/backfill-runner/README.md#subcommands--the-rule-for-one-off-passes):
 if the signal is not already in ClickHouse, the answer is `run --reindex`, not a
@@ -442,7 +458,9 @@ new binary.
 | `--workers`         | **Does not exist.** Run K processes instead.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 **Config** (flag-or-env): `CLICKHOUSE_URL`, `CLICKHOUSE_USER`,
-`CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DATABASE`; `CLICKHOUSE_CERT` / `_KEY` / `_CA`
+`CLICKHOUSE_PASSWORD`; `CLICKHOUSE_DATABASE` **required** (`default` for
+mainnet, `testnet`): the operator's write certificate reaches every database,
+so the runner refuses to guess one; `CLICKHOUSE_CERT` / `_KEY` / `_CA`
 for mTLS via Caddy (all three or none — the CN maps to a CH user);
 `SOROBAN_RPC_URL` (optional — unset ⇒ bootstrap skipped, accounts stay skeleton
 rows); `BACKFILL_TEMP_DIR` (default `.temp/backfill-runner`).
@@ -451,18 +469,41 @@ rows); `BACKFILL_TEMP_DIR` (default `.temp/backfill-runner`).
 
 ## After any backfill
 
-1. **`repair-tier1`** — mandatory after parallel or `--reindex` runs (rule 3).
-   Stop the indexer first.
-2. **Validate** — coverage gap-scan + a sample compare against raw ledger
-   entries (`getLedgerEntries` XDR) or stellar.expert. NOT Horizon: it is
-   legacy, and it synthesises fields the ledger does not carry.
-   Re-run the same slice: the RMT-deduped count must stay identical.
-3. **Only then** drop the pre-op snapshot ([`docs/backups.md`](backups.md)).
+`run` gives the database the live indexer would give **only together with the
+steps below**. The live writer looks things up in ClickHouse before each
+ledger; `run` passes empty maps for those lookups and cannot see rows written
+earlier in its own 64k partition (task 0641 tracks retiring these steps). Run
+them in this order, against the database the backfill wrote
+(`CLICKHOUSE_DATABASE`), testnet first when both networks are concerned.
+Steps 1 and 3 swap or rewrite tables: do them in one window with the indexer
+**stopped**.
 
-> Steps 1–2 are not bookkeeping. A re-parse that skips `repair-tier1` leaves the
-> 10 Tier-1 columns wrong (rule 3), and the damage is invisible until someone
-> reads `first_seen_ledger` — which is why "the write finished" is not the same
-> as "the backfill is done".
+| #   | Step                                                                                                                                                                                                                                                                           | When                                                         | Why `run` leaves it                                                                                                                          |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `repair-tier1`                                                                                                                                                                                                                                                                 | after a parallel or `--reindex` run                          | MIN semantics across ranges (rule 3)                                                                                                         |
+| 2   | **Contract upgrades:** [`G-executable-repair-select.sql`](../lore/1-tasks/backlog/0640_BUG_backfill-drops-executable-updates/notes/G-executable-repair-select.sql), any row → the paired `G-executable-repair-insert.sql`, then the select again (0 rows); the indexer may run | after **any** `run`                                          | every `executable_update` is dropped; testnet 2026-10-14: 18,136 contracts kept their deploy-time code                                       |
+| 3   | `contract-type-rebuild` (`--dry-run` first)                                                                                                                                                                                                                                    | after any `run`, after step 2 (it classifies by `wasm_hash`) | a contract whose code was uploaded in an earlier ledger stays `Other`, and a fungible gets no type-3 `assets` row; testnet: 32,012 contracts |
+| 4   | `nft-reclassify` (`--dry-run` first)                                                                                                                                                                                                                                           | after step 3                                                 | NFT events of contracts classified later stay in `nfts_pending`; testnet: 12,119 tokens                                                      |
+| 5   | `contract-metadata-backfill`                                                                                                                                                                                                                                                   | after any `run`                                              | code uploaded earlier in the same partition is not readable yet                                                                              |
+| 5a  | **SAC-keyed rows:** step 1 of [`G-sac-rekey-repair.sql`](../lore/1-tasks/archive/0571_BUG_write-time-asset-identity-gaps/notes/G-sac-rekey-repair.sql), any non-zero → steps 2–4, check, then the deletes 5–6                                                                  | after any `run`                                              | a balance or pool leg written before its SAC's facet is visible keys on the SAC's own id (task 0571)                                         |
+| 6   | `enrich sep1-assets` / `nft-metadata`, with the network's enrichment certificate                                                                                                                                                                                               | after any `run`                                              | `run` queues no enrichment                                                                                                                   |
+| 7   | **Validate** — coverage gap-scan + a sample compare against raw ledger entries (`getLedgerEntries` XDR) or stellar.expert, never Horizon; re-run the same slice, the RMT-deduped count must stay identical                                                                     | always                                                       | —                                                                                                                                            |
+| 8   | **Only then** drop the pre-op snapshot ([`docs/backups.md`](backups.md))                                                                                                                                                                                                       | always                                                       | —                                                                                                                                            |
+
+`wasm-code-backfill` and `contract-instance-backfill` (both read RPC) are needed
+only for history written before their writers existed (2026-10-05 and
+2026-10-07) or a database that does not start at genesis; a `run` today writes
+both tables itself.
+
+**Not covered by any step:** a contract-held balance of a SAC registered
+earlier in the same partition is keyed under the SAC's own id instead of the
+classic asset (task 0571); testnet holds ~22k such rows from its backfill.
+
+> These steps are not bookkeeping. Skip one and the damage is silent: the
+> testnet backfill of 2026-10-05 skipped steps 2–5 and served pre-upgrade code,
+> 30k fungibles missing from the token list and 190k NFT rows in quarantine
+> until 2026-10-15 — which is why "the write finished" is not the same as "the
+> backfill is done".
 
 ## Checkpoint-snapshot passes (task 0463 / ADR 0055)
 
@@ -482,9 +523,9 @@ hand-exported-TSV transport were removed in the 2026-08-20 review;
 the seed's dry-run IS the four-way comparison — a separate `snapshot-compare`
 carried the same decode and the same verdict behind its own counting shell.)
 
-| Subcommand                                      | What it does                                                                                                                                                                                                                                             | Writes                                                                                                                                                       |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `snapshot-seed [--artifacts <dir>] [--execute]` | build ALL corrections (missing holdings, closure stamps, ghost zeroing, signers, dimension stubs); dry-run by default; always decodes the freshest checkpoint, writing into `<artifacts>/<checkpoint_ledger>/` (default root `.artifacts/snapshot-seed`) | `balances`, `claimable_balance_holdings`, `liquidity_pools`, `liquidity_pool_snapshots`, `account_entry_state`, `assets`, `accounts` — only with `--execute` |
+| Subcommand                                      | What it does                                                                                                                                                                                                                                                                       | Writes                                                                                                                                                       |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `snapshot-seed [--artifacts <dir>] [--execute]` | build ALL corrections (missing holdings, closure stamps, ghost zeroing, entry state of every live account, dimension stubs); dry-run by default; always decodes the freshest checkpoint, writing into `<artifacts>/<checkpoint_ledger>/` (default root `.artifacts/snapshot-seed`) | `balances`, `claimable_balance_holdings`, `liquidity_pools`, `liquidity_pool_snapshots`, `account_entry_state`, `assets`, `accounts` — only with `--execute` |
 
 **The decision table.** Every one of our rows falls into exactly one verdict,
 and the verdict alone decides what (if anything) is written. Read the report's
@@ -505,22 +546,40 @@ buckets against this:
 | open             | live                      | differ, ours newer        | `divergent ours newer`        | nothing — the live parser saw more                          |
 | open             | live                      | differ, SAME ledger       | **`divergent SAME ledger`**   | nothing — defect signal                                     |
 
-**Signers are gated on version, not on a verdict.** `account_entry_state`
-gets a row only for a live account whose entry is newer than our newest row
-of it (task 0521) — the rule the classic-pool pass uses. The summary line
-reports new, changed and unchanged, and the three sum to the snapshot's live
-accounts. On a first seed nearly all are new; on any later pass nearly all
-are unchanged (0 written of 10,909,433 on 2026-09-02). **A later pass that
-writes millions again is the signal** that the live signers writer stopped
-stamping.
+**Entry state is written for every live account, and counted.**
+`account_entry_state` (signers, thresholds, flags, sponsorship counters) gets
+one row per live account in the snapshot, at the entry's own ledger, and the
+version rule decides the rest: where our row is at the same ledger the seed's
+row is the later insert and replaces it (ClickHouse keeps the most recently
+inserted row on a version tie — pinned by `rmt_version_tie_e2e`); where the
+live writer stamped a newer change, ours wins. ~10.9M rows per pass, identical
+where nothing changed. Task 0521 had narrowed the pass to accounts newer than
+our row; task 0629 went back to every account, because a column added with
+`ALTER … DEFAULT` reads its default on every row written before its writer
+went live, and only rewriting the current rows fills it.
+
+The summary line splits the rows by what each does to ours: new, changed,
+**same ledger with other counters**, same ledger identical, ours newer. The
+bold one is the repair — on the first pass after the sponsorship columns, the
+sponsored accounts written before them; ~0 on the next pass. A jump on a later
+pass means the live writer stopped stamping the counters. Only the counters
+are compared: signers at one ledger are not read (an audit, task 0503).
+
+**This is the one table where a same-ledger difference is adopted, not left
+alone** (contrast the defect signals below): a row from before a column holds
+that column's default, not a misreading, and the snapshot is the network's
+own value. Run the seed from a checkpoint taken after the writer of such a
+column is deployed, and keep the binary current: a `run --reindex` of an old
+range with a build older than the column writes the default back at the same
+version and wins as the later insert.
 
 **Version discipline:** a live fact versions on the entry's own
 `lastModifiedLedgerSeq`; an absence fact (closure, ghost) on the run's
 checkpoint ledger, meaning "true at or before". Never a synthetic stamp. The
 `≥ checkpoint` guard is deliberate, not an off-by-one: a checkpoint-versioned
 correction written against a row already AT that ledger would be a
-same-version ReplacingMergeTree tie, resolved arbitrarily — the exact
-nondeterminism this tool exists to remove.
+same-version ReplacingMergeTree tie, won by whichever row was inserted last
+rather than by the truth — the nondeterminism this tool exists to remove.
 
 The `missing` split is reported for BOTH populations — trustlines and native
 accounts — each with its own below/above-floor counts, 2M-ledger bands and
@@ -543,8 +602,9 @@ the closures under test are the seed's own previous output or the live
 writer's.
 
 **Same-version ties are superseded, with one known exception.** A re-parse can
-write two rows for one key at one ledger; ReplacingMergeTree then resolves them
-arbitrarily and so does the API's own `argMax`. The seed supersedes both sides
+write two rows for one key at one ledger; ReplacingMergeTree then keeps the
+last inserted, an order a parallel re-parse makes accidental, and the API's own
+`argMax` picks either. The seed supersedes both sides
 by writing at the checkpoint version, which is strictly higher. That works for
 every tie measured so far (1,238,583 keys, all merged accounts, all carrying
 `closed_at_ledger = 0` on both sides — they predate the column), because such a
@@ -577,7 +637,7 @@ beats the env var, so nothing has to be unset. `--artifacts` belongs to the
 SUBCOMMAND, after `snapshot-seed`, not before it.
 
 ```bash
-backfill-runner \
+CLICKHOUSE_DATABASE=default backfill-runner \
   --clickhouse-url https://<ch-host> \
   --ch-cert <cert.pem> --ch-key <key.pem> --ch-ca infra-hetzner/ca/ca.crt \
   snapshot-seed --artifacts <dir> [--execute]
@@ -740,7 +800,8 @@ row the seed zeroed.
 A re-parse of already-ingested ledgers with CHANGED writer code writes rows at
 the SAME ReplacingMergeTree versions the old code used. Where the new code
 emits different content, the table holds two rows at one version and the merge
-picks a winner **arbitrarily** — and `argMax` reads flip the same coin. This is
+keeps whichever was **inserted last** — an accident of worker timing, not a
+judgement — and `argMax` reads flip a coin. This is
 not hypothetical: the 2026-06-23 merge-tombstone fix plus a re-parse of
 54M–63.04M left **1,238,583** such keys in `balances`, every one a merged
 account randomly showing 0 or its stale pre-merge balance.
@@ -1181,6 +1242,10 @@ final-phase notes.
 
 ## Canonical event location fill (task 0541) — in-DB, per 5k-ledger slice
 
+> **Spent on mainnet.** A one-time history fill into a table the writer now
+> fills itself, so a new `run` needs none of it. Kept for a restore from a
+> backup older than the change ([`docs/backups.md`](backups.md)).
+
 Two new tables are filled from what ClickHouse already holds — no S3, no
 re-parse — before the task-0541 window, one partition at a time, in the same
 5,000-ledger slices (20k exceeds the read profile's memory cap for the gates).
@@ -1221,6 +1286,10 @@ that statement run over the same range must return exactly the writer's rows
 
 ## Presence tables by transaction position (task 0575) — in-DB, per 50k-ledger slice
 
+> **Spent on mainnet.** A one-time history fill into a table the writer now
+> fills itself, so a new `run` needs none of it. Kept for a restore from a
+> backup older than the change ([`docs/backups.md`](backups.md)).
+
 `transaction_participants` and `operation_asset_appearances` are rebuilt keyed
 by the transaction's position `(ledger_sequence, application_order)` instead of
 the `transaction_id` surrogate. Each gets a staging copy, created from the
@@ -1249,6 +1318,10 @@ row's surrogate is joined to `transactions` for the position.
   "Presence tables by position").
 
 ## Operations by transaction position (task 0372) — in-DB, per 50k-ledger slice
+
+> **Spent on mainnet.** A one-time history fill into a table the writer now
+> fills itself, so a new `run` needs none of it. Kept for a restore from a
+> backup older than the change ([`docs/backups.md`](backups.md)).
 
 `transaction_operations` and `pool_operation_amounts` hold what
 `operations_appearances` and `lp_operation_amounts` hold, located by the
@@ -1279,6 +1352,10 @@ both collapse in the ReplacingMergeTrees.
   the amounts).
 
 ## Contract activity (task 0586) — in-DB, per 10k-ledger slice
+
+> **Spent on mainnet.** A one-time history fill into a table the writer now
+> fills itself, so a new `run` needs none of it. Kept for a restore from a
+> backup older than the change ([`docs/backups.md`](backups.md)).
 
 `contract_activity` holds the pairs of `contract_transactions` with the
 caller of `soroban_invocations_appearances` attached, located by the

@@ -239,6 +239,7 @@ pub fn is_transient(err: &Sep1Error) -> bool {
         Sep1Error::Http { source, .. } => is_transient_reqwest(source),
         Sep1Error::MissingHomeDomain
         | Sep1Error::MalformedHomeDomain { .. }
+        | Sep1Error::HttpStatus { .. }
         | Sep1Error::BodyTooLarge { .. }
         | Sep1Error::NonUtf8Body
         // A refused redirect (off registrable-domain / unsafe target / over

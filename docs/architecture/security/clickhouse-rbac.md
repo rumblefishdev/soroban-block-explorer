@@ -22,7 +22,7 @@ with different credential models.
 
 ### External clients (Caddy proxy-trust)
 
-Lambdas, Galexie, dev laptops connect over the public internet
+Lambdas and dev laptops connect over the public internet
 through Caddy at `:443`. Caddy:
 
 1. Terminates TLS with a Let's Encrypt server certificate.
@@ -43,6 +43,11 @@ ClickHouse-side, every proxy-trust user is `<no_password/>` with
 - `127.0.0.1` / `::1` (loopback for `docker exec` from the host)
 - `172.30.0.0/16` (the compose bridge subnet, pinned in
   `docker-compose.prod.yml` and `docker-compose.yml`)
+
+Production Galexie runs on the same host but stays outside that range:
+its own Compose project (`docker-compose.galexie.yml`) pins its network to
+`172.31.201.0/28`, which has no route to ClickHouse, so it is never
+trusted as a `<no_password/>` user.
 
 The cert is the credential — Caddy verifies it, CH trusts the
 forwarded user name on a `<no_password/>` user. No password lives
@@ -69,9 +74,9 @@ Caddy does not know the password to forge Basic Auth.
 | ------------------ | ------------------ | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `default`          | `default`          | `default`       | Everything (admin, password from `CLICKHOUSE_PASSWORD` env)                                                                                                                                                                                                                  | `db-clickhouse-init` sidecar + backup script + SSH ops                                                   |
 | `dev_shared`       | `admin`            | `unlimited`     | Everything (admin, `<no_password/>` + loopback/bridge networks)                                                                                                                                                                                                              | Dev laptops (one shared cert-gated user)                                                                 |
-| `galexie`          | `write_no_ddl`     | `high_write`    | Nothing (empty `<grants/>`, task 0591): Galexie writes to S3 only and never queries ClickHouse                                                                                                                                                                               | Galexie ECS task                                                                                         |
+| `galexie`          | `write_no_ddl`     | `high_write`    | Nothing (empty `<grants/>`, task 0591): Galexie writes ledger files only and never queries ClickHouse                                                                                                                                                                        | ECS Galexie task definition only (service at 0 tasks); Galexie on `ch-prod-01` holds no CH cert          |
 | `api_reader`       | `read_only`        | `unlimited`     | SELECT on `default.*` and `prices.*` (inline `<grants>`, task 0591)                                                                                                                                                                                                          | Lambda API (read-heavy)                                                                                  |
-| `ingestion_writer` | `write_no_ddl`     | `high_write`    | SELECT, INSERT on `default.*` (inline `<grants>`, task 0591)                                                                                                                                                                                                                 | Lambda Ingestion and the enrichment worker Lambda                                                        |
+| `ingestion_writer` | `write_no_ddl`     | `high_write`    | SELECT, INSERT on `default.*` (inline `<grants>`, task 0591)                                                                                                                                                                                                                 | Lambda Ingestion or the indexer on `ch-prod-01` (task 0694); the enrichment worker Lambda                |
 | `dev_read`         | `read_only`        | `dev_read`      | SELECT on `default.*`, `prices.*`, `testnet.*`, `system.*` (inline `<grants>`, tasks 0591, 0553)                                                                                                                                                                             | Teammate read-only mTLS cert                                                                             |
 | `prices_writer`    | `prices_write_ddl` | `prices_write`  | SELECT, INSERT, OPTIMIZE + ALTER DELETE on `prices.*`; SELECT on `system.parts` / `system.mutations` / `system.view_refreshes` ; SELECT on `default.soroban_events` / `default.soroban_contracts` only (inline `<grants>`; 0314 + 0477 self-monitoring, 0569 coverage sweep) | prices-api ingestion (separate service, task 0063)                                                       |
 | `prices_reader`    | `read_only`        | `prices_read`   | SELECT on `prices.*` only (inline `<grants>`)                                                                                                                                                                                                                                | prices-api / BE LP-analytics `price_usd_series` JOIN                                                     |
@@ -168,6 +173,29 @@ the full list. Convention:
 `production`. A testnet Lambda's cert must map to a `testnet_*` user — mapped
 by the production convention, it would read and write mainnet data.
 
+The same CA also signs `galexie-box-production`, the certificate production
+Galexie on `ch-prod-01` presents to IAM Roles Anywhere for its S3 credentials
+(its key is generated on the box and never leaves it), and
+`indexer-box-production`, the indexer's on the same box (task 0692), and
+`enrichment-box-production`, the enrichment worker's (task 0695). All three are
+AWS identities, not ClickHouse ones, and need no entry in the map.
+
+**The indexer and the enrichment worker on the box reach ClickHouse without
+Caddy** (tasks 0694, 0695). Their containers are on the Compose network
+`app_default` and call
+`http://clickhouse:8123` as `ingestion_writer`. That user has
+`<no_password/>` and is admitted from `172.30.0.0/16`, which is that network:
+the same rule Caddy's forwarded requests pass. ClickHouse therefore accepts
+any password; `serve` refuses an empty one, so the compose file sets a
+placeholder. The rule admits every proxy-trust user from there, `dev_shared`
+(admin) included, so a container on that network can be anyone: only our own
+code that serves nobody belongs on it (Galexie and stellar-x402 are kept off).
+stellar-prices-api's ledger processor, where it runs on the box
+(`docker-compose.prices.yml`, task 0694), joins the same network and calls as
+`prices_writer`, with a placeholder password too. It is admitted as such code:
+it listens on no port and reads only the box store, the public lake and one
+Soroban RPC.
+
 > `lambda-partition-<env>` and `lambda-migration-<env>` were retired in task
 > 0241: the partition + migration Lambdas were removed, and their CH users
 > (`partition_admin` / `migration_admin`) were dropped from
@@ -238,18 +266,22 @@ roles for the host hardening details.
 
 ### `CLICKHOUSE_PASSWORD` (default user)
 
-1. Update the `soroban-prod / ansible-env` entry in the password
-   manager with the new value (random 32-byte base64).
-2. Each operator re-fetches the entry into their
-   `~/.config/soroban-prod.env`.
+1. Put the new value (random 32-byte base64) in `CLICKHOUSE_PASSWORD`
+   in the Secrets Manager secret `soroban/production/operator/env`, as in
+   the runbook's
+   ["Change the CN map"](../../runbooks/internal-ca-and-certificates.md#change-the-cn-map)
+   steps 1–3.
+2. Source the secret fresh before the run (`infra-hetzner/README.md`,
+   "Prerequisites").
 3. `ansible-playbook ... --tags app` re-renders `/srv/app/.env`,
    `/etc/clickhouse-backup/client.xml`, and recreates the CH
    container so the new password takes effect at the engine level.
 
 ### Cert revocation (any user)
 
-1. Edit `CLICKHOUSE_CN_USER_MAP` in `~/.config/soroban-prod.env` —
-   remove the line whose CN is being revoked.
+1. Edit `CLICKHOUSE_CN_USER_MAP` in `soroban/production/operator/env` —
+   remove the line whose CN is being revoked
+   ([runbook](../../runbooks/internal-ca-and-certificates.md#revoke-a-developer-or-a-service)).
 2. `ansible-playbook ... --tags caddy_reload` re-renders the
    Caddy `cn_user_map.snippet` and reloads Caddy. The revoked CN
    resolves to empty `{ch_user}` → 403 at the Caddy layer; the
@@ -274,7 +306,8 @@ rotation.
    AWS service, upload it to Secrets Manager as
    `infra-hetzner/ca/README.md` describes.
 3. Append `<cn>:<ch_user>` to `CLICKHOUSE_CN_USER_MAP` in
-   `~/.config/soroban-prod.env`.
+   `soroban/production/operator/env`
+   ([runbook](../../runbooks/internal-ca-and-certificates.md#change-the-cn-map)).
 4. `ansible-playbook ... --tags caddy_reload` to render and reload.
 
 Do not ship a `users.d` change with `--tags app`. It runs the whole app

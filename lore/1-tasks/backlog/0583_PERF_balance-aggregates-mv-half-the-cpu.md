@@ -4,7 +4,7 @@ title: 'PERF: balance_aggregates_mv recomputes every asset every 2 minutes — 4
 type: PERF
 status: backlog
 related_adr: ['0051']
-related_tasks: ['0374', '0210', '0331', '0385', '0581']
+related_tasks: ['0374', '0210', '0331', '0385', '0581', '0476']
 tags: [layer-clickhouse, priority-medium, effort-medium]
 links: []
 history:
@@ -14,6 +14,13 @@ history:
     note: >
       Spawned from 0374 (decision 115 A). Found while measuring whether a
       refreshable MV or a plain view should hold the Soroban pool state.
+  - date: '2026-11-30'
+    status: backlog
+    who: stkrolikiewicz
+    note: >
+      Any change to `balance_aggregates_mv`'s refresh made here reopens
+      0476 (its stale-refresh alarm, closed by decision with this task as
+      its return condition; ADR 0062).
 ---
 
 # PERF: balance_aggregates_mv — 45% of the database CPU

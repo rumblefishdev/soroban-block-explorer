@@ -48,7 +48,7 @@ check that pages when a Galexie with a newer captive core is on Docker Hub
 and ours is not on it, so the bump is a planned task before the vote instead
 of an overnight outage.
 
-## Stan teraz
+## Current state
 
 - Done: deployed 2026-10-06 (Ingestion stack: one added export;
   CloudWatch stack: the watch). Alarm message seen in Slack; first run OK.

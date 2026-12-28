@@ -49,6 +49,7 @@ use crate::SchemaError;
 
 pub mod claimable_balances;
 pub mod classic_pools;
+pub mod contract_metadata;
 pub mod enrichment;
 pub mod ids;
 pub mod rows;
@@ -88,8 +89,9 @@ pub async fn persist_ledger_clickhouse(
     nfts: &[ExtractedNft],
     nft_events: &[ExtractedNftEvent],
     lp_positions: &[ExtractedLpPosition],
-    contract_metadata_writes: &[xdr_parser::ExtractedContractMetadata],
+    contract_metadata_writes: &[contract_metadata::ExtractedContractMetadata],
     executable_ref_targets: &[xdr_parser::executable_ref::ExtractedExecutableRefTarget],
+    contract_instances: &[xdr_parser::contract_instance::ExtractedContractInstance],
     soroban_token_balances: &[xdr_parser::ExtractedSorobanBalance],
     claimable_balances: &[xdr_parser::claimable_balance::ExtractedClaimableBalance],
     pool_family_writes: &[xdr_parser::pool_family::PoolFamilyWrite],
@@ -151,6 +153,7 @@ pub async fn persist_ledger_clickhouse(
         lp_positions,
         contract_metadata_writes,
         executable_ref_targets,
+        contract_instances,
         soroban_token_balances,
         claimable_balances,
         pool_family_writes,

@@ -1,0 +1,151 @@
+---
+# Run from site.yml's pre_tasks, before any role changes the box: failing in
+# the role, which comes last, would drop the handlers earlier roles queued (a
+# ClickHouse restart, a Caddy reload), and the next run would not see them due.
+
+# The worker's block needs the indexer's beside it: site.yml skips the whole
+# role without those, which with the worker's switch on would be a green run
+# that updated nothing.
+- name: Check the Roles Anywhere ARNs of the services to install
+  ansible.builtin.assert:
+    that:
+      - item.anchor is match('^arn:aws:rolesanywhere:' ~ service_region ~ ':[0-9]{12}:trust-anchor/[0-9a-f-]{36}$')
+      - item.profile is match('^arn:aws:rolesanywhere:' ~ service_region ~ ':[0-9]{12}:profile/[0-9a-f-]{36}$')
+      - item.role is match('^arn:aws:iam::[0-9]{12}:role/production-' ~ item.name ~ '-box$')
+    fail_msg: >-
+      Copy TrustAnchorArn, ProfileArn and RoleArn from the outputs of
+      {{ item.stack }} into {{ item.name }}_box_trust_anchor_arn, _profile_arn
+      and _role_arn in inventory.ini. Nothing on the box was changed.
+  vars:
+    enrichment_wanted: "{{ enrichment_box_running | bool or 'REPLACE_WITH' not in enrichment_box_role_arn | default('REPLACE_WITH') }}"
+  when: item.wanted | bool
+  loop:
+    - name: indexer
+      stack: Explorer-production-IndexerBox
+      anchor: "{{ indexer_box_trust_anchor_arn | default('') }}"
+      profile: "{{ indexer_box_profile_arn | default('') }}"
+      role: "{{ indexer_box_role_arn | default('') }}"
+      wanted: "{{ 'ingestion' in ansible_run_tags or indexer_box_running | bool or enrichment_wanted | bool or prices_box_running | bool or 'REPLACE_WITH' not in indexer_box_role_arn | default('REPLACE_WITH') }}"
+    - name: enrichment
+      stack: Explorer-production-EnrichmentBox
+      anchor: "{{ enrichment_box_trust_anchor_arn | default('') }}"
+      profile: "{{ enrichment_box_profile_arn | default('') }}"
+      role: "{{ enrichment_box_role_arn | default('') }}"
+      wanted: '{{ enrichment_wanted }}'
+  loop_control:
+    label: '{{ item.name }}'
+
+# Two indexers race the cursor, and so do two of prices' processors, so ask
+# AWS instead of trusting the order of the runbook: after a rollback, a
+# forgotten indexer_box_running=true would start this one beside the Lambda.
+# The ARN names the account: with a profile of another one the call fails,
+# instead of listing nothing.
+- name: Ask AWS for the queue mapping of the Lambda each service replaces
+  ansible.builtin.command:
+    argv:
+      - aws
+      - lambda
+      - list-event-source-mappings
+      - --region
+      - '{{ service_region }}'
+      - --function-name
+      - "arn:aws:lambda:{{ service_region }}:{{ indexer_box_role_arn.split(':')[4] }}:function:{{ item.lambda }}"
+      - --query
+      - "EventSourceMappings[?State!='Disabled'].[UUID,State]"
+      - --output
+      - text
+  delegate_to: localhost
+  become: false
+  register: lambda_mappings
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: item.running | bool
+  loop:
+    - name: indexer
+      lambda: '{{ indexer_box_lambda }}'
+      running: '{{ indexer_box_running }}'
+    - name: prices
+      lambda: '{{ prices_box_lambda }}'
+      running: '{{ prices_box_running }}'
+  loop_control:
+    label: '{{ item.name }}'
+
+- name: Check that Lambda's queue mapping is off
+  ansible.builtin.assert:
+    that: item.rc == 0 and item.stdout | trim == ''
+    fail_msg: >-
+      {{ item.item.name }}_box_running=true needs the mapping of
+      {{ item.item.lambda }} Disabled, and AWS said:
+      {{ item.stdout | default('') }}
+      {{ item.stderr | default(item.msg | default('')) }}.
+      No access: export AWS_PROFILE=<your admin profile>. Enabled: see
+      infra-hetzner/README.md, "Indexer on the box", "Prices' processor on the
+      box". Nothing on the box was changed.
+  when: item is not skipped
+  loop: '{{ lambda_mappings.results }}'
+  loop_control:
+    label: '{{ item.item.name }}'
+
+# An operator puts it there by hand (infra-hetzner/README.md, "Prices'
+# processor on the box"). grep prints a count, never a key.
+- name: Look for the metrics key of prices' processor
+  ansible.builtin.command:
+    argv:
+      [
+        grep,
+        -cE,
+        '^AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)=.',
+        /etc/prices-box/metrics.env,
+      ]
+  register: prices_metrics_key
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: prices_box_running | bool
+
+- name: Check the metrics key of prices' processor is there
+  ansible.builtin.assert:
+    that: prices_metrics_key.stdout | trim == '2'
+    fail_msg: >-
+      prices_box_running=true needs both lines of the access key in
+      /etc/prices-box/metrics.env: see infra-hetzner/README.md, "Prices'
+      processor on the box". Nothing on the box was changed.
+  when: prices_box_running | bool
+
+# inventory.ini is per laptop. With the switch off, a new digest would be
+# installed and never reach the running container, in a green run.
+- name: List the ingestion containers that run on the box
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - --format
+      - '{% raw %}{{.Label "com.docker.compose.project"}}/{{.Label "com.docker.compose.service"}}{% endraw %}'
+  register: ingestion_containers
+  changed_when: false
+  # A new box has no docker yet.
+  failed_when: false
+  check_mode: false
+
+- name: Check the inventory agrees on what runs here
+  ansible.builtin.assert:
+    that: item.running | bool or item.container not in ingestion_containers.stdout_lines | default([])
+    fail_msg: >-
+      Service {{ item.name }} runs on this box, but your inventory.ini does not
+      say {{ item.name }}_box_running=true, so this run would not update it. Set
+      it, or remove the container first (infra-hetzner/README.md, "Indexer on
+      the box", "Enrichment worker on the box", "Prices' processor on the
+      box"). Nothing on the box was changed.
+  loop:
+    - name: indexer
+      container: ingestion/indexer
+      running: '{{ indexer_box_running }}'
+    - name: enrichment
+      container: ingestion/enrichment
+      running: '{{ enrichment_box_running }}'
+    - name: prices
+      container: prices/ledger-processor
+      running: '{{ prices_box_running }}'
+  loop_control:
+    label: '{{ item.name }}'

@@ -58,7 +58,7 @@ Measurements: [notes/R-write-volume-2026-07-and-09.md](notes/R-write-volume-2026
 [notes/R-usage-disk-and-projection-spike-2026-10-06.md](notes/R-usage-disk-and-projection-spike-2026-10-06.md)
 (readers, column sizes, disk endurance, projection spike).
 
-## Stan teraz
+## Current state
 
 - Done: measurements and the decision below; projection spike (→ 0627);
   PR #619 merged 2026-10-06 (copy without `account_id`, list resolves it by

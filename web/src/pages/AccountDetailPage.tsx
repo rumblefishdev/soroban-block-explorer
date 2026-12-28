@@ -3,20 +3,23 @@ import {
   Chip,
   DetailErrorState,
   getDefaultTruncation,
+  getIdentifierHref,
   IdentifierWithCopy,
   isAccountId,
   NotFoundState,
   SectionErrorBoundary,
   truncateMiddle,
+  unmuxed,
 } from '@rumblefish/soroban-block-explorer-ui';
 import type { ReactNode } from 'react';
-import { useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router-dom';
 
 import { useAccountDetail } from '../api/index.js';
 
 import { AccountBalances } from './accounts/AccountBalances.js';
 import { AccountDetailSkeleton } from './accounts/AccountDetailSkeleton.js';
 import { AccountSigners } from './accounts/AccountSigners.js';
+import { AccountSponsorship } from './accounts/AccountSponsorship.js';
 import { AccountSummary } from './accounts/AccountSummary.js';
 import { AccountTransactions } from './accounts/AccountTransactions.js';
 import { PageBreadcrumb } from './detail/PageBreadcrumb.js';
@@ -33,6 +36,10 @@ export default function AccountDetailPage() {
   const account = useAccountDetail(valid ? accountId : '');
 
   if (!valid) {
+    // An `M…` (an account with a sub-account id) has its account's page.
+    const base = unmuxed(accountId);
+    if (base != null && isAccountId(base))
+      return <Navigate to={getIdentifierHref('account', base)} replace />;
     return <NotFoundState entity="account" identifier={accountId} />;
   }
 
@@ -56,8 +63,10 @@ export default function AccountDetailPage() {
     summary = <AccountSummary account={account.data} />;
     balances = (
       <AccountBalances
+        accountId={accountId}
         balances={account.data.balances}
         deleted={account.data.deleted}
+        nftCount={account.data.nft_count}
       />
     );
     signers = (
@@ -114,6 +123,14 @@ export default function AccountDetailPage() {
       {signers != null && (
         <SectionErrorBoundary sectionName="account-signers">
           {signers}
+        </SectionErrorBoundary>
+      )}
+      {account.data?.sponsorship != null && (
+        <SectionErrorBoundary sectionName="account-sponsorship">
+          <AccountSponsorship
+            accountId={accountId}
+            numSponsored={account.data.sponsorship.num_sponsored}
+          />
         </SectionErrorBoundary>
       )}
       {/* Gate on resolved parent data (not just `!isError`) so the
