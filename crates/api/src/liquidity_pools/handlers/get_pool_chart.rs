@@ -152,13 +152,12 @@ pub async fn get_pool_chart(
     // Stays SERIAL, unlike the gates in `list_participants` /
     // `list_pool_transactions` (task 0446), and for two independent reasons.
     // The chart read now CONSUMES `ctx`, so it is genuinely dependent — nothing
-    // to overlap. It also could not have been paired even before that: its
-    // `JOIN (SELECT … FROM ledgers WHERE closed_at …)` build side is
-    // materialised even when the left side is empty, and `MAX_CHART_BUCKETS`
-    // admits a ~19-year window, so speculatively running it cost a measured
-    // 43.7M rows / 4.66 s for a pool that does not exist, against 16.5k rows /
-    // 3.6 ms for the gate. Pool ids are user-supplied strkeys. If a future
-    // change breaks the data dependency, that measurement still stands.
+    // to overlap. Nor would pairing them be cheap for a pool that does not
+    // exist: the chart still looks up the window's first and last ledger, and
+    // `MAX_CHART_BUCKETS` admits a ~19-year window. That costs a measured
+    // 64.8M rows / 0.66 s (2026-12-28), against 16.5k rows / 3.6 ms for the
+    // gate. Pool ids are user-supplied strkeys. If a future change breaks the
+    // data dependency, that measurement still stands.
     let ctx = match queries::fetch_pool_chart_context(&state.ch(), &pool_id_hex).await {
         Ok(Some(ctx)) => ctx,
         Ok(None) => return errors::not_found("liquidity pool not found"),

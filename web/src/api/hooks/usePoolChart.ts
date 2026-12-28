@@ -45,8 +45,8 @@ export function intervalMs(interval: string): number {
  * params. `to` is omitted — the backend defaults it to `now()`.
  *
  * `from` starts at a whole bucket (UTC, as the backend cuts them), so going
- * back to a range within the hour or the day asks the same question and the
- * caches can answer it.
+ * back to a range asks the same question, and the query cache answers it for
+ * as long as it keeps the range (5 minutes).
  */
 function periodToQueryParams(period: ChartPeriod): {
   interval: '1h' | '1d';
@@ -72,7 +72,8 @@ export const usePoolChart = (poolId: string, period: ChartPeriod) => {
   // `from` is anchored at the first render that produced this period —
   // the memo only re-runs when `period` changes, so a long-lived session
   // on the same preset shows data starting at "X ago from the time the
-  // page loaded", not literal "X ago from now". Acceptable for an
+  // page loaded" (at the whole hour or day before it), not literal "X ago
+  // from now". Acceptable for an
   // explorer (5-min stale-time triggers a refetch which recomputes
   // `from` on memo re-evaluation after remount); a trading UI would
   // want a periodic re-anchor.
