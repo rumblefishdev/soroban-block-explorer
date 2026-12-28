@@ -41,7 +41,7 @@ stopped writing to S3 and ingestion stalled. Protocol 29 changes no XDR, so the
 whole migration is the Galexie image: 29.0.0, captive core
 `29.0.0-3589.4eb833373`.
 
-## Stan teraz
+## Current state
 
 - Done: cause found, protocol 29 content checked, decode of P29 ledgers checked.
 - Done: Galexie 29.0.0 mirrored into ECR and pinned in `production.json`.

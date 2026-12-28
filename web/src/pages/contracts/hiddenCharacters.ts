@@ -1,11 +1,17 @@
 /**
- * Characters that change how text looks without showing themselves:
- * zero-width characters, bidirectional controls (the "Trojan Source"
- * family, CVE-2021-42574) and a byte-order mark past the start. Text from a
- * third party is shown with each of them made visible, never silently
- * applied; the copied original stays untouched by the callers.
+ * Characters that show nothing, or change how the text around them looks:
+ * control characters, zero-width and other format characters, bidirectional
+ * controls (the "Trojan Source" family, CVE-2021-42574), line separators
+ * other than a newline, private-use characters and a byte-order mark past
+ * the start. Text from a third party is shown with each of them made
+ * visible, never silently applied or lost: HTML drops a NUL. The copied
+ * original stays untouched by the callers.
+ *
+ * Not among them: tab and line ends, and U+FE0F after an emoji, which only
+ * asks for its colour form.
  */
-const HIDDEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+const HIDDEN =
+  /(?![\t\n\r])(?!(?<=\p{Extended_Pictographic})\uFE0F)[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 
 const codePoint = (c: string) =>
   `⟨U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}⟩`;

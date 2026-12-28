@@ -31,7 +31,8 @@
         "inputs": [
           "default",
           "^default",
-          "{workspaceRoot}/crates/**/*.rs"
+          "{workspaceRoot}/crates/**/*.rs",
+          "{workspaceRoot}/docker-compose.{galexie,ingestion}.yml"
         ]
       }
     }

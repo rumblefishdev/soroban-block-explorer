@@ -23,6 +23,9 @@ DeliveryStack            CloudFront + SPA S3 bucket
 ApiGatewayStack          REST API Gateway (cache, throttle, mTLS lock)
 ObservabilityStack       X-Ray / logging
 CloudWatchStack          alarms + dashboards
+GalexieBoxStack          Roles Anywhere role of Galexie on ch-prod-01
+IndexerBoxStack          Roles Anywhere role of the indexer on ch-prod-01
+EnrichmentBoxStack       Roles Anywhere role of the enrichment worker on ch-prod-01
 ```
 
 ## Prerequisites

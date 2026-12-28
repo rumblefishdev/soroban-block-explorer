@@ -39,7 +39,7 @@ The account page shows no NFTs. A user who holds one finds it only as a
 "+1 NFT #N" row in the account's transaction history. Add a section that lists
 the NFTs the account holds now, each linked to its NFT page.
 
-## Stan teraz
+## Current state
 
 - Done (PR #743): `filter[owner]` on `GET /v1/nfts` served by the join-free
   `fetch_held_by`; `nft_count` in `GET /v1/accounts/:id`; NFTs as a second tab

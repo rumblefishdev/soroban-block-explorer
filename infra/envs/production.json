@@ -12,11 +12,11 @@
   "indexerLambdaRetryAttempts": 0,
   "enrichmentWorkerLambdaMemory": 256,
   "enrichmentWorkerLambdaTimeout": 30,
-  "enrichmentWorkerLambdaConcurrency": 1,
+  "enrichmentWorkerLambdaConcurrency": 0,
   "galexieCpu": 2048,
   "galexieMemory": 13312,
   "galexieEphemeralStorage": 100,
-  "galexieDesiredCount": 1,
+  "galexieDesiredCount": 0,
   "stellarNetworkPassphrase": "Public Global Stellar Network ; September 2015",
   "ledgerSource": "galexie",
   "sorobanRpcUrls": [
@@ -25,11 +25,25 @@
     "https://rpc.ankr.com/stellar_soroban",
     "https://stellar.api.onfinality.io/public"
   ],
+  "sourceVerificationApiUrl": "https://sv.blocksmith.co/api/query/v1",
   "ecsLogRetentionDays": 90,
   "galexieStopTimeout": 120,
   "ecsExecEnabled": false,
   "galexieImageTag": "sha256:4c75a89b240782738312cbf47fbef10f1b99e5fc948ca5f9640e8caaa9305d84",
   "galexieBackfillEnabled": false,
+  "galexieBox": {
+    "certificateCn": "galexie-box-production",
+    "boxIpParameter": "/soroban/production/ch-ip"
+  },
+  "indexerBox": {
+    "certificateCn": "indexer-box-production",
+    "boxIpParameter": "/soroban/production/ch-ip",
+    "live": true
+  },
+  "enrichmentBox": {
+    "certificateCn": "enrichment-box-production",
+    "boxIpParameter": "/soroban/production/ch-ip"
+  },
   "apiGatewayThrottleRate": 50,
   "apiGatewayThrottleBurst": 100,
   "loadTesting": false,
@@ -56,6 +70,11 @@
   "enableCloudflareApiDomain": false,
   "cloudflareApiDomainName": "api-sorobanscan.rumblefishdev.com",
   "cloudflareApiCertificateArn": "arn:aws:acm:eu-central-1:750702271865:certificate/10aeba0f-4a9e-44b8-ae04-fabd74255976",
+  "x402": {
+    "payTo": "GAE63ENKLHRYHJP4V3PYYSPIAKW7DLZ3JOYGS6TQSSJGDH5MGQFVZFVC",
+    "network": "stellar:pubnet",
+    "priceUsd": "0.001"
+  },
   "sorobanscanApiDomainName": "api.sorobanscan.com",
   "sorobanscanApiCertificateArn": "arn:aws:acm:eu-central-1:750702271865:certificate/c937aeef-20b3-4e94-ba90-ade97c7d00ec",
   "turnstileSiteKey": "0x4AAAAAADh96AKvSoW5C7CO",
@@ -67,10 +86,6 @@
   "enableOriginLockCanary": false,
   "xraySamplingRate": 0.05,
   "xrayReservoirSize": 1,
-  "galexieLagMinutes": 5,
-  "processorErrorRateThreshold": 0.01,
-  "galexieEphemeralUtilizationThreshold": 60,
-  "ingestionBacklogAgeSeconds": 120,
   "costAnomalyAlertThresholdUsd": 3,
   "chDomainName": "ch.sorobanscan.com",
   "mtlsSecretNamePrefix": "soroban/production/mtls"

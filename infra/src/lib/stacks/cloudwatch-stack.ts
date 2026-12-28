@@ -15,6 +15,10 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 import { originLockCanaryCode } from '../canaries/origin-lock.js';
+import {
+  addEnrichmentAlarms,
+  enrichmentQueueAge,
+} from './enrichment-alarms.js';
 import { addIngestionAlarms } from './ingestion-alarms.js';
 import type { EnvironmentConfig } from '../types.js';
 
@@ -39,19 +43,20 @@ export interface CloudWatchStackProps extends cdk.StackProps {
   readonly config: EnvironmentConfig;
   readonly apiFunction: lambda.IFunction;
   readonly processorFunction: lambda.IFunction;
-  /** Ledger ingest queue — the Galexie lag alarm reads its doorbell rate. */
+  /** Ledger ingest queue — its doorbell rate and backlog age are on the dashboard. */
   readonly ingestQueue: sqs.IQueue;
   readonly deadLetterQueue: sqs.IQueue;
   /** Type-1 enrichment DLQ (task 0191) — alarmed on depth > 0. */
   readonly enrichmentDlq: sqs.IQueue;
-  /** Type-1 enrichment worker Lambda (task 0191) — error-rate alarm. */
+  /** Type-1 enrichment worker Lambda (task 0191) — errors alarm. */
   readonly enrichmentWorkerFunction: lambda.IFunction;
   /**
-   * Galexie ECS cluster — ephemeral-storage alarm dimensions. Absent with
-   * `ledgerSource: 'public-lake'`, which runs no Galexie (task 0553).
+   * Galexie ECS cluster — dimensions of the memory widget and the protocol
+   * watch. Absent with `ledgerSource: 'public-lake'`, which runs no Galexie
+   * (task 0553).
    */
   readonly galexieCluster?: ecs.ICluster;
-  /** Galexie live-ingest ECS service — ephemeral-storage alarm dimensions. */
+  /** Galexie live-ingest ECS service — the same dimensions. */
   readonly galexieService?: ecs.IBaseService;
   readonly restApi: apigateway.RestApi;
   /**
@@ -293,48 +298,6 @@ export class CloudWatchStack extends cdk.Stack {
     });
 
     // ---------------------
-    // Alarm 2: Ledger Processor error rate
-    // Uses a MathExpression: errors / invocations > threshold.
-    // ---------------------
-    const processorErrors = processorFunction.metricErrors({
-      period: cdk.Duration.minutes(5),
-      statistic: cloudwatch.Stats.SUM,
-    });
-    const processorInvocations = processorFunction.metricInvocations({
-      period: cdk.Duration.minutes(5),
-      statistic: cloudwatch.Stats.SUM,
-    });
-    withActions(
-      new cloudwatch.Alarm(this, 'ProcessorErrorRateAlarm', {
-        alarmName: `${config.envName}-ledger-processor-error-rate`,
-        alarmDescription:
-          'Ledger Processor error rate exceeded threshold - ledgers may be failing to index.',
-        metric: new cloudwatch.MathExpression({
-          expression: 'errors / invocations',
-          usingMetrics: {
-            errors: processorErrors,
-            invocations: processorInvocations,
-          },
-          period: cdk.Duration.minutes(5),
-          label: 'Error Rate',
-        }),
-        threshold: config.processorErrorRateThreshold,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-        evaluationPeriods: 1,
-        // NOT_BREACHING is correct here (task 0455 review): the ratio has
-        // no datapoint when invocations are 0, and 0 invocations is not an
-        // error-RATE problem — it is either a planned pause (must not page)
-        // or a dead input, which is the lag alarm's job (BREACHING there).
-        // Beware what this alarm can NOT see: a total stall never reaches
-        // Lambda `Errors` at all — measured 0 through every lag event of a
-        // 30-day window (0454). Absence coverage is the backlog-age alarm's
-        // job (Alarm 1a), not this alarm's.
-        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-      })
-    );
-
-    // ---------------------
     // Alarm 2b: Indexer ClickHouse write / mTLS init failure (task 0241)
     // Counts the indexer's terminal failure log lines: a CH write that
     // failed AFTER the in-band retry envelope was exhausted, or an
@@ -342,10 +305,10 @@ export class CloudWatchStack extends cdk.Stack {
     // POST-RETRY hard-failure counter — a transient 5xx burst that the
     // retry envelope recovers from emits no matching line and does NOT
     // increment this metric (the per-retry "…hit transient CH error —
-    // retrying" warn is intentionally not matched here). Complements
-    // Alarm 2 (Lambda Errors metric): it pins the failure to the CH
-    // write / mTLS path specifically, where the Errors rate alone
-    // wouldn't tell you which subsystem broke.
+    // retrying" warn is intentionally not matched here). The handler
+    // reports these as batch-item failures inside `Ok`, so Lambda
+    // `Errors` never sees them; the Ledger Processor error-rate alarm
+    // that read it was deleted for that reason (task 0672).
     // ---------------------
     const indexerFailureFilter = new logs.MetricFilter(
       this,
@@ -411,8 +374,8 @@ export class CloudWatchStack extends cdk.Stack {
         // state, and the filter's defaultValue 0 only appears in periods
         // where the Lambda logged anything at all. Fully-missing data
         // means "no invocations", which is a planned pause or a stall —
-        // the backlog-age alarm (Alarm 1a) owns that; BREACHING here
-        // would page on every planned pause.
+        // the stall alarm (Alarm 1c) owns that; BREACHING here would page
+        // on every planned pause.
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       })
     );
@@ -457,80 +420,13 @@ export class CloudWatchStack extends cdk.Stack {
       })
     );
 
-    // ---------------------
-    // Alarm 5b: Type-1 enrichment DLQ depth (task 0191)
-    //
-    // Same zero-tolerance level shape as Alarm 3. What lands here: DB-write
-    // failures during a CH incident (redrive material) and worker
-    // crash/timeout poison pills (reproduction evidence). Dead issuer
-    // domains — historically 100% of this queue's traffic (measured 30
-    // days: 6 keys, ~1000 retries, zero genuine blips) — no longer arrive:
-    // connect-level fetch failures classify permanent and sentinel
-    // immediately (enrichment-shared http_transient.rs, 2026-08-11).
-    // Re-arm answer: fix the cause, then REDRIVE per docs/runbooks/dlq.md.
-    // ---------------------
-    withActions(
-      new cloudwatch.Alarm(this, 'EnrichmentDlqDepthAlarm', {
-        alarmName: `${config.envName}-enrichment-dlq-depth`,
-        alarmDescription:
-          'Enrichment worker DLQ has messages - a DB incident or a poison-pill message (dead-domain fetches sentinel instead of landing here). Runbook: docs/runbooks/dlq.md (inspect, fix cause, then redrive).',
-        metric: new cloudwatch.Metric({
-          namespace: 'AWS/SQS',
-          metricName: 'ApproximateNumberOfMessagesVisible',
-          dimensionsMap: { QueueName: enrichmentDlq.queueName },
-          period: cdk.Duration.minutes(1),
-          statistic: cloudwatch.Stats.MAXIMUM,
-          label: 'Enrichment DLQ depth',
-        }),
-        threshold: 0,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-        evaluationPeriods: 1,
-        // NOT_BREACHING — same idle-empty rationale as Alarm 3.
-        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-      })
-    );
-
-    // ---------------------
-    // Alarm 5c: Type-1 enrichment worker error rate (task 0191)
-    // Mirrors Alarm 2 (ProcessorErrorRateAlarm) but for the worker
-    // Lambda. Uses the same threshold config — both Lambdas have
-    // similar acceptable error rates.
-    // ---------------------
-    const workerErrors = enrichmentWorkerFunction.metricErrors({
-      period: cdk.Duration.minutes(5),
-      statistic: cloudwatch.Stats.SUM,
+    // Alarms 5b-5d: is the enrichment queue worked off?
+    addEnrichmentAlarms(this, {
+      config,
+      enrichmentDlq,
+      enrichmentWorkerFunction,
+      withActions,
     });
-    const workerInvocations = enrichmentWorkerFunction.metricInvocations({
-      period: cdk.Duration.minutes(5),
-      statistic: cloudwatch.Stats.SUM,
-    });
-    withActions(
-      new cloudwatch.Alarm(this, 'EnrichmentWorkerErrorRateAlarm', {
-        alarmName: `${config.envName}-enrichment-worker-error-rate`,
-        alarmDescription:
-          'Enrichment worker Lambda error rate exceeded threshold - DB / network / SEP-1 issues.',
-        metric: new cloudwatch.MathExpression({
-          expression: 'errors / invocations',
-          usingMetrics: {
-            errors: workerErrors,
-            invocations: workerInvocations,
-          },
-          period: cdk.Duration.minutes(5),
-          label: 'Worker Error Rate',
-        }),
-        threshold: config.processorErrorRateThreshold,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-        evaluationPeriods: 1,
-        // NOT_BREACHING is correct here (task 0455 review): no datapoint
-        // means 0 invocations, and for this worker that is a NORMAL
-        // state — the consumer is deliberately gated off in prod until
-        // the 0301 rollout, and even enabled it only runs when the
-        // producer publishes misses. BREACHING would page continuously.
-        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-      })
-    );
 
     // ---------------------
     // Alarm 6: any API Gateway 5xx
@@ -670,18 +566,18 @@ export class CloudWatchStack extends cdk.Stack {
           }),
         ],
         // Row 2: Galexie doorbell rate + last indexed ledger + Processor duration.
-        // The doorbell widget reads the SAME SQS metric as the
-        // `galexie-ingestion-lag` alarm (task 0367 moved the alarm off Lambda
-        // invocations; the widget lagged on the old signal until 0455).
-        // Invocations lie in both directions: one reconcile drains backlog
+        // The doorbell widget shows the producer: one doorbell per S3 object,
+        // the signal the old `galexie-ingestion-lag` alarm read until 0674
+        // replaced it with the stall alarm. Invocations lie in both directions: one reconcile drains backlog
         // for up to 9 min (sparse starts look like a dead producer during a
         // healthy catch-up), and a 5-second retry loop looks busy while
         // nothing persists (the 0454 outage). Doorbells count actual S3
-        // object landings — ~1 per ledger close. 1-min period is finer than
-        // the alarm's 5-min window by intent: same signal, more texture.
-        // The backlog-age widget mirrors the `ingestion-backlog-age` alarm
-        // (same metric, same 1-min MAXIMUM) with the paging threshold drawn
-        // as a horizontal line, and doubles as the reference series the
+        // object landings — ~1 per ledger close.
+        // The backlog-age widget shows the consumer (the old
+        // `ingestion-backlog-age` alarm's metric, unalarmed since 0674: a
+        // throttled doorbell hides for the 660 s visibility timeout and paged
+        // on healthy ingestion). Together the two say which side stalled when
+        // the stall alarm pages. It is also the reference series the
         // sequence widget lacks: healthy is 0-1 s (732 h: median 0, p90 1);
         // flat sequence + climbing age = the consumer stalled, whatever the
         // cause. Known blind spot, covered by the DLQ pair: when failures
@@ -714,34 +610,29 @@ export class CloudWatchStack extends cdk.Stack {
                 label: 'Oldest doorbell age',
               }),
             ],
-            leftAnnotations: [
-              {
-                value: config.ingestionBacklogAgeSeconds,
-                label: 'pages after 3 consecutive min above',
-              },
-            ],
             width: 6,
             height: 6,
           }),
           new cloudwatch.GraphWidget({
             // No RATE companion and no disk-percentage widget beside it, both
             // tried and reverted 2026-08-27 after measuring. A stalled
-            // consumer already pages through `ingestion-backlog-age` (120 s x
-            // 3 min) and is drawn with its threshold line two widgets left, so
-            // a rate series shows the same stall later and without paging.
+            // consumer already pages through the stall alarm and shows in the
+            // backlog-age widget two widgets left, so a rate series shows the
+            // same stall later and without paging.
             // Galexie ephemeral disk sat between 26.5% and 30.5% across 57
-            // days and never passed 40%, so a chart of it is a flat line; its
-            // alarm at 60% is the signal, because what it guards is a catchup
-            // spike, not the steady BucketList underneath.
-            title: 'Last processed ledger sequence',
+            // days and never passed 40%, so a chart of it is a flat line; it
+            // has no alarm since task 0673 (health.md).
+            // The lag, not the last ledger sequence (task 0673): the same
+            // series and statistic `*-ingestion-stall` reads.
+            title: 'Ingestion lag',
             left: [
               new cloudwatch.Metric({
                 namespace: 'SorobanBlockExplorer/Indexer',
-                metricName: 'LastProcessedLedgerSequence',
+                metricName: 'IngestionLagSeconds',
                 dimensionsMap: { Environment: config.envName },
                 period: cdk.Duration.minutes(1),
                 statistic: cloudwatch.Stats.MAXIMUM,
-                label: 'Last indexed ledger',
+                label: 'Ingestion lag (s)',
               }),
             ],
             width: 6,
@@ -832,9 +723,10 @@ export class CloudWatchStack extends cdk.Stack {
           // ratio is unreadable at this worker's traffic (a 1-of-1 window is
           // 100%), and the count is what an operator compares against the DLQ
           // depth beside it — errors climbing while the DLQ stays flat means
-          // the retries are absorbing them.
+          // the retries are absorbing them. The queue's age beside it (5d)
+          // says whether anyone works it at all.
           new cloudwatch.GraphWidget({
-            title: 'Enrichment worker errors',
+            title: 'Enrichment worker errors + oldest message age',
             left: [
               enrichmentWorkerFunction.metricErrors({
                 period: cdk.Duration.minutes(5),
@@ -842,6 +734,7 @@ export class CloudWatchStack extends cdk.Stack {
                 label: 'Errors',
               }),
             ],
+            right: [enrichmentQueueAge(config)],
             width: 6,
             height: 6,
           }),
@@ -875,6 +768,34 @@ export class CloudWatchStack extends cdk.Stack {
             width: 12,
             height: 6,
           }),
+          // Galexie memory, unalarmed by decision (task 0674): from 06-01 to
+          // 12-01 no restart was memory, "> 95% for 3 h" would have paged
+          // once with no outage, and an OOM shows as a stopped export, which
+          // the stall alarm pages for. AWS/ECS, free, and it stays if
+          // Container Insights goes (0673).
+          ...(galexieCluster && galexieService
+            ? [
+                new cloudwatch.GraphWidget({
+                  title: 'Galexie memory (% of the task limit)',
+                  left: [
+                    new cloudwatch.Metric({
+                      namespace: 'AWS/ECS',
+                      metricName: 'MemoryUtilization',
+                      dimensionsMap: {
+                        ClusterName: galexieCluster.clusterName,
+                        ServiceName: galexieService.serviceName,
+                      },
+                      period: cdk.Duration.hours(1),
+                      statistic: cloudwatch.Stats.MAXIMUM,
+                      label: 'Hourly max',
+                    }),
+                  ],
+                  leftYAxis: { min: 0, max: 100 },
+                  width: 12,
+                  height: 6,
+                }),
+              ]
+            : []),
         ],
         // Row 4: API section header
         [

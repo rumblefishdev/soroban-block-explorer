@@ -36,7 +36,7 @@ The ClickHouse mTLS endpoint moved from `ch.sorobanscan.rumblefish.dev` to
 `ch.sorobanscan.com` with no gap: Caddy served both names while the clients
 moved one by one.
 
-## Stan teraz
+## Current state
 
 - Done (2026-11-06), all times UTC:
   - Step 1: soroban-infrastructure#10, `ch.sorobanscan.com` A `168.119.73.161`,

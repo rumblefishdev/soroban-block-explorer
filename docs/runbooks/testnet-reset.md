@@ -54,7 +54,7 @@ must grow.
 
 Not a reset — the RPC tip is close to the last indexed ledger:
 
-- the indexer fails (`testnet-ledger-processor-error-rate`, its logs): testnet
+- the indexer fails (`testnet-indexer-failures` with `cause=parse`, its logs): testnet
   took a protocol upgrade the parser cannot decode yet — bump `stellar-xdr`
   (testnet upgrades weeks before mainnet, so mainnet needs the same bump);
 - the indexer runs clean but finds no next file: the lake is late — wait, the

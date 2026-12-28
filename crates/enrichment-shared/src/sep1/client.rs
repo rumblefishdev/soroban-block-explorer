@@ -8,8 +8,9 @@
 //! 5xx's because of an enrichment failure.
 //!
 //! Cache: `moka::future::Cache` with a 24 h TTL and 1024-entry capacity; warm
-//! only within a single Lambda container, lost on cold start. The future
-//! variant lets us collapse concurrent cold-cache misses for the same
+//! only within a single Lambda container, lost on cold start. A process that
+//! outlives a container picks a shorter TTL ([`Sep1Fetcher::with_cache_ttl`]).
+//! The future variant lets us collapse concurrent cold-cache misses for the same
 //! `home_domain` onto a single in-flight HTTP fetch via `try_get_with`.
 //!
 //! Built-in SSRF guards (best-effort, not airtight):
@@ -84,6 +85,11 @@ pub struct Sep1Fetcher {
 impl Sep1Fetcher {
     /// Construct a fetcher with the production HTTP / cache configuration.
     pub fn new() -> Result<Self, reqwest::Error> {
+        Self::with_cache_ttl(CACHE_TTL)
+    }
+
+    /// As [`Self::new`], but a fetched file is reused for `ttl` only.
+    pub fn with_cache_ttl(ttl: Duration) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
@@ -97,7 +103,7 @@ impl Sep1Fetcher {
             .user_agent(USER_AGENT)
             .build()?;
         let cache = FutureCache::builder()
-            .time_to_live(CACHE_TTL)
+            .time_to_live(ttl)
             .max_capacity(CACHE_CAPACITY)
             .build();
         Ok(Self { client, cache })
@@ -145,9 +151,7 @@ async fn fetch_uncached(client: &reqwest::Client, host: &str) -> Result<Sep1Toml
     // A 3xx here is a redirect `same_etld1_redirect_policy` refused to follow
     // (off the registrable domain, an unsafe / `http` target, or over the
     // MAX_REDIRECTS budget): reqwest returns the redirection response instead
-    // of following it. Surface it distinctly (permanent → sentinel) — do NOT
-    // fall through to `error_for_status`, which returns `Ok` for 3xx and would
-    // panic the `expect_err` below.
+    // of following it. Surface it distinctly (permanent → sentinel).
     if status.is_redirection() {
         let location = resp
             .headers()
@@ -161,21 +165,26 @@ async fn fetch_uncached(client: &reqwest::Client, host: &str) -> Result<Sep1Toml
         });
     }
     if !status.is_success() {
-        // Only 4xx/5xx reach here (2xx filtered by `is_success`, 3xx handled
-        // above, 1xx consumed by hyper), and `error_for_status` always maps
-        // those to `Err`.
-        let err = resp
-            .error_for_status()
-            .expect_err("status is 4xx/5xx (2xx and 3xx handled above)");
-        return Err(Sep1Error::Http {
-            host: host.to_owned(),
-            source: err,
-        });
+        return Err(non_success_error(resp, host));
     }
 
     let bytes = capped_body(resp, host).await?;
     let text = std::str::from_utf8(&bytes).map_err(|_| Sep1Error::NonUtf8Body)?;
     toml::from_str::<Sep1TomlParsed>(text).map_err(|source| Sep1Error::MalformedToml { source })
+}
+
+/// Map a response that is neither 2xx nor 3xx to an error. `error_for_status`
+/// flags 4xx and 5xx only, while the issuer's host may answer any number: 101,
+/// 600 and 999 reach this too.
+fn non_success_error(resp: reqwest::Response, host: &str) -> Sep1Error {
+    let host = host.to_owned();
+    match resp.error_for_status() {
+        Err(source) => Sep1Error::Http { host, source },
+        Ok(resp) => Sep1Error::HttpStatus {
+            host,
+            status: resp.status().as_u16(),
+        },
+    }
 }
 
 /// RFC 1035-style hostname check + IP-literal rejection.

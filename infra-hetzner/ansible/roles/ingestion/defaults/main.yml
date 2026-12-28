@@ -1,0 +1,27 @@
+---
+# The ingestion services on ch-prod-01: the explorer's (tasks 0692, 0694,
+# 0695) and stellar-prices-api's ledger processor (0694, its 0367).
+# Set in inventory.ini, for each service <s> (indexer, enrichment), from the
+# outputs of its CDK stack (Explorer-production-IndexerBox, -EnrichmentBox):
+#   <s>_box_trust_anchor_arn, <s>_box_profile_arn, <s>_box_role_arn
+
+# false: install everything but never start the container. It does not stop a
+# running one: with one running, the run stops before it changes the box.
+indexer_box_running: false
+enrichment_box_running: false
+prices_box_running: false
+# The Lambdas that must not consume while the container of the same name runs.
+indexer_box_lambda: production-soroban-explorer-indexer
+prices_box_lambda: prices-production-ledger-processor
+
+# For tasks/service.yml. service_name is also the Compose service.
+# A certificate of its own for each service, never another's: each container
+# mounts its own key, and the CN is what keeps each from taking another's role.
+service_cn: '{{ service_name }}-box-production'
+# The CA checkout's out/<CN>: the CSR lands here, the signed <CN>.<date>.crt
+# is read from here (the issuance record, git-ignored).
+service_cert_src: '{{ playbook_dir }}/../ca/out/{{ service_cn }}'
+# For the service's container to mount read-only: the client certificate and
+# key, and aws-config, whose credential_process signs with them.
+service_etc: '/etc/{{ service_name }}-box'
+service_region: eu-central-1

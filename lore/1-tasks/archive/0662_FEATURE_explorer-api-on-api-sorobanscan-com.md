@@ -42,7 +42,7 @@ Serve the explorer API at `api.sorobanscan.com` (production) and
 zone. The old `api-*sorobanscan.rumblefishdev.com` hosts keep serving until
 0664 turns them into redirects.
 
-## Stan teraz
+## Current state
 
 - Done (2026-11-04): Steps 1 and 2 on both networks. `api.sorobanscan.com`
   (`production-2026.11.04-3-ApiGateway`) and `api-testnet.sorobanscan.com`

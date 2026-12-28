@@ -33,7 +33,7 @@ import { DisclosureRow } from '../detail/DisclosureRow.js';
 import { countHidden, displayText, revealHidden } from './hiddenCharacters.js';
 
 import type { CodeLanguage } from './CodeHighlight.js';
-import type { VerifiedSourceFile } from '@rumblefish/api-types';
+import type { SourceFile } from './sourceArchive.js';
 import type { Theme } from '@mui/material/styles';
 
 // Prism (and its grammars) load in their own chunk, as on the Decompilation tab.
@@ -55,6 +55,19 @@ export function languageOf(path: string): CodeLanguage {
   if (path.endsWith('.json')) return 'json';
   if (path.endsWith('.md')) return 'markdown';
   if (path.endsWith('Makefile')) return 'makefile';
+  if (path.endsWith('.go')) return 'go';
+  if (path.endsWith('.ts') || path.endsWith('.mts')) return 'typescript';
+  if (path.endsWith('.tsx')) return 'tsx';
+  if (/\.[cm]?js$/.test(path)) return 'javascript';
+  if (/\.ya?ml$/.test(path)) return 'yaml';
+  if (path.endsWith('.sql')) return 'sql';
+  if (path.endsWith('.py')) return 'python';
+  if (path.endsWith('.sol')) return 'solidity';
+  if (/\.(svg|html|xml)$/.test(path)) return 'markup';
+  if (path.endsWith('.css')) return 'css';
+  if (path.endsWith('Dockerfile')) return 'docker';
+  // No shell: after "$(cd "$(dirname "$0")" && pwd)", common in scripts, Prism
+  // takes code for strings and strings for code to the end of the file.
   return 'none';
 }
 
@@ -62,11 +75,11 @@ type Node = {
   name: string;
   path: string;
   children: Node[];
-  file?: VerifiedSourceFile;
+  file?: SourceFile;
 };
 
 /** Folders first, then files, each alphabetical. */
-export function buildTree(files: VerifiedSourceFile[]): Node {
+export function buildTree(files: SourceFile[]): Node {
   const root: Node = { name: '', path: '', children: [] };
   for (const f of files) {
     const parts = f.path.split('/');
@@ -96,21 +109,17 @@ function sortTree(node: Node) {
   for (const child of node.children) sortTree(child);
 }
 
-/** The file to open first: the built package's `src/lib.rs` (one archive
- *  can hold several contracts), then any `src/lib.rs`, any `.rs`, the first. */
+/** The file to open first: the built package's (one archive can hold
+ *  several contracts), then any `src/lib.rs`, any `.rs`, the first. */
 export function defaultFile(
-  files: VerifiedSourceFile[],
-  manifestPath: string | null | undefined
-): VerifiedSourceFile | undefined {
-  // Matched at a folder boundary: `token/` must not match `wrapped-token/`.
-  const under = (path: string, tail: string) =>
-    path === tail || path.endsWith(`/${tail}`);
-  const dir = manifestPath?.replace(/\/?Cargo\.toml$/, '');
-  if (dir) {
-    const built = files.find((f) => under(f.path, `${dir}/src/lib.rs`));
-    if (built) return built;
-  }
-  const lib = files.find((f) => under(f.path, 'src/lib.rs'));
+  files: SourceFile[],
+  built: SourceFile | undefined
+): SourceFile | undefined {
+  if (built) return built;
+  // Matched at a folder boundary: `src/lib.rs` must not match `xsrc/lib.rs`.
+  const lib = files.find(
+    (f) => f.path === 'src/lib.rs' || f.path.endsWith('/src/lib.rs')
+  );
   if (lib) return lib;
   const rust = files.find((f) => f.path.endsWith('.rs'));
   if (rust) return rust;
@@ -327,19 +336,17 @@ function TreeRow({
  */
 export function SourceBrowser({
   files,
-  manifestPath,
+  built,
 }: {
-  files: VerifiedSourceFile[];
-  manifestPath: string | null | undefined;
+  files: SourceFile[];
+  /** The built package's file; unset when it is not known. */
+  built: SourceFile | undefined;
 }) {
   const [params, setParams] = useSearchParams();
-  const first = useMemo(
-    () => defaultFile(files, manifestPath),
-    [files, manifestPath]
-  );
+  const first = useMemo(() => defaultFile(files, built), [files, built]);
   const file = files.find((f) => f.path === params.get('file')) ?? first;
   const [filter, setFilter] = useState('');
-  const codeRef = useRef<HTMLDivElement>(null);
+  const browserRef = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   // Roving tabindex: the open file is the tree's one tab stop. When the
   // filter or a closed folder hides it, the first visible row takes over, so
@@ -386,10 +393,14 @@ export function SourceBrowser({
       { replace: true }
     );
     // On a phone the tree sits above the code: fold it away and bring the
-    // code into view.
+    // code into view. The scroll goes to the "Files (N)" row, because the
+    // code itself still moves up while the tree folds.
     if (belowMd) {
       setFilesOpen(false);
-      codeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      browserRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
     }
   };
 
@@ -404,9 +415,12 @@ export function SourceBrowser({
 
   return (
     <Stack
+      ref={browserRef}
       direction={{ xs: 'column', md: 'row' }}
       spacing={1.5}
       alignItems="stretch"
+      // The sticky navigation bars cover the top 148 px below `md`.
+      sx={{ scrollMarginTop: 160 }}
     >
       {belowMd && (
         <DisclosureRow
@@ -469,7 +483,7 @@ export function SourceBrowser({
           </Box>
         </Box>
       </Collapse>
-      <Stack ref={codeRef} sx={{ flexGrow: 1, minWidth: 0 }}>
+      <Stack sx={{ flexGrow: 1, minWidth: 0 }}>
         <Typography
           variant="bodyXsMedium"
           sx={(theme) => ({

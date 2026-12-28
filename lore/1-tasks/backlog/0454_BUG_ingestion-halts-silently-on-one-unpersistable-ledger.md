@@ -233,7 +233,7 @@ The signal that did track the outage perfectly was
 6. **Consider a quarantine path** for a ledger that fails N times, so one bad
    ledger degrades instead of halting. Design decision, not obviously worth it —
    record the reasoning either way.
-7. **Repair `indexer-ch-write-failures`** and stop it drifting again: match on a
+7. **Repair `indexer-ch-write-failures`** (now `<env>-indexer-failures`, task 0672) and stop it drifting again: match on a
    stable field rather than prose (a dedicated `event` / error-kind field), and
    add a check that every string an alarm filters on still exists in the code.
    The generic version of that check belongs to the umbrella task [[0455]].
@@ -248,7 +248,7 @@ The signal that did track the outage perfectly was
       stall, not by reading the config
 - [ ] A failing reconcile is visible in a metric an alarm can watch
 - [ ] Retry is bounded and exhaustion is alarmed
-- [ ] `indexer-ch-write-failures` fires on a forced write failure — verified by
+- [ ] `<env>-indexer-failures` (was `indexer-ch-write-failures`) fires on a forced write failure — verified by
       forcing one, not by reading the filter
 - [ ] Quarantine decision recorded (implemented, or declined with reason)
 - [ ] **Docs updated** — `docs/runbooks/**` gains an "ingestion stalled" entry:

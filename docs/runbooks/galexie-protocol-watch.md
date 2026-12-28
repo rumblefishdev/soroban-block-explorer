@@ -63,11 +63,19 @@ deploying early is safe.
 3. Deploy with the Galexie recipe in
    [`docs/deployment.md`](../deployment.md#galexie-live-ingestion--ingestion-stack)
    — mirror to ECR, pin the **ECR** digest, deploy the Ingestion stack.
+   **Since 2026-12-10 the live Galexie runs on ch-prod-01** (task 0687); the
+   ECS service is at `desiredCount 0` and only keeps the task definition the
+   watch reads. Bump both: the ECS digest as above (so the watch sees it), and
+   the same digest in `docker-compose.galexie.yml` (`galexie-box.test.ts`
+   fails while they differ), then `ansible-playbook site.yml --tags galexie`
+   with the inventory's Galexie block from `inventory.ini.example`:
+   `galexie_box_running=true` is what recreates the container. The first file
+   follows in under a minute to ~20 min.
 4. Invoke the function (above): it logs `OK:`. The alarm clears when its
    6-hour period ends, within 6 h.
 
 If the vote has already happened, Galexie has stopped at the vote ledger and
-`galexie-ingestion-lag` has paged too. Same deploy, now as an incident — then
+`production-ingestion-stall` has paged too. Same deploy, now as an incident — then
 check that no ledgers are missing (the continuity query in
 [`health.md`](health.md)).
 
@@ -110,6 +118,12 @@ Steps:
    before mainnet. Then mainnet's Compute stack, before the vote
    ([`docs/deployment.md`](../deployment.md)). The deploy sets the indexer's
    `STELLAR_XDR_MAJOR`; invoke the function and it logs `OK:`.
+5. **With `indexerBox.live: true`** (`infra/envs/production.json`) that `OK:`
+   is about the Lambda, which is off: the indexer is a container on
+   ch-prod-01 and still runs the old image. Before the vote, put the release's
+   image digest in `docker-compose.ingestion.yml` and run `--tags ingestion`
+   ([Indexer on the box](../../infra-hetzner/README.md#indexer-on-the-box-task-0694),
+   "A new version").
 
 ## cannot determine / cannot read — the watch could not check
 

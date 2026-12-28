@@ -1,3 +1,4 @@
+import { boxRoleErrors, type BoxRoleConfig } from './box-roles.js';
 import { x402Errors, type X402Config } from './x402.js';
 
 /**
@@ -46,7 +47,13 @@ export interface EnvironmentConfig {
   readonly galexieCpu: number;
   /** Fargate memory in MiB for Galexie tasks. Must be compatible with CPU — see https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-cpu-memory-error.html */
   readonly galexieMemory: number;
-  /** Ephemeral storage in GiB (21–200). Captive Core needs local disk for ledger catchup. */
+  /**
+   * Ephemeral storage in GiB (21–200). Captive Core needs local disk for ledger
+   * catchup. Production has 100: 30 filled during a catchup in 2026-07 (task
+   * 0286). No alarm warns before it fills (task 0673): a full disk stops the
+   * export and `ingestion-stall` pages, but ECS does not replace the task as it
+   * does after an OOM, so the fix is raising this and deploying (health.md).
+   */
   readonly galexieEphemeralStorage: number;
   /** Desired count for the Galexie live service (typically 1 — single writer). */
   readonly galexieDesiredCount: number;
@@ -76,10 +83,10 @@ export interface EnvironmentConfig {
   readonly publicArchivePrefix?: string;
   /**
    * Base URL of the source-verification Query API (task 0639), e.g.
-   * `https://staging.sv.blocksmith.co/api/query/v1`. The API Lambda receives
+   * `https://sv.blocksmith.co/api/query/v1`. The API Lambda receives
    * it as `SOURCE_VERIFICATION_API_URL`. Unset: the network has no verifier
-   * service: `/verification` answers `unavailable`, `/verified-source` 404,
-   * and the page shows no Verified Code tab.
+   * service: `/verification` answers `unavailable` and the page shows no
+   * Verified Code tab.
    */
   readonly sourceVerificationApiUrl?: string;
   /**
@@ -101,6 +108,12 @@ export interface EnvironmentConfig {
   readonly galexieImageTag: string;
   /** Whether to create the backfill task definition. Not every environment needs backfill. */
   readonly galexieBackfillEnabled: boolean;
+  /** Galexie on ch-prod-01 (task 0687): its role. Unset = no stack. */
+  readonly galexieBox?: BoxRoleConfig;
+  /** The indexer's `serve` on ch-prod-01 (task 0692). Unset = no stack. */
+  readonly indexerBox?: BoxRoleConfig;
+  /** The enrichment worker's `serve` on ch-prod-01 (task 0695). Unset = no stack. */
+  readonly enrichmentBox?: BoxRoleConfig;
 
   // API Gateway (consumed by ApiGatewayStack)
 
@@ -398,37 +411,6 @@ export interface EnvironmentConfig {
   // Observability — CloudWatch alarms (consumed by CloudWatchStack)
 
   /**
-   * Length of the rolling window (in minutes) over which the Galexie lag alarm
-   * sums Ledger Processor invocations. Alarm fires when the sum is 0 — i.e.,
-   * no invocation started in the last N minutes. Must exceed the worst-case
-   * single-invocation runtime so a long-running batch does not trigger a
-   * false positive (current cap = `indexerLambdaTimeout` ≈ 10 min).
-   */
-  readonly galexieLagMinutes: number;
-  /** Error rate threshold (>0.0–1.0) for the Ledger Processor error-rate alarm. */
-  readonly processorErrorRateThreshold: number;
-  /**
-   * Age (seconds) of the oldest queued ledger doorbell above which the
-   * ingest-backlog alarm pages. A bare threshold on purpose: a planned
-   * indexer pause pages once, knowingly — see the `IngestBacklogAgeAlarm`
-   * comment and ADR 0054 for why the pause/failure discriminator was
-   * withdrawn.
-   *
-   * Derived from the measured distribution (732 h to 2026-08-04): hourly max
-   * age is bimodal — median 0 s, p90 1 s, and every hour above 60 s is the
-   * same set as above 600 s (known incidents + declared pauses). Any value in
-   * that band costs the same false-page count; 120 s buys the earliest
-   * detection (the 2026-07-29 outage pages 11 minutes earlier than at 600 s).
-   */
-  readonly ingestionBacklogAgeSeconds: number;
-  /**
-   * Ephemeral-storage utilization % threshold for the Galexie captive-core
-   * disk alarm. Baseline is ~30% (captive-core's BucketList = current ledger
-   * state); 60 gives long lead time to plan a disk bump before a merge/catchup
-   * spike hits the "No space left on device" ceiling (incident 2026-07-01/02).
-   */
-  readonly galexieEphemeralUtilizationThreshold: number;
-  /**
    * Minimum total impact (USD) a cost anomaly must reach before Cost Anomaly
    * Detection notifies the alarm topic (task 0449/0455). The account's
    * baseline is a few USD/day, so single-digit USD of unexplained daily
@@ -600,23 +582,6 @@ export function validateConfig(config: EnvironmentConfig): void {
   }
 
   if (
-    !Number.isInteger(config.galexieLagMinutes) ||
-    config.galexieLagMinutes < 1 ||
-    config.galexieLagMinutes > 100
-  ) {
-    errors.push(
-      `galexieLagMinutes must be an integer between 1 and 100, got: ${config.galexieLagMinutes}`
-    );
-  }
-  if (
-    config.processorErrorRateThreshold <= 0 ||
-    config.processorErrorRateThreshold > 1
-  ) {
-    errors.push(
-      `processorErrorRateThreshold must be > 0 and <= 1, got: ${config.processorErrorRateThreshold}`
-    );
-  }
-  if (
     !(config.costAnomalyAlertThresholdUsd > 0) ||
     config.costAnomalyAlertThresholdUsd > 1000
   ) {
@@ -624,26 +589,6 @@ export function validateConfig(config: EnvironmentConfig): void {
       `costAnomalyAlertThresholdUsd must be > 0 and <= 1000 USD, got: ${config.costAnomalyAlertThresholdUsd}`
     );
   }
-  // Upper bound guards against a threshold so high the alarm can never fire:
-  // the worst stall on record peaked at 1421 s.
-  if (
-    !Number.isInteger(config.ingestionBacklogAgeSeconds) ||
-    config.ingestionBacklogAgeSeconds < 60 ||
-    config.ingestionBacklogAgeSeconds > 1200
-  ) {
-    errors.push(
-      `ingestionBacklogAgeSeconds must be an integer between 60 and 1200, got: ${config.ingestionBacklogAgeSeconds}`
-    );
-  }
-  if (
-    config.galexieEphemeralUtilizationThreshold <= 0 ||
-    config.galexieEphemeralUtilizationThreshold > 100
-  ) {
-    errors.push(
-      `galexieEphemeralUtilizationThreshold must be between 0 and 100, got: ${config.galexieEphemeralUtilizationThreshold}`
-    );
-  }
-
   // Hetzner ClickHouse endpoint — per-env.
   if (!config.chDomainName) {
     errors.push(`chDomainName missing`);
@@ -680,6 +625,7 @@ export function validateConfig(config: EnvironmentConfig): void {
   if (config.pricesPortalOnLegacyHost && !config.legacyDomainName) {
     errors.push(`pricesPortalOnLegacyHost needs legacyDomainName.`);
   }
+  errors.push(...boxRoleErrors(config));
   if (config.apiHub) {
     const hub = config.apiHub;
     // An SSM parameter's full name. A host or a URL here is the value the

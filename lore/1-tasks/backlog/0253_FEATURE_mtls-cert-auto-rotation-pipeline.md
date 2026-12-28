@@ -46,8 +46,8 @@ Task 0239 (AWS-side cutover) wired per-service mTLS into the CDK app:
   (proxy-trust per task 0240).
 
 Cert issuance today is **manual**, via `infra-hetzner/ca/issue-client-cert.sh`
-on the operator's Linux laptop (CA key sourced from password manager onto
-`/dev/shm`). Each cert is valid 365 days.
+on the operator's Linux laptop (CA key fetched from AWS Secrets Manager,
+`soroban/production/ca/key`, onto `/dev/shm`). Each cert is valid 365 days.
 
 **The deadline.** First production certs are issued at task 0239 deploy
 time. Roughly 11 months later, the **first** cert in the set will hit

@@ -41,7 +41,7 @@ Before any host moves, the new zone needs certificates, the explorer API's edge
 rules and the Turnstile hostnames. Without the `X-Edge-Secret` Transform Rule
 the API answers `403` behind its new host.
 
-## Stan teraz
+## Current state
 
 - Done: Step 1. Both certificates `ISSUED` 2026-11-04, validated through
   soroban-infrastructure#5's record: us-east-1 `0bcafe74-2ec1-4624-8277-5a51112da65a`,

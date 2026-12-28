@@ -5,11 +5,22 @@ import { useMemo, useState } from 'react';
 
 import 'prismjs/components/prism-rust';
 import 'prismjs/components/prism-wasm';
-// The files of a verified source archive (task 0639): a Cargo project.
+// The files of a verified source archive (task 0639): a Cargo project, often
+// with the clients, services and sites of its repository (task 0697). Prism
+// itself brings javascript, css and markup; tsx needs jsx and typescript first.
 import 'prismjs/components/prism-toml';
 import 'prismjs/components/prism-json';
 import 'prismjs/components/prism-markdown';
 import 'prismjs/components/prism-makefile';
+import 'prismjs/components/prism-go';
+import 'prismjs/components/prism-typescript';
+import 'prismjs/components/prism-jsx';
+import 'prismjs/components/prism-tsx';
+import 'prismjs/components/prism-yaml';
+import 'prismjs/components/prism-sql';
+import 'prismjs/components/prism-python';
+import 'prismjs/components/prism-solidity';
+import 'prismjs/components/prism-docker';
 
 import { displayText } from './hiddenCharacters.js';
 
@@ -57,13 +68,18 @@ const tokenSx = (theme: Theme) => {
       color: theme.palette.text.tertiary,
       fontStyle: 'italic',
     },
-    '& .token.keyword': { color: keyword },
-    '& .token.string, & .token.char, & .token.number, & .token.boolean': {
-      color: theme.palette.text.success,
+    // A markup tag token holds the whole tag; the one inside it is its name.
+    '& .token.keyword, & .token.tag .token.tag, & .token.selector': {
+      color: keyword,
     },
-    '& .token.class-name, & .token.type-definition, & .token.namespace': {
-      color: theme.palette.blue[600],
-    },
+    '& .token.string, & .token.char, & .token.number, & .token.boolean, & .token.attr-value':
+      {
+        color: theme.palette.text.success,
+      },
+    '& .token.class-name, & .token.type-definition, & .token.namespace, & .token.builtin':
+      {
+        color: theme.palette.blue[600],
+      },
     '& .token.macro, & .token.macro .token.function': {
       color: theme.palette.warning.main,
     },
@@ -83,6 +99,17 @@ export type CodeLanguage =
   | 'json'
   | 'markdown'
   | 'makefile'
+  | 'go'
+  | 'typescript'
+  | 'tsx'
+  | 'javascript'
+  | 'yaml'
+  | 'sql'
+  | 'python'
+  | 'solidity'
+  | 'markup'
+  | 'css'
+  | 'docker'
   | 'none';
 
 /**

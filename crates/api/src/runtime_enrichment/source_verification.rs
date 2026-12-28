@@ -4,12 +4,12 @@
 //! in a pinned container and compares its hash with the code on chain. The
 //! aggregator's Query API (`GET {base}/wasms/{wasm_hash}`) collects the
 //! results of several verifiers per Wasm hash. This module reads that answer
-//! and reduces it to one [`VerificationStatus`]; [`archive`] downloads and
-//! unpacks the published source.
+//! and reduces it to one [`VerificationStatus`]; [`archive`] chooses
+//! the published source archive the page may download.
 //!
 //! Configuration, not code: the client exists only when
-//! `SOURCE_VERIFICATION_API_URL` is set (testnet today — the service runs on
-//! a staging host). Nothing is stored; responses are cacheable by header.
+//! `SOURCE_VERIFICATION_API_URL` is set (both networks read the same
+//! service). Nothing is stored; responses are cacheable by header.
 //! Every failure is an error the handler reports; an unknown per-verifier
 //! `status` is logged and counts as neither verified nor mismatched.
 
@@ -21,11 +21,8 @@ use serde::{Deserialize, Serialize};
 
 /// The Query API answered 511 of 511 calls within 2.9 s, median 1.2 s
 /// (measured from Europe, 2026-10-14); 5 s leaves room for a slow day.
-/// Archives come from a CDN (largest 376 KB in under 0.2 s); 10 s covers the
-/// 10 MB cap.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const AGGREGATE_TIMEOUT: Duration = Duration::from_secs(5);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One aggregate is ~3 KB (measured); 1 MB means a broken or hostile answer.
 const MAX_AGGREGATE_BYTES: usize = 1024 * 1024;
@@ -33,7 +30,7 @@ const MAX_AGGREGATE_BYTES: usize = 1024 * 1024;
 const USER_AGENT: &str = concat!("soroban-block-explorer/", env!("CARGO_PKG_VERSION"));
 
 /// Env var naming the Query API base, e.g.
-/// `https://staging.sv.blocksmith.co/api/query/v1`.
+/// `https://sv.blocksmith.co/api/query/v1`.
 pub const API_URL_ENV: &str = "SOURCE_VERIFICATION_API_URL";
 
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +51,7 @@ pub enum VerificationError {
 
 /// Read a response body, refusing it once it passes `max` bytes — before
 /// buffering the rest.
-pub(crate) async fn read_capped(
+async fn read_capped(
     mut resp: reqwest::Response,
     max: usize,
 ) -> Result<Vec<u8>, VerificationError> {
@@ -272,9 +269,9 @@ fn fetcher_from_setting(value: &str) -> Result<Option<SourceVerificationFetcher>
 pub fn new_fetcher(base_url: &str) -> Result<SourceVerificationFetcher, reqwest::Error> {
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        // The archive host is checked before each download; a redirect
-        // would move the request past that check.
+        .timeout(AGGREGATE_TIMEOUT)
+        // The Query API's address is our configuration; an answer that
+        // points elsewhere is an error.
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(USER_AGENT)
         .build()?;
@@ -291,7 +288,7 @@ pub async fn fetch_aggregate(
     wasm_hash_hex: &str,
 ) -> Result<Aggregate, VerificationError> {
     let url = format!("{}/wasms/{wasm_hash_hex}", f.base_url);
-    let resp = f.client.get(&url).timeout(AGGREGATE_TIMEOUT).send().await?;
+    let resp = f.client.get(&url).send().await?;
     if !resp.status().is_success() {
         return Err(VerificationError::Status(resp.status().as_u16()));
     }

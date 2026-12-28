@@ -1,0 +1,12 @@
+# Managed by Ansible (role galexie, task 0687). Galexie's AWS config,
+# mounted read-only into the container as AWS_CONFIG_FILE.
+#
+# credential_process, not a credentials file a host unit rewrites: the
+# SDK reads a credentials file once and never learns when it expires, so
+# the first Galexie outlived its 12 h session and exited on ExpiredToken
+# (2026-12-11 02:20 UTC, ~16 min without ledgers). The SDK runs the
+# command again when the Expiration it reported passes; the command
+# (templates/galexie-credential-process.j2) reports it 5 min early. The
+# SDK reads this file only at start, the command at every refresh.
+[default]
+credential_process = {{ galexie_box_etc }}/credential-process

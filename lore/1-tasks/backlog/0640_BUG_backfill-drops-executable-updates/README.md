@@ -39,7 +39,7 @@ backfill after that deletion, so 18,136 contracts show the code they were
 deployed with. The same happens to any upgrade inside a range `run` re-ingests
 on mainnet (a restore gap, `docs/backups.md`) and on every testnet reset.
 
-## Stan teraz
+## Current state
 
 - Done: repair run on testnet 2026-10-14 (18,136 rows). Afterwards the stored
   executable matches the chain for all 19,287 upgraded contracts.

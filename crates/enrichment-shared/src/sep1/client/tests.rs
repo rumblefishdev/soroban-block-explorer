@@ -1,10 +1,54 @@
-//! Unit tests for `validate_host`. The full HTTP path (`fetch_uncached`,
-//! `capped_body`, error mapping, cache wrap) is intentionally not covered
-//! by automated tests in-tree — see task 0188 §"Out of Scope" for the
-//! rationale. A real-issuer smoke test against e.g. `ultrastellar.com`
-//! is deferred to a follow-up.
+//! Unit tests for `validate_host`, the redirect rule, the status mapping and
+//! the cache age. The full HTTP path (`fetch_uncached`, `capped_body`) is
+//! intentionally not covered by automated tests in-tree — see task 0188
+//! §"Out of Scope" for the rationale. A real-issuer smoke test against e.g.
+//! `ultrastellar.com` is deferred to a follow-up.
 
 use super::*;
+use crate::enrich_and_persist::sep1_assets::is_transient;
+
+async fn answered(status: u16) -> reqwest::Response {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(status))
+        .mount(&server)
+        .await;
+    reqwest::get(server.uri()).await.expect("mock must answer")
+}
+
+/// The issuer's host picks the status. One outside 4xx/5xx used to panic,
+/// which ends `serve` (task 0695).
+#[tokio::test]
+async fn a_status_outside_the_known_range_is_a_permanent_error() {
+    for status in [600, 999] {
+        let err = non_success_error(answered(status).await, "issuer.example");
+        assert!(
+            matches!(&err, Sep1Error::HttpStatus { status: s, .. } if *s == status),
+            "{status}: {err:?}"
+        );
+        assert!(!is_transient(&err));
+    }
+}
+
+#[tokio::test]
+async fn a_4xx_stays_permanent_and_a_5xx_transient() {
+    for (status, transient) in [(404, false), (429, true), (503, true)] {
+        let err = non_success_error(answered(status).await, "issuer.example");
+        assert!(matches!(err, Sep1Error::Http { .. }), "{status}: {err:?}");
+        assert_eq!(is_transient(&err), transient, "{status}");
+    }
+}
+
+#[test]
+fn the_cache_age_is_the_callers() {
+    let age = |f: Sep1Fetcher| f.cache.policy().time_to_live();
+    let minute = Duration::from_secs(60);
+    assert_eq!(age(Sep1Fetcher::new().unwrap()), Some(CACHE_TTL));
+    assert_eq!(
+        age(Sep1Fetcher::with_cache_ttl(minute).unwrap()),
+        Some(minute)
+    );
+}
 
 #[test]
 fn validate_host_accepts_normal_dns_names() {

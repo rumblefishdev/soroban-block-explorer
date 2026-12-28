@@ -9,22 +9,31 @@
 
   ## Sizing rationale
 
-  Total RAM:        128 GiB
-  Reserved for OS:   ~16 GiB  (kernel, fs cache, Borg, fail2ban)
-  Reserved for proxy: ~4 GiB   (Caddy + sidecar)
-  Available for CH: ~108 GiB
+  Container limits (`mem_limit`) on the box, task 0687 (2026-12-15):
 
-  `max_server_memory_usage` is set to 100 GiB (≈ 78% of total RAM)
-  as a hard ceiling — comfortably below the available envelope, so
-  the OOM killer is not reachable from steady-state CH activity.
+  Usable RAM:         125.7 GiB
+  ClickHouse:            92 GiB  (docker-compose.prod.yml)
+  Galexie:               16 GiB  (docker-compose.galexie.yml)
+  stellar-x402:        ~3.4 GiB  (its 9 containers' limits, 2026-12-15;
+                                  ~2.5–3 GiB more with its mainnet, ADR 0016)
+  Caddy:               0.25 GiB
+  Sum with x402's mainnet: ~114.7 GiB
+  Left for the host:    ~11 GiB  (kernel, dockerd, Borg, fail2ban; outside
+                                  containers ~3 GiB was in use, 2026-12-15)
+
+  `max_server_memory_usage` is set to 85 GiB (was 100 GiB until task 0687)
+  as a hard ceiling, 7 GiB under the container's `mem_limit: 92g` (it was
+  100 under 108), so the OOM killer is not reachable from steady-state CH
+  activity. Measured use is far below: anonymous memory 2.7 GiB on
+  2026-12-15; the rest of the cgroup's ~97 GiB was page cache.
 
   ## Why `max_server_memory_usage_to_ram_ratio` is pinned to 1.0
 
   CH applies the smaller of the absolute byte value and the
   ratio × detected-RAM (or cgroup limit, where applicable).
-  Default ratio is 0.9. With the Compose-side `mem_limit: 108g`,
-  the default cap would compute as 0.9 × 108 ≈ 97 GiB and silently
-  pre-empt the intended 100 GiB absolute. Pinning the ratio to
+  Default ratio is 0.9. With the Compose-side `mem_limit: 92g`,
+  the default cap would compute as 0.9 × 92 ≈ 83 GiB and silently
+  pre-empt the intended 85 GiB absolute. Pinning the ratio to
   1.0 makes the absolute byte value the single binding constraint
   regardless of the cgroup limit.
 
@@ -66,7 +75,10 @@
          Ratio pinned to 1.0 so the absolute cap is binding and
          not silently reduced by the default 0.9 ratio × cgroup
          limit. See the docstring above for the derivation. -->
-    <max_server_memory_usage>107374182400</max_server_memory_usage> <!-- 100 GiB -->
+    <!-- 85 GiB since task 0687: Galexie (16 GiB cap) and x402 share the box.
+         Measured use is far below (resident max 9.4 GiB over 29 days,
+         2026-12-09). Reloaded live, no restart (0687, step 5). -->
+    <max_server_memory_usage>91268055040</max_server_memory_usage> <!-- 85 GiB -->
     <max_server_memory_usage_to_ram_ratio>1</max_server_memory_usage_to_ram_ratio>
 
     <!-- Read-side caches sized for OLAP reuse. -->

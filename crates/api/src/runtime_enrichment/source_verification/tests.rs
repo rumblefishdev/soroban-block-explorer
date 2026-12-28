@@ -252,27 +252,16 @@ fn report_url_is_the_entry_typed_report() {
 
 #[tokio::test]
 async fn the_client_does_not_follow_redirects() {
-    // The archive host is checked before the download; a redirect would
-    // take the request past that check.
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/sources/a.zip"))
         .respond_with(
-            ResponseTemplate::new(302).insert_header("location", "https://evil.example/x"),
+            ResponseTemplate::new(302).insert_header("location", "https://elsewhere.example/x"),
         )
         .mount(&server)
         .await;
     let f = new_fetcher(&server.uri()).unwrap();
-    let err = archive::download(&f.client, &format!("{}/sources/a.zip", server.uri()))
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(
-            err,
-            archive::ArchiveError::Download(VerificationError::Status(302))
-        ),
-        "{err}"
-    );
+    let err = fetch_aggregate(&f, &"aa".repeat(32)).await.unwrap_err();
+    assert!(matches!(err, VerificationError::Status(302)), "{err}");
 }
 
 #[test]

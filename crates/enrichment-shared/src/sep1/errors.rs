@@ -32,6 +32,11 @@ pub enum Sep1Error {
         source: reqwest::Error,
     },
 
+    /// A status outside the 2xx–5xx range (101, 600, 999). Such a server
+    /// does not speak HTTP as we do, so the failure is PERMANENT.
+    #[error("stellar.toml fetch from {host} answered HTTP {status}")]
+    HttpStatus { host: String, status: u16 },
+
     /// Either the connect timeout (1 s) or the total request budget (2 s)
     /// elapsed before the response could be parsed.
     #[error("timeout fetching stellar.toml from {host}")]

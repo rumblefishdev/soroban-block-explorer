@@ -30,7 +30,7 @@ variable writes to mainnet. Both CLIs build their client in one function,
 prints the database it will use, and stops with a message when it is unset.
 Lambdas keep `database_from_env`'s default (mainnet sets nothing, ADR 0052).
 
-## Stan teraz
+## Current state
 
 - Done: merged in #664 (2026-10-15).
 - Next: nothing; raw SQL through the write client stays uncovered.

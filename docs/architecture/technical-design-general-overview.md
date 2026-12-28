@@ -7,7 +7,7 @@
 
 A production-grade, Soroban-first block explorer for the Stellar network. The system
 prioritizes **human-readable transaction display** and first-class Soroban smart contract
-support. The frontend communicates exclusively with a custom Rust/axum REST API (per ADR 0005), which sources
+support. The frontend reads explorer data only from a custom Rust/axum REST API (per ADR 0005), which sources
 chain data from the block explorer's own ClickHouse store — populated by a Galexie-based
 ingestion pipeline that processes `LedgerCloseMeta` XDR directly from the Stellar network.
 
@@ -472,10 +472,9 @@ Caching operates at two levels:
 
 - **Ingestion lag** — if the Galexie pipeline falls behind, the API continues serving
   data from the database with a freshness indicator showing the highest indexed ledger
-  sequence. A CloudWatch alarm fires when no new ledger file lands in S3 (zero
-  doorbell messages on the ingest queue) for the configured lag window
-  (`galexieLagMinutes`, 5 min in production), with missing data treated as
-  breaching — a silent stop is an alarm state, not "no data".
+  sequence. A CloudWatch alarm fires when the newest indexed ledger is over
+  60 s old for 3 minutes, whether Galexie or the indexer stopped, with missing
+  data treated as breaching — a silent stop is an alarm state, not "no data".
 - **Lambda cold starts** — mitigated via ARM/Graviton2 runtime and provisioned concurrency
   at higher traffic tiers.
 - **Database connections** — no proxy tier. Each Lambda constructs one
@@ -495,9 +494,9 @@ Caching operates at two levels:
 │                                                                               │
 │  STELLAR NETWORK          INGESTION (GALEXIE)           STORAGE               │
 │  ┌──────────────────┐    ┌──────────────────────┐    ┌─────────────────────┐  │
-│  │ Stellar Network  │    │ Galexie (ECS Fargate) │    │ S3                  │  │
-│  │ Peers (Captive   │───>│ Continuously running  │───>│ LedgerCloseMeta XDR │  │
-│  │ Core)            │    │ ~1 file per ledger    │    │ (transient)         │  │
+│  │ Stellar Network  │    │ Galexie (ch-prod-01) │    │ S3                  │  │
+│  │ Peers (Captive   │───>│ Docker, continuous   │───>│ LedgerCloseMeta XDR │  │
+│  │ Core)            │    │ ~1 file per ledger   │    │ (transient)         │  │
 │  └──────────────────┘    └──────────────────────┘    └──────────┬──────────┘  │
 │                                                                 │             │
 │  PROCESSING                                                     │ S3 PutObject│
@@ -527,7 +526,7 @@ Caching operates at two levels:
 Connections:
   Stellar network peers → Galexie (Captive Core, live ledger stream)
   Stellar history archives → `backfill-runner` (production) or `backfill-bench` (benchmark) CLI on developer workstation (one-time, per ADR 0010)
-  Galexie → S3 (LedgerCloseMeta XDR files)
+  Galexie on Hetzner ch-prod-01 → S3 (LedgerCloseMeta XDR files; IAM Roles Anywhere credentials)
   S3 PutObject event → Lambda Ledger Processor
   Lambda Ledger Processor → ClickHouse over mTLS (write) — AWS leaves the VPC here
   Lambda Rust/axum API → ClickHouse over mTLS (read)
@@ -542,8 +541,11 @@ it is a Hetzner dedicated server, reached over mTLS. There is one environment; s
 [`docs/deployment.md`](../deployment.md).
 
 The private-subnet topology this section originally described was replaced by task 0239:
-Lambdas were taken **out of the VPC** (removing the NAT Gateway), and Galexie moved to a
-**public** subnet with `assignPublicIp` enabled.
+Lambdas were taken **out of the VPC** (removing the NAT Gateway). Production Galexie runs
+on the Hetzner box beside ClickHouse, on its own Docker network with no route to it, and
+writes S3 with IAM Roles Anywhere credentials usable only from the box's IP. The minimal
+VPC keeps a **public** subnet (`assignPublicIp` enabled) for the ECS Galexie service,
+which production holds at zero tasks as the rollback path.
 
 ```
 ┌─ AWS eu-central-1 ──────────────────────────────────────────────────────────┐
@@ -551,22 +553,26 @@ Lambdas were taken **out of the VPC** (removing the NAT Gateway), and Galexie mo
 │  CloudFront CDN            API Gateway                                      │
 │        │                        │                                           │
 │        │                        ▼                                           │
-│        │            Lambda (Rust/axum API)          ── no VPC ──┐            │
-│        │            Lambda (Ledger Processor)       ── no VPC ──┤            │
-│        │                                                        │            │
-│  ┌─ VPC (minimal) ──────────────────────────────────────────┐   │            │
-│  │  ┌─ Public Subnet ────────────────────────────────────┐  │   │            │
-│  │  │  ECS Fargate — Galexie (assignPublicIp ENABLED)    │  │   │            │
-│  │  │            │ writes LedgerCloseMeta XDR            │  │   │            │
-│  │  │            ▼                                        │  │   │            │
-│  │  │  S3  stellar-ledger-data ──PutObject──> SQS doorbell │  │   │            │
-│  │  └─────────────────────────────────────────────────────┘  │   │            │
-│  └───────────────────────────────────────────────────────────┘   │            │
-└──────────────────────────────────────────────────────────────────┼────────────┘
-                                                                   │ mTLS
-                                                                   ▼
-                              ┌──────────────────────────────────────────────┐
+│        │            Lambda (Rust/axum API)          ── no VPC ──┐           │
+│        │            Lambda (Ledger Processor)       ── no VPC ──┤           │
+│                                ▲                                │           │
+│                                │ doorbell: S3 ObjectCreated     │           │
+│                                │ → SNS → SQS ledger-ingest      │           │
+│                        S3  stellar-ledger-data                  │           │
+│                                         ▲                       │           │
+│  ┌─ VPC (minimal) ──────────────────┐   │                       │           │
+│  │  Public Subnet:                  │   │                       │           │
+│  │  ECS Fargate — Galexie service,  │   │                       │           │
+│  │  0 tasks (rollback)              │   │                       │           │
+│  └──────────────────────────────────┘   │                       │           │
+└─────────────────────────────────────────┼───────────────────────┼───────────┘
+                                          │ PutObject             │ mTLS
+                                          │ (IAM Roles Anywhere,  │
+                                          │  box IP only)         ▼
+                              ┌───────────┴──────────────────────────────────┐
                               │ Hetzner  ch-prod-01                          │
+                              │  Galexie (Docker Compose, own network;       │
+                              │    no route to ClickHouse)                   │
                               │  Caddy (client-cert CN allow-list)           │
                               │    └─> ClickHouse (block explorer schema)    │
                               │  mdadm RAID 1 · weekly Borg ─> BX21          │
@@ -576,6 +582,7 @@ Lambdas were taken **out of the VPC** (removing the NAT Gateway), and Galexie mo
   Lambda ····> Secrets Manager (mTLS client cert + credentials, via SM Extension)
   Lambda ····> CloudWatch / X-Ray (monitoring — AWS side only; the CH box is
                monitored on the box, not in CloudWatch)
+  Galexie ···> Stellar network peers (Captive Core), over the box's public IPv4
 ```
 
 ### 3.3 Component Ownership
@@ -584,7 +591,7 @@ Lambdas were taken **out of the VPC** (removing the NAT Gateway), and Galexie mo
 
 | Component                               | Service                              | Role                                                                                                                                                                                                                                                                                                                                          |
 | --------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Galexie process                         | ECS Fargate (1 task, continuous)     | Streams live ledger data from Stellar network to S3                                                                                                                                                                                                                                                                                           |
+| Galexie process                         | Hetzner `ch-prod-01`, Docker Compose | Streams live ledger data from Stellar network to S3 with IAM Roles Anywhere credentials; beside ClickHouse, on its own network with no route to it. The ECS Fargate service of the Ingestion stack is kept at 0 tasks as the rollback path.                                                                                                   |
 | Historical backfill (`backfill-runner`) | Developer workstation CLI (ADR 0010) | Streams history archives locally; writes directly to ClickHouse. Production tool (task 0145). See [`docs/backfills.md`](../backfills.md).                                                                                                                                                                                                     |
 | S3 bucket `stellar-ledger-data`         | AWS S3                               | Receives `LedgerCloseMeta` XDR files; triggers Ledger Processor                                                                                                                                                                                                                                                                               |
 | Lambda — Ledger Processor               | AWS Lambda (S3 event-driven)         | Parses XDR; writes explorer records and derived state to ClickHouse over mTLS                                                                                                                                                                                                                                                                 |
@@ -601,11 +608,12 @@ Lambdas were taken **out of the VPC** (removing the NAT Gateway), and Galexie mo
 
 **External services consumed (read-only):**
 
-| External service                             | Purpose                                          | Failure impact                                                 |
-| -------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------- |
-| Stellar network peers (Galexie Captive Core) | Live ledger data source                          | Critical — mitigated by connecting to multiple peers           |
-| Stellar public history archives              | Historical backfill (one-time)                   | Non-critical after backfill completes                          |
-| Source verification Query API (testnet only) | Verified source on the contract page (task 0639) | Non-critical — the Source code tab is hidden, the error logged |
+| External service                              | Purpose                                          | Failure impact                                                                        |
+| --------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Stellar network peers (Galexie Captive Core)  | Live ledger data source                          | Critical — mitigated by connecting to multiple peers                                  |
+| Stellar public history archives               | Historical backfill (one-time)                   | Non-critical after backfill completes                                                 |
+| Source verification Query API                 | Verified source on the contract page (task 0639) | Non-critical — the Verified Code tab shows the error, also logged                     |
+| Verifier's archive host (read by the browser) | Files of the verified source (task 0688)         | Non-critical — the tab shows an error with "Try again"; nothing is logged on our side |
 
 No external APIs (Horizon, Soroswap, Aquarius, Soroban RPC) are required for core
 functionality. All data flows from the canonical ledger.
@@ -624,7 +632,7 @@ consumers and are not required for normal explorer browsing.
 
 | Component     | Technology                    | Purpose                                                                                  |
 | ------------- | ----------------------------- | ---------------------------------------------------------------------------------------- |
-| Ingestion     | Galexie (ECS Fargate)         | Streams `LedgerCloseMeta` XDR from Stellar network to S3                                 |
+| Ingestion     | Galexie (Hetzner ch-prod-01)  | Streams `LedgerCloseMeta` XDR from Stellar network to S3                                 |
 | XDR parsing   | `stellar-xdr` crate (Rust)    | Deserializes all XDR types in Ledger Processor Lambda                                    |
 | API Framework | axum / Rust (per ADR 0005)    | Modular REST API with utoipa OpenAPI                                                     |
 | Compute       | AWS Lambda (ARM/Graviton2)    | Serverless; auto-scaling                                                                 |
@@ -652,8 +660,9 @@ Hetzner counterpart; every deploy is run manually from an operator laptop. See
 lying around the repo.
 
 Production durability and security baselines: **weekly** Borg backup (Sunday 03:30 UTC,
-`/etc/cron.d/ch-backup`) pushing a FREEZE-consistent tree to a Hetzner BX21 Storage Box,
-retention `--keep-weekly 4`; mdadm RAID 1 on the box itself; mTLS on every AWS →
+`/etc/cron.d/ch-backup`) pushing a FREEZE-consistent tree of the `default` and `prices`
+databases to a Hetzner BX21 Storage Box, retention `--keep-weekly 4`; mdadm RAID 1 on
+the box itself; mTLS on every AWS →
 ClickHouse connection, terminated by Caddy and gated on client-certificate CN; SSE-S3
 (AES256) encryption for the public-XDR `stellar-ledger-data` bucket (KMS avoided there
 to drop per-object request cost — task 0278); and TLS on public ingress.
@@ -676,22 +685,23 @@ to drop per-object request cost — task 0278); and TLS on public ingress.
 
 ### 3.7 Monitoring and Alerting
 
-| Alarm                           | Threshold (production)                                  | Action      |
-| ------------------------------- | ------------------------------------------------------- | ----------- |
-| Galexie ingestion lag           | 0 new S3 ledger files (ingest-queue doorbells) in 5 min | SNS → Slack |
-| Galexie ephemeral storage       | >60% of task ephemeral disk, sustained 3×5 min          | SNS → Slack |
-| Ledger Processor error rate     | >1% of Lambda invocations in error                      | SNS → Slack |
-| Indexer failures                | >10 post-retry hard-failure log lines in 5 min          | SNS → Slack |
-| Ledger Processor DLQ depth      | >0 messages                                             | SNS → Slack |
-| Enrichment DLQ depth            | >0 messages                                             | SNS → Slack |
-| Enrichment worker error rate    | >1% of Lambda invocations in error                      | SNS → Slack |
-| API Gateway 5xx rate            | >0.5% of requests                                       | SNS → Slack |
-| Origin-lock canary (flag-gated) | direct-origin bypass answers instead of 403             | SNS → Slack |
+| Alarm                           | Threshold (production)                                                   | Action      |
+| ------------------------------- | ------------------------------------------------------------------------ | ----------- |
+| Ingestion stall                 | newest indexed ledger >60 s old, or none indexed, for 3×1 min            | SNS → Slack |
+| Indexer runaway wake-ups        | >400 wake-up messages sent to the ingest queue in 15 min, twice in a row | SNS → Slack |
+| Indexer failures                | ≥1 post-retry hard-failure log line in 5 min                             | SNS → Slack |
+| Ledger Processor DLQ depth      | >0 messages                                                              | SNS → Slack |
+| Enrichment DLQ depth            | >0 messages                                                              | SNS → Slack |
+| Enrichment worker errors        | ≥1 Lambda invocation in error in 5 min                                   | SNS → Slack |
+| Enrichment stall                | oldest message in the enrichment queue >30 min old                       | SNS → Slack |
+| API Gateway 5xx                 | ≥1 5xx response in 5 min                                                 | SNS → Slack |
+| Origin-lock canary (flag-gated) | direct-origin bypass answers instead of 403                              | SNS → Slack |
 
 The thresholds above are the production baseline — and, since production is the only
 environment, the only baseline. The authoritative definitions (including each
 alarm's `treatMissingData` rationale) live in
-`infra/src/lib/stacks/cloudwatch-stack.ts`. ClickHouse host alarms (CPU, disk)
+`infra/src/lib/stacks/cloudwatch-stack.ts`, `ingestion-alarms.ts` and
+`enrichment-alarms.ts`. ClickHouse host alarms (CPU, disk)
 were removed from CloudWatch in task 0239 — the database box is monitored on the
 box itself, outside AWS (see `infra-hetzner/`).
 
@@ -705,16 +715,19 @@ tip. ClickHouse host metrics are **not** in CloudWatch — the box is outside AW
 
 ### 4.1 Overview
 
-Indexing uses **self-hosted Galexie** running on ECS Fargate. Galexie connects to Stellar
+Indexing uses **self-hosted Galexie** running on the Hetzner box `ch-prod-01`, beside
+ClickHouse: its own Docker Compose project, on a network with no route to ClickHouse,
+writing S3 with IAM Roles Anywhere credentials. Galexie connects to Stellar
 network peers via Captive Core, exports one `LedgerCloseMeta` XDR file per ledger close
-to S3, and a Lambda function processes each file as it arrives.
+to S3, and a Lambda function processes each file as it arrives. An ECS Fargate service
+for Galexie is kept at zero tasks as the rollback path.
 
 ```
 Stellar Network (mainnet peers)
         │
         ▼ (Captive Core / ledger stream)
 ┌──────────────────────────────────┐
-│  Galexie — ECS Fargate (1 task)  │
+│  Galexie — ch-prod-01 (Docker)   │
 │  Continuously running            │
 │  Exports one file per ledger     │
 │  (~1 file every 5–6 seconds)     │
@@ -820,12 +833,13 @@ run.
 **Normal operation (live):**
 
 ```
-Galexie (ECS Fargate) → S3 (~5-6 s per ledger)
-                      → Lambda Ledger Processor (~<10 s from ledger close to DB write)
+Galexie (ch-prod-01) → S3 (~5-6 s per ledger)
+                     → Lambda Ledger Processor (~<10 s from ledger close to DB write)
 ```
 
 **Recovery from Galexie restart:** Galexie is checkpoint-aware. On restart it reads the
-last exported ledger sequence and resumes from there. No manual intervention required.
+last exported ledger sequence and resumes from there. No manual intervention required:
+Docker restarts the container when it exits (`restart: unless-stopped`).
 
 **Recovery from Ledger Processor failure:** once a doorbell is in the
 `ledger-ingest` queue, a failing invocation is redelivered automatically (per
@@ -833,15 +847,17 @@ last exported ledger sequence and resumes from there. No manual intervention req
 redrive-to-source). Note this covers only the SQS → Lambda cycle; the upstream
 S3 → SNS → SQS hops have no DLQ, so a doorbell dropped before it reaches the
 queue is _not_ recoverable via `maxReceiveCount`. The durable backstop for any
-lost doorbell is that the file remains in S3 (retained indefinitely, ADR 0006)
+lost doorbell is that the file remains in S3 (for 30 days, ADR 0006)
 and the next doorbell's reconcile reads `max(sequence)` from CH and replays the
 contiguous gap forward — a single missed doorbell self-heals on the next ledger;
-a sustained SNS outage requires a manual re-trigger by S3 key.
+a sustained SNS outage requires a manual re-trigger by S3 key. A gap older than 30 days
+does not self-heal: its files have expired, and the indexer waits at the first missing
+ledger, seen only as the ingestion-lag alarm. Fill it with `backfill-runner run` from the
+public lake ([`docs/backups.md` § After a restore](../backups.md#after-a-restore--re-ingest-the-gap)).
 
-**Replay artifact retention:** the `stellar-ledger-data` bucket retains files indefinitely
-(ADR 0006). No automatic deletion. This supports replay and post-incident validation at any
-point. Lifecycle rules can be added later if storage costs grow. Previously planned as 30 days production / 7
-days. Lifecycle expiration happens only after that minimum replay window.
+**Replay artifact retention:** the `stellar-ledger-data` bucket keeps files for 30
+days, then a lifecycle rule deletes them (ADR 0006, amended by task 0689). Older ledgers are
+replayed from the public lake (`aws-public-blockchain`), which `backfill-runner` reads anyway.
 
 **Idempotency and ordering:** ledger sequence is the canonical ordering key. Processing is
 replay-safe: immutable ledger-scoped writes happen transactionally per ledger, and
@@ -880,7 +896,10 @@ own failure mode:
 Both are re-checked per upgrade rather than assumed.
 
 **Open-source re-deployability:** the full CDK stack is public; Stellar or any third party
-can fork the repository and deploy the entire system in a fresh AWS account.
+can fork the repository and deploy the system: the AWS side with CDK in a fresh AWS
+account, and live ledger export either on ECS Fargate (`galexieDesiredCount: 1`) or, as
+production does, on a Linux host with the Ansible role `galexie` (IAM Roles Anywhere from
+the `GalexieBox` stack, `aws_signing_helper` on the host).
 
 ---
 
@@ -1442,14 +1461,14 @@ Ledger and transaction history are kept indefinitely.
 
 | Service                    | Configuration                                                                                                                               | Monthly Cost          |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| ECS Fargate — Galexie      | 1 vCPU / 2 GB RAM, continuous                                                                                                               | ~$36                  |
+| Galexie                    | Docker container on `ch-prod-01` (16 GiB cap); the ECS Fargate service runs 0 tasks                                                         | in the Hetzner line   |
 | Hetzner Server Auction     | `ch-prod-01` — 128 GB DDR4 ECC, 2× 1.92 TB U.2 NVMe RAID 1 (source: [ADR 0047](../../lore/2-adrs/0047_clickhouse-primary-api-datastore.md)) | ~€60                  |
 | Hetzner BX21 Storage Box   | Borg backup target                                                                                                                          | estimate — not costed |
 | API Gateway                | 1M requests + 0.5 GB cache                                                                                                                  | ~$4                   |
 | Lambda — API handlers      | 800K invocations, 512 MB ARM                                                                                                                | ~$5                   |
 | Lambda — Ingestion workers | ~500K invocations (Ledger Processor)                                                                                                        | ~$10                  |
 | CloudFront                 | 10 GB transfer                                                                                                                              | ~$5                   |
-| S3                         | Ledger XDR files (no auto-deletion, grows over time)                                                                                        | ~$5+                  |
+| S3                         | Ledger XDR files (expire after 30 days, ADR 0006)                                                                                           | ~$2                   |
 | CloudWatch + X-Ray         | Logs, metrics, tracing                                                                                                                      | ~$20                  |
 | Secrets Manager + Route 53 | Credentials + DNS                                                                                                                           | ~$10                  |
 
@@ -1498,6 +1517,11 @@ Ledger and transaction history are kept indefinitely.
 > `crates/db-partition-mgmt`) and their CDK stacks were removed in the same
 > task; ClickHouse applies its schema box-side via the `db-clickhouse-init`
 > sidecar and auto-creates parts via `PARTITION BY intDiv(sequence, 500000)`.
+>
+> **Note:** live ledger export runs on the Hetzner box `ch-prod-01` (Docker Compose,
+> IAM Roles Anywhere to S3); the ECS Fargate service named below is kept at zero tasks
+> as the rollback path — see
+> [`infrastructure-overview.md` §5.1](./infrastructure/infrastructure-overview.md#51-ingestion-components).
 
 Galexie ECS Fargate task running on mainnet, writing `LedgerCloseMeta` XDR files to S3
 every ~5–6 seconds. Lambda Ledger Processor woken by an **SQS doorbell** (S3

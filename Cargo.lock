@@ -115,7 +115,6 @@ dependencies = [
  "db-clickhouse",
  "domain",
  "enrichment-shared",
- "flate2",
  "futures",
  "hex",
  "jsonwebtoken",
@@ -125,12 +124,10 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
- "sha2",
  "soroban-ret",
  "stellar-strkey 1.0.0",
  "stellar-x402",
  "stellar-xdr 30.0.0",
- "tar",
  "thiserror 2.0.18",
  "tokio",
  "tower",
@@ -142,7 +139,6 @@ dependencies = [
  "utoipa-swagger-ui",
  "wiremock",
  "xdr-parser",
- "zip",
 ]
 
 [[package]]
@@ -456,9 +452,9 @@ dependencies = [
 
 [[package]]
 name = "aws-sdk-cloudwatch"
-version = "1.109.0"
+version = "1.109.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4cfc81e3e55ba1c1faec11b4d938b611c7f4890df46cd1b348bb917b7d1d3d7"
+checksum = "6447208b6439be1c61a6e9ae0cb93bf0eccbbcc34b093b94830fde6c93943108"
 dependencies = [
  "aws-credential-types",
  "aws-runtime",
@@ -649,9 +645,9 @@ dependencies = [
 
 [[package]]
 name = "aws-smithy-cbor"
-version = "0.61.6"
+version = "0.61.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9364e2fe90e1d5323a6ab452eda10cfebc00499a20c14e4e14a9f369b15422c6"
+checksum = "448f0ebde2b5dc9775055e5260dbf83a981e45891905b9b93d577e5886ae8519"
 dependencies = [
  "aws-smithy-types",
  "minicbor",
@@ -1883,6 +1879,8 @@ dependencies = [
 name = "enrichment-worker"
 version = "0.1.0"
 dependencies = [
+ "aws-config",
+ "aws-sdk-sqs",
  "aws_lambda_events 0.16.1",
  "clickhouse",
  "db-clickhouse",
@@ -1894,6 +1892,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wiremock",
 ]
 
 [[package]]
@@ -1992,16 +1991,6 @@ name = "fiat-crypto"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
-
-[[package]]
-name = "filetime"
-version = "0.2.29"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759"
-dependencies = [
- "cfg-if",
- "libc",
-]
 
 [[package]]
 name = "find-msvc-tools"
@@ -4539,17 +4528,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417"
 
 [[package]]
-name = "tar"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
-dependencies = [
- "filetime",
- "libc",
- "xattr",
-]
-
-[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5599,16 +5577,6 @@ name = "writeable"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
-
-[[package]]
-name = "xattr"
-version = "1.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32e45ad4206f6d2479085147f02bc2ef834ac85886624a23575ae137c8aa8156"
-dependencies = [
- "libc",
- "rustix",
-]
 
 [[package]]
 name = "xdr-parser"

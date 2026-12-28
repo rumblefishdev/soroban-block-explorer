@@ -1,3 +1,4 @@
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import {
@@ -5,6 +6,7 @@ import {
   Box,
   Button,
   Collapse,
+  LinearProgress,
   Link,
   Stack,
   Tooltip,
@@ -14,24 +16,27 @@ import {
   CardSkeleton,
   Chip,
   EmptyState,
-  QueryErrorState,
   RelativeTimestamp,
+  TransientErrorState,
 } from '@rumblefish/soroban-block-explorer-ui';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState, type ReactNode } from 'react';
 
-import { useContractVerifiedSource } from '../../api/index.js';
 import { DisclosureRow } from '../detail/DisclosureRow.js';
 
+import { builtLibs } from './builtPackage.js';
 import { revealHidden } from './hiddenCharacters.js';
+import { SourceArchiveError, readSourceArchive } from './sourceArchive.js';
 import { SourceBrowser } from './SourceBrowser.js';
 
+import type { DownloadProgress, SourceFile } from './sourceArchive.js';
 import type {
   BuildRecipe,
   SourceVerificationResponse,
-  VerifiedSourceFile,
+  VerifiedSourceArchive,
 } from '@rumblefish/api-types';
 
-const BLOCKSMITH_URL = 'https://staging.sv.blocksmith.co/api/query/v1/docs';
+const BLOCKSMITH_URL = 'https://sv.blocksmith.co';
 
 /** A verification the tab exists for: always about a hash. */
 export type ShownVerification = SourceVerificationResponse & {
@@ -148,7 +153,7 @@ function Toolbar({
           href={download}
           rel="noopener noreferrer"
         >
-          Download source .{source.format}
+          Download source
         </Button>
       )}
     </Stack>
@@ -342,76 +347,128 @@ function BuildRecipeBox({
   );
 }
 
-function StatsLine({ files }: { files: VerifiedSourceFile[] }) {
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function StatsLine({ files }: { files: SourceFile[] }) {
   const bytes = files.reduce((s, f) => s + f.size, 0);
-  let size = `${bytes} B`;
-  if (bytes >= 1024 * 1024) size = `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  else if (bytes >= 1024) size = `${Math.round(bytes / 1024)} KB`;
   return (
     <Typography
       variant="bodyXsRegular"
       sx={(theme) => ({ color: theme.palette.text.tertiary })}
     >
-      {files.length} files · {size} unpacked · matches the published sha256
+      {files.length} files · {formatSize(bytes)} unpacked · matches the
+      published sha256
     </Typography>
   );
 }
 
+function DownloadBar({ received, total }: DownloadProgress) {
+  return (
+    <Stack spacing={1}>
+      <Typography
+        variant="bodyXsRegular"
+        sx={(theme) => ({ color: theme.palette.text.tertiary })}
+      >
+        Downloading source: {formatSize(received)} of {formatSize(total)}
+      </Typography>
+      <LinearProgress
+        variant="determinate"
+        color="secondary"
+        value={(received / total) * 100}
+        aria-label="Downloading source"
+      />
+    </Stack>
+  );
+}
+
 function PublishedSource({
-  contractId,
-  verification,
+  source,
+  build,
 }: {
-  contractId: string;
-  verification: ShownVerification;
+  source: VerifiedSourceArchive;
+  build: BuildRecipe | null | undefined;
 }) {
-  const { data, isPending, isFetching, isError, error, refetch } =
-    useContractVerifiedSource(contractId);
-  // Cached files are kept for the session; if the contract has since moved to
-  // other verified code, they belong to the old hash and must be fetched anew.
-  // One retry: the browser may keep serving the old files for the cache's
-  // five minutes, and a loop of skeletons would hide that.
-  const stale = data != null && data.wasm_hash !== verification.wasm_hash;
-  const [retried, setRetried] = useState(false);
-  useEffect(() => {
-    if (stale && !isFetching && !retried) {
-      setRetried(true);
-      void refetch();
-    }
-  }, [stale, isFetching, retried, refetch]);
-  if (isPending || (stale && (!retried || isFetching))) return <CardSkeleton />;
-  if (stale) {
+  const [progress, setProgress] = useState<DownloadProgress | null>(null);
+  const { data, error, isPending, refetch } = useQuery({
+    queryKey: ['source-archive', source.sha256],
+    // Passing the signal stops the download when the user leaves the tab.
+    queryFn: ({ signal }) => {
+      // A second attempt starts from zero, not where the first one failed.
+      setProgress(null);
+      return readSourceArchive(source, signal, setProgress);
+    },
+    // The key is the archive's sha256: its content never changes.
+    staleTime: Infinity,
+    // An archive can be tens of megabytes: after a failure the next download
+    // starts only when the user asks for it with "Try again".
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  if (isPending) {
+    return progress == null ? <CardSkeleton /> : <DownloadBar {...progress} />;
+  }
+  if (error instanceof SourceArchiveError) {
     return (
       <EmptyState
-        icon={<InfoOutlinedIcon fontSize="small" />}
-        title="The contract's code changed while this page was open"
-        description="Reload in a few minutes to see the source of the new code."
+        icon={<ErrorOutlineIcon />}
+        variant="error"
+        title="Source not shown"
+        description={error.message}
       />
     );
   }
-  if (isError || data == null) {
-    return <QueryErrorState error={error} onRetry={() => void refetch()} />;
+  if (data == null) {
+    return <TransientErrorState onRetry={() => void refetch()} />;
   }
   return (
     <>
-      <StatsLine files={data.files} />
-      {verification.build != null && (
-        <BuildRecipeBox
-          build={verification.build}
-          sha256={data.archive_sha256}
-        />
+      <StatsLine files={data} />
+      <ArchiveFiles files={data} build={build} />
+    </>
+  );
+}
+
+/** The files, with a note when it is not certain which of them were built. */
+function ArchiveFiles({
+  files,
+  build,
+}: {
+  files: SourceFile[];
+  build: BuildRecipe | null | undefined;
+}) {
+  const libs = useMemo(
+    () => builtLibs(files, build?.package, build?.manifest_path),
+    [files, build?.package, build?.manifest_path]
+  );
+  return (
+    <>
+      {libs.length === 0 && (
+        <Alert severity="warning">
+          The built package could not be found in this archive. The file opened
+          first may not be part of it.
+        </Alert>
       )}
-      <SourceBrowser
-        files={data.files}
-        manifestPath={verification.build?.manifest_path}
-      />
+      {libs.length > 1 && (
+        <Alert severity="warning">
+          The verifier does not say which of these files it built:{' '}
+          {libs.map((lib) => revealHidden(lib.path)).join(', ')}
+        </Alert>
+      )}
+      <SourceBrowser files={files} built={libs[0]} />
     </>
   );
 }
 
 /**
  * Verified Code tab (task 0639): source code an independent verifier
- * rebuilt to the exact on-chain WASM, read through the BlockSmith Query
- * API. Built from the Decompilation tab's parts (`ContractCode.tsx`): chip
+ * rebuilt to the exact on-chain WASM. Our API names the archive, as the
+ * BlockSmith Query API publishes it; the browser downloads and unpacks it.
+ * Built from the Decompilation tab's parts (`ContractCode.tsx`): chip
  * toolbar with Download on the right, one Alert, a stats line, a bordered
  * details box, `CodeHighlight` with `CopyButton`, the attribution line.
  *
@@ -419,41 +476,35 @@ function PublishedSource({
  * reproduce the on-chain code show nothing anywhere.
  */
 export function VerifiedCode({
-  contractId,
   verification,
 }: {
-  contractId: string;
   verification: ShownVerification;
 }) {
   return (
     <Stack spacing={1.5} sx={{ p: 2 }}>
       <Toolbar verification={verification} />
-      {verification.status === 'verified' ? (
-        <>
-          <Alert
-            severity="success"
-            icon={<InfoOutlinedIcon fontSize="small" />}
-          >
+      <Alert severity="success" icon={<InfoOutlinedIcon fontSize="small" />}>
+        {verification.source != null ? (
+          <>
             Verified source — rebuilding this source reproduces the on-chain
             WASM <code>{shortHash(verification.wasm_hash)}</code> byte for byte.
-          </Alert>
-          <PublishedSource
-            contractId={contractId}
-            verification={verification}
-          />
-        </>
-      ) : (
-        <>
-          <Alert
-            severity="success"
-            icon={<InfoOutlinedIcon fontSize="small" />}
-          >
-            Verified — the source code is not published.
-          </Alert>
-          {verification.build != null && (
-            <BuildRecipeBox build={verification.build} />
-          )}
-        </>
+          </>
+        ) : (
+          'Verified — the source code is not published.'
+        )}
+      </Alert>
+      {verification.build != null && (
+        <BuildRecipeBox
+          build={verification.build}
+          sha256={verification.source?.sha256}
+        />
+      )}
+      {verification.source != null && (
+        <PublishedSource
+          key={verification.source.sha256}
+          source={verification.source}
+          build={verification.build}
+        />
       )}
       <Attribution verification={verification} />
     </Stack>

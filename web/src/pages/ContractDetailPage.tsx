@@ -34,6 +34,7 @@ import {
   isShownVerification,
   verifiedByNames,
 } from './contracts/VerifiedCode.js';
+import { VerifySourceLink } from './contracts/VerifySourceLink.js';
 import { PageBreadcrumb } from './detail/PageBreadcrumb.js';
 
 const BREADCRUMB_TRUNCATION = { prefix: 4, suffix: 4 } as const;
@@ -57,14 +58,19 @@ export default function ContractDetailPage() {
   });
   const face = contract.data != null ? contractFace(contract.data) : null;
   // Task 0639: asked with the page — it decides whether the Verified Code tab
-  // and the header chip exist. Any answer but a verified one shows nothing.
+  // and the header chip exist. Any answer but a verified one shows nothing;
+  // a failed one shows its error in the tab (task 0688).
   const verification = useContractVerification(
     contractId,
     valid && contract.data?.wasm_hash != null
   );
-  const verified = isShownVerification(verification.data)
-    ? verification.data
-    : null;
+  // The contract and its verification are cached apart: after an upgrade the
+  // two can be about different code until the page asks for both again.
+  const answer =
+    verification.data?.wasm_hash === contract.data?.wasm_hash
+      ? verification.data
+      : undefined;
+  const verified = isShownVerification(answer) ? answer : null;
 
   if (!valid) {
     // A `W…` (a contract with a sub-account id, CAP-0084) has its contract's
@@ -103,14 +109,17 @@ export default function ContractDetailPage() {
   // `?tab=code` URL on such a contract falls back to Interface rather than
   // rendering an empty pane.
   const hasWasm = contract.data?.wasm_hash != null;
-  // A deep link to Verified Code waits for the answer instead of falling
-  // back to Interface and jumping when it lands.
+  // The tab is there before the answer in two cases. A deep link to it waits,
+  // instead of falling back to Interface and jumping when the answer lands.
+  // A lookup that failed and now runs again (pending, but fetched before)
+  // keeps the tab the reader has already seen.
   const verificationPending =
-    activeKey === 'verified' && hasWasm && verification.isPending;
-  // …and one that fails (other than a 404: no such contract or no WASM)
-  // shows the error with Retry rather than a silent fallback.
+    hasWasm &&
+    verification.isPending &&
+    (activeKey === 'verified' || verification.isFetched);
+  // A failed answer (other than a 404: no such contract or no WASM) keeps the
+  // tab, with the error and Retry: a missing tab reads as "not verified".
   const verificationFailed =
-    activeKey === 'verified' &&
     hasWasm &&
     verification.isError &&
     (verification.error as { status?: number } | null)?.status !== 404;
@@ -167,15 +176,18 @@ export default function ContractDetailPage() {
                 sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}
               >
                 Verified Code
-                <Box
-                  component="span"
-                  sx={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    bgcolor: 'emerald.400',
-                  }}
-                />
+                {verified != null && (
+                  <Box
+                    component="span"
+                    data-testid="verified-dot"
+                    sx={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      bgcolor: 'emerald.400',
+                    }}
+                  />
+                )}
               </Box>
             ),
           } satisfies TabDefinition,
@@ -196,7 +208,9 @@ export default function ContractDetailPage() {
         />
         <Stack
           direction="row"
-          spacing={1.5}
+          useFlexGap
+          columnGap={1.5}
+          rowGap={1}
           alignItems="center"
           sx={{ flexWrap: 'wrap' }}
         >
@@ -261,7 +275,21 @@ export default function ContractDetailPage() {
         {/* Truncated under-title identity (full id stays in the summary
             card below); the special identifier component carries the copy
             affordance. */}
-        <IdentifierWithCopy value={contractId} type="contract" linked={false} />
+        <Box
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            columnGap: 2,
+          }}
+        >
+          <IdentifierWithCopy
+            value={contractId}
+            type="contract"
+            linked={false}
+          />
+          {answer?.status === 'none' && <VerifySourceLink />}
+        </Box>
       </Box>
 
       <SectionErrorBoundary sectionName="contract-summary">
@@ -308,11 +336,7 @@ export default function ContractDetailPage() {
             )}
             {effectiveKey === 'verified' &&
               (verified != null ? (
-                <VerifiedCode
-                  key={contractId}
-                  contractId={contractId}
-                  verification={verified}
-                />
+                <VerifiedCode key={contractId} verification={verified} />
               ) : verificationFailed ? (
                 <Stack spacing={1.5} sx={{ p: 2 }}>
                   <QueryErrorState

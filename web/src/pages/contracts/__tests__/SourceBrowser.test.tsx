@@ -11,56 +11,46 @@ import {
   languageOf,
 } from '../SourceBrowser.js';
 
-import type { VerifiedSourceFile } from '@rumblefish/api-types';
+import type { SourceFile } from '../sourceArchive.js';
 
-const file = (
-  path: string,
-  content: string | null = 'x\n'
-): VerifiedSourceFile => ({
+const file = (path: string, content: string | null = 'x\n'): SourceFile => ({
   path,
   size: content?.length ?? 4,
   content,
 });
 
+const manifest = (path: string, packageName: string): SourceFile =>
+  file(path, `[package]\nname = "${packageName}"\n`);
+
 // The LayerZero monorepo archive verifies several contracts, one package each
 // (testnet sample, 2026-10-14) — the built package must open first.
 const monorepo = [
-  file('contracts/Cargo.toml'),
+  file('contracts/Cargo.toml', '[workspace]\n'),
   file('contracts/dependencies/utils/src/lib.rs', 'pub mod utils;\n'),
-  file('contracts/workers/dvn/Cargo.toml'),
+  manifest('contracts/workers/dvn/Cargo.toml', 'dvn'),
   file('contracts/workers/dvn/src/lib.rs', '#![no_std]\npub mod dvn;\n'),
   file('contracts/workers/executor/src/lib.rs'),
 ];
 
-describe('defaultFile', () => {
-  it("opens the built package's lib.rs, not the first lib.rs", () => {
-    expect(defaultFile(monorepo, 'workers/dvn/Cargo.toml')?.path).toBe(
-      'contracts/workers/dvn/src/lib.rs'
-    );
-  });
+const dvnLib = monorepo[3];
 
-  it('matches the package folder whole, not a longer name ending in it', () => {
-    const files = [
-      file('source/wrapped-token/src/lib.rs'),
-      file('source/token/src/lib.rs'),
-    ];
-    expect(defaultFile(files, 'token/Cargo.toml')?.path).toBe(
-      'source/token/src/lib.rs'
-    );
-    expect(
-      defaultFile([file('xsrc/lib.rs'), file('a/src/lib.rs')], null)?.path
-    ).toBe('a/src/lib.rs');
+describe('defaultFile', () => {
+  it("opens the built package's file", () => {
+    expect(defaultFile(monorepo, dvnLib)).toBe(dvnLib);
   });
 
   it('falls back to any lib.rs, any .rs, then the first file', () => {
-    expect(defaultFile(monorepo, null)?.path).toBe(
+    expect(defaultFile(monorepo, undefined)?.path).toBe(
       'contracts/dependencies/utils/src/lib.rs'
     );
-    expect(defaultFile([file('a.toml'), file('b/main.rs')], null)?.path).toBe(
-      'b/main.rs'
-    );
-    expect(defaultFile([file('a.toml')], null)?.path).toBe('a.toml');
-    expect(defaultFile([], null)).toBeUndefined();
+    expect(
+      defaultFile([file('xsrc/lib.rs'), file('a/src/lib.rs')], undefined)?.path
+    ).toBe('a/src/lib.rs');
+    expect(
+      defaultFile([file('a.toml'), file('b/main.rs')], undefined)?.path
+    ).toBe('b/main.rs');
+    expect(defaultFile([file('a.toml')], undefined)?.path).toBe('a.toml');
+    expect(defaultFile([], undefined)).toBeUndefined();
   });
 });
 
@@ -100,6 +90,24 @@ describe('languageOf', () => {
     ['test_snapshots/t.json', 'json'],
     ['README.md', 'markdown'],
     ['contracts/x/Makefile', 'makefile'],
+    ['pkg/main.go', 'go'],
+    ['client/src/index.ts', 'typescript'],
+    ['vite.config.mts', 'typescript'],
+    ['app/Page.tsx', 'tsx'],
+    ['index.js', 'javascript'],
+    ['build.mjs', 'javascript'],
+    ['jest.config.cjs', 'javascript'],
+    ['.github/workflows/ci.yml', 'yaml'],
+    ['pnpm-lock.yaml', 'yaml'],
+    ['migrations/1.sql', 'sql'],
+    ['scripts/deploy.sh', 'none'],
+    ['tools/gen.py', 'python'],
+    ['src/Token.sol', 'solidity'],
+    ['logo.svg', 'markup'],
+    ['index.html', 'markup'],
+    ['pom.xml', 'markup'],
+    ['style.css', 'css'],
+    ['docker/Dockerfile', 'docker'],
     ['.gitignore', 'none'],
   ])('%s → %s', (path, lang) => {
     expect(languageOf(path)).toBe(lang);
@@ -108,9 +116,7 @@ describe('languageOf', () => {
 
 describe('SourceBrowser', () => {
   it('opens the built package and keeps one tab stop in the tree', () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
 
     const selected = screen.getByRole('treeitem', { selected: true });
     expect(selected).toHaveTextContent('lib.rs');
@@ -125,9 +131,7 @@ describe('SourceBrowser', () => {
   });
 
   it('moves with the arrow keys and opens a folder with ArrowRight', async () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
     const user = userEvent.setup();
 
     screen.getByRole('treeitem', { selected: true }).focus();
@@ -143,9 +147,7 @@ describe('SourceBrowser', () => {
   });
 
   it('ArrowLeft on a file goes up to its folder', async () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
     const user = userEvent.setup();
 
     screen.getByRole('treeitem', { selected: true }).focus();
@@ -154,9 +156,7 @@ describe('SourceBrowser', () => {
   });
 
   it('keeps one tab stop when the filter hides the open file', async () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
 
     await userEvent.type(screen.getByRole('textbox'), 'executor');
     // The filter is debounced: wait until the open file is filtered out.
@@ -170,9 +170,7 @@ describe('SourceBrowser', () => {
   });
 
   it('offers to copy the open file', () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
 
     expect(
       screen.getByRole('button', { name: 'Copy file' })
@@ -180,9 +178,7 @@ describe('SourceBrowser', () => {
   });
 
   it('opens a clicked file', async () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
 
     const cargo = screen
       .getAllByRole('treeitem', { name: /Cargo\.toml/ })
@@ -195,13 +191,10 @@ describe('SourceBrowser', () => {
   });
 
   it('opens the file named in the URL', () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />,
-      {
-        initialEntries: ['/c?file=contracts/Cargo.toml'],
-        routePath: '/c',
-      }
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />, {
+      initialEntries: ['/c?file=contracts/Cargo.toml'],
+      routePath: '/c',
+    });
 
     expect(
       screen.getByText('contracts/Cargo.toml', { selector: 'span, p' })
@@ -209,7 +202,7 @@ describe('SourceBrowser', () => {
   });
 
   it('says so when the filter matches nothing', async () => {
-    renderWithProviders(<SourceBrowser files={monorepo} manifestPath={null} />);
+    renderWithProviders(<SourceBrowser files={monorepo} built={undefined} />);
 
     await userEvent.type(screen.getByRole('textbox'), 'nothing-like-this');
     expect(await screen.findByText('No files match')).toBeInTheDocument();
@@ -217,7 +210,7 @@ describe('SourceBrowser', () => {
 
   it('lists a non-text file and says it is not text', () => {
     renderWithProviders(
-      <SourceBrowser files={[file('logo.png', null)]} manifestPath={null} />
+      <SourceBrowser files={[file('logo.png', null)]} built={undefined} />
     );
 
     expect(screen.getByText('Not UTF-8 text')).toBeInTheDocument();
@@ -228,7 +221,7 @@ describe('SourceBrowser', () => {
     renderWithProviders(
       <SourceBrowser
         files={[file('src/lib.rs', `let a = 1; // x${rlo}y\n`)]}
-        manifestPath={null}
+        built={undefined}
       />
     );
 
@@ -238,9 +231,7 @@ describe('SourceBrowser', () => {
   });
 
   it('gives each tree row its full path on hover', () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
 
     expect(
       screen.getByTitle('contracts/workers/dvn/src/lib.rs')
@@ -248,7 +239,7 @@ describe('SourceBrowser', () => {
   });
 
   it('says an empty archive holds no files', () => {
-    renderWithProviders(<SourceBrowser files={[]} manifestPath={null} />);
+    renderWithProviders(<SourceBrowser files={[]} built={undefined} />);
 
     expect(
       screen.getByText('The verified source archive holds no files')
@@ -279,9 +270,7 @@ describe('SourceBrowser on a phone', () => {
 
   it('folds the tree under Files (N) so the code comes first', async () => {
     stubNarrowViewport();
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
 
     expect(screen.queryByRole('tree')).toBeNull();
     expect(
@@ -292,9 +281,7 @@ describe('SourceBrowser on a phone', () => {
   });
 
   it('shows the tree open beside the code on a wide screen', () => {
-    renderWithProviders(
-      <SourceBrowser files={monorepo} manifestPath="workers/dvn/Cargo.toml" />
-    );
+    renderWithProviders(<SourceBrowser files={monorepo} built={dvnLib} />);
 
     expect(screen.getByRole('tree')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Files \(/ })).toBeNull();

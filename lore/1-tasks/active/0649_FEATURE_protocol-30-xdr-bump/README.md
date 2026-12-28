@@ -34,7 +34,7 @@ ledger: ingestion stops at the vote, on testnet first, then on mainnet. This
 task moves the workspace to `stellar-xdr` 30 and makes the contract executor
 work on both sides of the vote.
 
-## Stan teraz
+## Current state
 
 - Done: facts gathered (below); trial bump compiles with one match arm added;
   800 real ledgers parse identically on 28 and 30; clippy green.

@@ -96,42 +96,31 @@ describe('testnet environment', () => {
     );
   });
 
-  it('gives only the API the verifier service (task 0639)', () => {
-    const env: Record<string, Record<string, string>> = Object.fromEntries(
-      ofType('Compute', 'AWS::Lambda::Function').map((f) => [
-        f.Properties['FunctionName'] as string,
-        (f.Properties['Environment'] as { Variables: Record<string, string> })
-          .Variables,
-      ])
-    );
-    for (const [name, vars] of Object.entries(env)) {
-      expect(vars['SOURCE_VERIFICATION_API_URL']).toBe(
-        name === 'testnet-soroban-explorer-api'
-          ? testnet.sourceVerificationApiUrl
-          : undefined
-      );
+  it.each([testnet, production])(
+    'gives only the $envName API the production verifier service (task 0688)',
+    (config) => {
+      const withVerifier = ofType(
+        'Compute',
+        'AWS::Lambda::Function',
+        synth(config)
+      )
+        .map((f) => ({
+          name: f.Properties['FunctionName'],
+          url: (
+            f.Properties['Environment'] as
+              | { Variables: Record<string, string> }
+              | undefined
+          )?.Variables['SOURCE_VERIFICATION_API_URL'],
+        }))
+        .filter((f) => f.url !== undefined);
+      expect(withVerifier).toEqual([
+        {
+          name: `${config.envName}-soroban-explorer-api`,
+          url: 'https://sv.blocksmith.co/api/query/v1',
+        },
+      ]);
     }
-    expect(testnet.sourceVerificationApiUrl).toMatch(/^https:\/\//);
-  });
-
-  it('gives production no verifier service (task 0639)', () => {
-    const functions = ofType(
-      'Compute',
-      'AWS::Lambda::Function',
-      synth(production)
-    );
-    const api = functions.find(
-      (f) => f.Properties['FunctionName'] === 'production-soroban-explorer-api'
-    );
-    expect(api).toBeDefined();
-    for (const f of functions) {
-      const env = f.Properties['Environment'] as
-        | { Variables: Record<string, string> }
-        | undefined;
-      if (env === undefined) continue;
-      expect(env.Variables['SOURCE_VERIFICATION_API_URL']).toBeUndefined();
-    }
-  });
+  );
 
   it('paused: no queue consumer, no keepalive', () => {
     expect(ingestConsumers(paused)).toHaveLength(0);
@@ -161,6 +150,68 @@ describe('testnet environment', () => {
     expect(names).not.toContain('testnet-galexie-ingestion-lag');
     expect(names).not.toContain('testnet-galexie-ephemeral-storage');
     expect(ofType('CloudWatch', 'AWS::CE::AnomalyMonitor')).toHaveLength(0);
+  });
+
+  // Tasks 0674 and 0672: the stall alarm is the one ingestion alarm in both
+  // environments, the alarms that paged on healthy ingestion or could not
+  // fire are gone, and Galexie's memory is a panel, not an alarm.
+  it('gives both environments the same stall alarm and none of the removed ones', () => {
+    const prod = synth(production);
+    const alarms = (from: Templates) =>
+      ofType('CloudWatch', 'AWS::CloudWatch::Alarm', from);
+    const named = (from: Templates, name: string) =>
+      alarms(from).find((a) => a.Properties['AlarmName'] === name);
+    for (const [env, from] of [
+      ['testnet', templates],
+      ['production', prod],
+    ] as const) {
+      const stall = named(from, `${env}-ingestion-stall`);
+      expect(stall?.Properties).toMatchObject({
+        MetricName: 'IngestionLagSeconds',
+        Statistic: 'Maximum',
+        Period: 60,
+        Threshold: 60,
+        EvaluationPeriods: 3,
+        DatapointsToAlarm: 3,
+        TreatMissingData: 'breaching',
+      });
+      // Every alarm pages and recovers in Slack: one alarm losing its
+      // actions would go silent with nothing else noticing.
+      for (const alarm of alarms(from)) {
+        expect(alarm.Properties['AlarmActions']).toEqual([
+          { Ref: expect.stringMatching(/^AlarmTopic/) },
+        ]);
+        expect(alarm.Properties['OKActions']).toEqual(
+          alarm.Properties['AlarmActions']
+        );
+      }
+      const names = alarms(from).map((a) => a.Properties['AlarmName']);
+      for (const gone of [
+        'galexie-ingestion-lag',
+        'ingestion-backlog-age',
+        'ledger-processor-error-rate',
+        'galexie-memory',
+      ]) {
+        expect(names).not.toContain(`${env}-${gone}`);
+      }
+      const worker = named(from, `${env}-enrichment-worker-error-rate`);
+      expect(worker?.Properties).toMatchObject({
+        Namespace: 'AWS/Lambda',
+        MetricName: 'Errors',
+        Threshold: 0,
+      });
+      expect(worker?.Properties['Metrics']).toBeUndefined();
+    }
+    // Task 0673: no disk alarm, and Container Insights off, set explicitly.
+    expect(named(prod, 'production-galexie-ephemeral-storage')).toBeUndefined();
+    const [cluster] = ofType('Ingestion', 'AWS::ECS::Cluster', prod);
+    expect(cluster?.Properties['ClusterSettings']).toEqual([
+      { Name: 'containerInsights', Value: 'disabled' },
+    ]);
+    const dashboard = (from: Templates) =>
+      JSON.stringify(ofType('CloudWatch', 'AWS::CloudWatch::Dashboard', from));
+    expect(dashboard(prod)).toContain('MemoryUtilization');
+    expect(dashboard(templates)).not.toContain('MemoryUtilization');
   });
 
   // The indexer wakes itself through its own queue; AWS's loop guard would

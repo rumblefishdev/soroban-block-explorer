@@ -49,7 +49,7 @@ issuer's SEP-1 `stellar.toml` is read by the worker (icon, name →
 page). The detail page mixes the two reads. Read each source once, in the
 worker; store what the detail page shows; the API serves it from the database.
 
-## Stan teraz
+## Current state
 
 - Done: built and reviewed in PRs #688 (NFT), #690 (assets), #689 (test
   move); closed unmerged 2026-10-23, branches kept

@@ -27,7 +27,7 @@ An audit of CI runs, PRs, git history, lore flow and 413 agent sessions
 found that the loop is limited by review and reading time, not by build or
 CI speed. This task carries the repo-side changes the owner picked.
 
-## Stan teraz
+## Current state
 
 - Done outside the repo: short-answer rule in the global CLAUDE.md;
   `move-split-guard` and a new `rm-guard` hook wired in the user settings.
