@@ -25,7 +25,7 @@ const PERIOD_CONFIG: Record<
   '1D': { interval: '1h', spanMs: DAY_MS, bucketMs: HOUR_MS },
   '7D': { interval: '1h', spanMs: 7 * DAY_MS, bucketMs: HOUR_MS },
   '30D': { interval: '1d', spanMs: 30 * DAY_MS, bucketMs: DAY_MS },
-  '1Y': { interval: '1w', spanMs: 365 * DAY_MS, bucketMs: 7 * DAY_MS },
+  '1Y': { interval: '1d', spanMs: 365 * DAY_MS, bucketMs: DAY_MS },
 };
 
 /** Width in ms of the buckets the backend returns for a period preset. */
