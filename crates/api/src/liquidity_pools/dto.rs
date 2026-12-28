@@ -422,10 +422,10 @@ pub struct ChartParams {
 ///   prices, Σ reserve·price over every leg, priced at that state's own
 ///   hour or day (`1w`: the latest day of the week that prices). A leg with
 ///   no candle falls back to its most recent close within 48 h, so a pool whose
-///   second leg has not traded today still reports; `null` when any leg
-///   has no price within that window (untracked asset, pre-listing
-///   history, or a provider-side gap such as the 2026-07-21..08-03 freeze)
-///   or no known reserve.
+///   second leg has not traded today still reports; `null` when no state of
+///   the bucket prices: a leg has no price within that window (untracked
+///   asset, pre-listing history, or a provider-side gap such as the
+///   2026-07-21..08-03 freeze) or no known reserve.
 /// - `volume` — SUM over the bucket of per-ledger gross trade volume ×
 ///   the leg-A price at that ledger's time. `null` for no-swap buckets, for
 ///   buckets where a swap couldn't be priced (never a partial sum), and in

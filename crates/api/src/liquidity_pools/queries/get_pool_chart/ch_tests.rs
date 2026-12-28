@@ -1,15 +1,16 @@
-//! ClickHouse-backed check of a soroban pool's chart volume (task 0374): the
-//! real `init.sql`, the real query, a throwaway database. The price series
-//! is a `prices` view on production; a test ClickHouse without one gets a
-//! plain table of the same columns, created here and dropped after. Gated on
-//! `CH_URL` like the other DB-backed tests in this crate.
+//! ClickHouse-backed checks of the pool chart (tasks 0374, 0597): the
+//! real `init.sql`, the real queries, a throwaway database per test. The price
+//! series is a `prices` view on production; a test ClickHouse without one gets
+//! a plain table of the same columns, created here and dropped after. The
+//! tests share that table, so they run one at a time. Gated on `CH_URL` like
+//! the other DB-backed tests in this crate.
 //!
 //!   CH_URL=http://localhost:8123 CH_USER=default CH_PASSWORD=… \
-//!     cargo test -p api soroban_volume_series
+//!     cargo test -p api get_pool_chart::ch_tests -- --test-threads=1
 
 use chrono::{Duration, Utc};
 
-use super::fetch_soroban_volume_series;
+use super::{fetch_pool_chart, fetch_soroban_volume_series};
 use crate::liquidity_pools::queries::usd_analytics::{
     PoolChartContext, PoolPriceContext, PriceLeg,
 };
@@ -209,6 +210,191 @@ async fn soroban_volume_series() {
     } else {
         base.query(&format!(
             "ALTER TABLE prices.price_usd_series DELETE WHERE asset_code IN ('{CODE}', '{CODE_B}')"
+        ))
+        .execute()
+        .await
+        .expect("remove test prices rows");
+    }
+}
+
+/// Two weeks of one classic and one soroban pool (task 0597). Both legs have a
+/// close on each Monday only (A at 2.0, B at 1.0), so a Thursday state is 72 h
+/// from its price and does not price.
+///
+/// - Week 1: two states on Monday, the second written twice, one on Thursday.
+/// - Week 2: one state on Monday, one on Thursday. In the classic pool both
+///   carry swaps, so Thursday's swap has no price.
+///
+/// A week shows Monday's last state. Its samples count the whole week, and one
+/// unpriced swap leaves the week without a volume.
+#[tokio::test]
+async fn a_week_shows_its_last_state_that_prices() {
+    const DB_W: &str = "api_test_0597_weekly_fallback";
+    const CLASSIC: &str = "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b";
+    const SOROBAN: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
+    const CODE_A: &str = "TST0597A";
+    const CODE_B: &str = "TST0597B";
+    let Some(base) = crate::common::ch::test_client_from_env() else {
+        eprintln!("CH_URL unset — skipping weekly fallback check");
+        return;
+    };
+    let price_engine: Vec<String> = base
+        .query("SELECT engine FROM system.tables WHERE database = 'prices' AND name = 'price_usd_series'")
+        .fetch_all()
+        .await
+        .expect("read system.tables");
+    if price_engine.iter().any(|e| e != "MergeTree") {
+        eprintln!("prices.price_usd_series is a real view here — skipping");
+        return;
+    }
+    let created_prices = price_engine.is_empty();
+    for sql in [
+        "CREATE DATABASE IF NOT EXISTS prices",
+        "CREATE TABLE IF NOT EXISTS prices.price_usd_series (asset_kind String, asset_code String, \
+         issuer_address String, contract_address String, bucket DateTime, close_usd Decimal(38, 14)) \
+         ENGINE = MergeTree ORDER BY (asset_kind, asset_code, issuer_address, bucket)",
+        "ALTER TABLE prices.price_usd_series ADD COLUMN IF NOT EXISTS contract_address String AFTER issuer_address",
+    ] {
+        base.query(sql).execute().await.expect("prices table");
+    }
+    base.query(&format!("DROP DATABASE IF EXISTS {DB_W}"))
+        .execute()
+        .await
+        .expect("drop leftover throwaway db");
+    base.query(&format!("CREATE DATABASE {DB_W}"))
+        .execute()
+        .await
+        .expect("create throwaway db");
+    let ch = base.clone().with_database(DB_W);
+    db_clickhouse::apply_init_sql(&ch)
+        .await
+        .expect("apply init.sql");
+
+    let week_1 = "toDateTime(toMonday(now()), 'UTC') - INTERVAL 21 DAY";
+    let week_2 = "toDateTime(toMonday(now()), 'UTC') - INTERVAL 14 DAY";
+    for sql in [
+        "SYSTEM STOP MERGES liquidity_pool_snapshots".to_string(),
+        "SYSTEM STOP MERGES pool_state_changes".to_string(),
+        format!(
+            "INSERT INTO ledgers (sequence, closed_at) VALUES \
+             (100, {week_1} + INTERVAL 10 HOUR), (101, {week_1} + INTERVAL 12 HOUR), \
+             (200, {week_1} + INTERVAL 82 HOUR), \
+             (300, {week_2} + INTERVAL 10 HOUR), (400, {week_2} + INTERVAL 82 HOUR)"
+        ),
+        format!(
+            "INSERT INTO liquidity_pool_snapshots \
+             (pool_id, ledger_sequence, reserve_a, reserve_b, total_shares, gross_volume_a) VALUES \
+             (unhex('{CLASSIC}'), 100, 5, 7, 1, 1), (unhex('{CLASSIC}'), 101, 10, 15, 1, 2), \
+             (unhex('{CLASSIC}'), 200, 99, 99, 1, NULL), \
+             (unhex('{CLASSIC}'), 300, 1, 1, 1, 1), (unhex('{CLASSIC}'), 400, 99, 99, 1, 1)"
+        ),
+        format!(
+            "INSERT INTO liquidity_pool_snapshots \
+             (pool_id, ledger_sequence, reserve_a, reserve_b, total_shares, gross_volume_a) VALUES \
+             (unhex('{CLASSIC}'), 101, 10, 15, 1, 2)"
+        ),
+        format!(
+            "INSERT INTO pool_state_changes (pool_id, ledger_sequence, reserves, plane_id) VALUES \
+             (unhex('{SOROBAN}'), 100, [50000000, 70000000], 0), \
+             (unhex('{SOROBAN}'), 101, [100000000, 150000000], 0), \
+             (unhex('{SOROBAN}'), 200, [990000000, 990000000], 0), \
+             (unhex('{SOROBAN}'), 300, [10000000, 10000000], 0), \
+             (unhex('{SOROBAN}'), 400, [990000000, 990000000], 0)"
+        ),
+        format!(
+            "INSERT INTO pool_state_changes (pool_id, ledger_sequence, reserves, plane_id) VALUES \
+             (unhex('{SOROBAN}'), 101, [100000000, 150000000], 0)"
+        ),
+        format!(
+            "INSERT INTO liquidity_pools (pool_id, fee_bps, last_updated_ledger, pool_kind, legs) VALUES \
+             (unhex('{SOROBAN}'), 30, 1, 1, [201, 202])"
+        ),
+        format!(
+            "INSERT INTO prices.price_usd_series (asset_kind, asset_code, issuer_address, bucket, close_usd) \
+             VALUES ('credit', '{CODE_A}', '{ISSUER}', {week_1}, 2.0), \
+             ('credit', '{CODE_B}', '{ISSUER}', {week_1}, 1.0), \
+             ('credit', '{CODE_A}', '{ISSUER}', {week_2}, 2.0), \
+             ('credit', '{CODE_B}', '{ISSUER}', {week_2}, 1.0)"
+        ),
+    ] {
+        ch.query(&sql).execute().await.expect("seed rows");
+    }
+
+    let leg = |code: &str| PriceLeg {
+        kind: "credit",
+        code: code.to_string(),
+        issuer: ISSUER.to_string(),
+        contract: String::new(),
+    };
+    let ctx = |pool_kind| PoolChartContext {
+        price: PoolPriceContext {
+            legs: vec![leg(CODE_A), leg(CODE_B)],
+            fee_bps: 30,
+        },
+        pool_kind,
+        leg_decimals: vec![Some(7), Some(7)],
+    };
+    // (tvl, volume, samples) per point.
+    let chart = async |pool, kind, interval| {
+        let points = fetch_pool_chart(
+            &ch,
+            pool,
+            &ctx(kind),
+            interval,
+            Utc::now() - Duration::days(35),
+            Utc::now(),
+        )
+        .await
+        .expect("chart runs");
+        points
+            .into_iter()
+            .map(|p| (p.tvl, p.volume, p.samples_in_bucket))
+            .collect::<Vec<_>>()
+    };
+    let usd = |s: &str| Some(s.to_string());
+
+    // Week 1: 10 A × 2 + 15 B × 1, not Thursday's 99s and not Monday's first
+    // state. Volume (1 + 2) A × 2; Thursday had no swap.
+    assert_eq!(
+        chart(CLASSIC, domain::PoolKind::Classic, "1w").await,
+        vec![(usd("35.00"), usd("6.00"), 3), (usd("3.00"), None, 2)]
+    );
+    assert_eq!(
+        chart(SOROBAN, domain::PoolKind::Soroban, "1w").await,
+        vec![(usd("35.00"), None, 3), (usd("3.00"), None, 2)]
+    );
+    // A day has no earlier day to fall back to: each Thursday stays unpriced.
+    assert_eq!(
+        chart(CLASSIC, domain::PoolKind::Classic, "1d").await,
+        vec![
+            (usd("35.00"), usd("6.00"), 2),
+            (None, None, 1),
+            (usd("3.00"), usd("2.00"), 1),
+            (None, None, 1),
+        ]
+    );
+    assert_eq!(
+        chart(SOROBAN, domain::PoolKind::Soroban, "1d").await,
+        vec![
+            (usd("35.00"), None, 2),
+            (None, None, 1),
+            (usd("3.00"), None, 1),
+            (None, None, 1),
+        ]
+    );
+
+    base.query(&format!("DROP DATABASE IF EXISTS {DB_W}"))
+        .execute()
+        .await
+        .expect("drop throwaway db");
+    if created_prices {
+        base.query("DROP TABLE IF EXISTS prices.price_usd_series")
+            .execute()
+            .await
+            .expect("drop test prices table");
+    } else {
+        base.query(&format!(
+            "ALTER TABLE prices.price_usd_series DELETE WHERE asset_code IN ('{CODE_A}', '{CODE_B}')"
         ))
         .execute()
         .await
